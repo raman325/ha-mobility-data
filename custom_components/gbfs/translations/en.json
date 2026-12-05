@@ -46,8 +46,7 @@
       "abort": {
         "already_configured": "This area is already added.",
         "entry_not_loaded": "The system must finish loading before areas can be added.",
-        "no_vehicles": "This system doesn't publish free-floating vehicles. Add a station instead.",
-        "zone_follows": "This area follows its zone. Edit the zone to move it."
+        "no_vehicles": "This system doesn't publish free-floating vehicles. Add a station instead."
       },
       "entry_type": "Area",
       "error": {
@@ -55,10 +54,18 @@
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
       "initiate_flow": {
-        "reconfigure": "Move area",
+        "reconfigure": "Change area",
         "user": "Add area"
       },
       "step": {
+        "change_zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "The area follows this zone's position and size."
+          }
+        },
         "location": {
           "data": {
             "location": "Location",

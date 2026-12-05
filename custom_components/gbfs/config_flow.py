@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 import logging
+import math
 from typing import Any, override
 
 from aiomobilitydatabase.feeds import (
@@ -302,7 +303,11 @@ class StationSubentryFlowHandler(ConfigSubentryFlow):
                     data={CONF_STATION_ID: station.id},
                     unique_id=station.id,
                 )
-        added = {subentry.unique_id for subentry in entry.subentries.values()}
+        added = {
+            subentry.unique_id
+            for subentry in entry.subentries.values()
+            if subentry.subentry_type == SUBENTRY_TYPE_STATION
+        }
         return self.async_show_form(
             step_id="user",
             data_schema=probatio.Schema(
@@ -361,6 +366,11 @@ def _location_unique_id(data: Mapping[str, float]) -> str:
     )
 
 
+def _radius_is_valid(data: Mapping[str, float]) -> bool:
+    """Return whether the radius is a finite number above 0."""
+    return math.isfinite(data[CONF_RADIUS]) and data[CONF_RADIUS] > 0
+
+
 class AreaSubentryFlowHandler(ConfigSubentryFlow):
     """Handle adding an area whose free-floating vehicles are counted."""
 
@@ -394,6 +404,33 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
             step_id="zone", data_schema=ZONE_SCHEMA, errors=errors
         )
 
+    async def async_step_change_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Point a zone area at another zone, such as after its zone was renamed."""
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            zone_id: str = user_input[CONF_ZONE]
+            if (state := self.hass.states.get(zone_id)) is None:
+                errors[CONF_ZONE] = "zone_not_found"
+            else:
+                # Another area on the zone aborts as already_configured.
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=state.name,
+                    data={CONF_ZONE: zone_id},
+                    unique_id=zone_id,
+                )
+        return self.async_show_form(
+            step_id="change_zone",
+            data_schema=self.add_suggested_values_to_schema(
+                ZONE_SCHEMA, user_input or subentry.data
+            ),
+            errors=errors,
+        )
+
     async def async_step_location(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -401,7 +438,7 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             data = _location_data(user_input[CONF_LOCATION])
-            if data[CONF_RADIUS] <= 0:
+            if not _radius_is_valid(data):
                 errors[CONF_LOCATION] = "invalid_radius"
             else:
                 return self.async_create_entry(
@@ -428,9 +465,9 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Move a map-picked area; a zone area follows its zone instead."""
+        """Move a map-picked area, or point a zone area at another zone."""
         if CONF_ZONE in self._get_reconfigure_subentry().data:
-            return self.async_abort(reason="zone_follows")
+            return await self.async_step_change_zone()
         return await self.async_step_move()
 
     async def async_step_move(
@@ -441,7 +478,7 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             data = _location_data(user_input[CONF_LOCATION])
-            if data[CONF_RADIUS] <= 0:
+            if not _radius_is_valid(data):
                 errors[CONF_LOCATION] = "invalid_radius"
             else:
                 # Moving onto another area aborts as already_configured.
