@@ -1,7 +1,6 @@
 {
   "domain": "gbfs",
   "name": "General Bikeshare Feed Specification (GBFS)",
-  "after_dependencies": ["zone"],
   "categories": ["vehicles_transport.bikes_scooters"],
   "codeowners": ["@raman325"],
   "config_flow": true,

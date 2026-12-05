@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Service is already configured",
+      "already_configured": "This system is already added.",
       "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead."
     },
     "error": {
