@@ -22,7 +22,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_STATION_ID, DOMAIN
+from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
 
 PARALLEL_UPDATES = 0
@@ -127,6 +127,8 @@ async def async_setup_entry(
         _group_description(group) for group in GROUPS if group in groups
     ]
     for subentry_id, subentry in entry.subentries.items():
+        if subentry.subentry_type != SUBENTRY_TYPE_STATION:
+            continue
         station = coordinator.data.stations.get(subentry.data[CONF_STATION_ID])
         descriptions = [VEHICLES_AVAILABLE]
         if station is None or station.is_virtual_station is not True:

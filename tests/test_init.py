@@ -1,5 +1,6 @@
 """Tests for setting up the GBFS integration."""
 
+import logging
 from types import MappingProxyType
 
 from aiohttp import ClientError
@@ -8,10 +9,16 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from custom_components.gbfs.const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
+from custom_components.gbfs.const import (
+    CONF_STATION_ID,
+    DOMAIN,
+    SUBENTRY_TYPE_AREA,
+    SUBENTRY_TYPE_STATION,
+)
 
 from . import BASE_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
 
@@ -102,3 +109,36 @@ async def test_removing_station_drops_its_entities_and_device(
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, "example_bikes_s2"), mock_config_entry.entry_id
     )
+
+
+async def test_vehicles_fetched_only_for_areas(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    init_dockless: MockConfigEntry,
+) -> None:
+    """Test vehicles are fetched once an area subentry exists, not before."""
+    vehicle_url = f"{BASE_URL}/v3_dockless/vehicle_status.json"
+
+    def vehicle_calls() -> int:
+        return sum(str(call[1]) == vehicle_url for call in aioclient_mock.mock_calls)
+
+    assert vehicle_calls() == 0
+    assert init_dockless.runtime_data.data.vehicles is None
+    caplog.clear()
+    hass.config_entries.async_add_subentry(
+        init_dockless,
+        ConfigSubentry(
+            data=MappingProxyType(
+                {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500}
+            ),
+            subentry_type=SUBENTRY_TYPE_AREA,
+            title="Near home",
+            unique_id="40.70000,-74.00000,500",
+        ),
+    )
+    await hass.async_block_till_done()
+    assert init_dockless.state is ConfigEntryState.LOADED
+    assert vehicle_calls() > 0
+    assert init_dockless.runtime_data.data.vehicles
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
