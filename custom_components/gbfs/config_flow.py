@@ -23,7 +23,7 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_URL, UnitOfLength
+from homeassistant.const import CONF_NAME, CONF_URL, UnitOfLength
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -35,6 +35,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.location import distance
 
 from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
@@ -51,24 +52,36 @@ URL_SCHEMA = probatio.Schema(
 )
 
 
-class InvalidUrl(Exception):
-    """The URL isn't an http or https URL."""
+class CannotAddSystem(Exception):
+    """The URL doesn't lead to a GBFS system this integration can add."""
 
-
-class NoStations(Exception):
-    """The system publishes no stations."""
+    def __init__(self, reason: str) -> None:
+        """Keep the translation key saying why."""
+        super().__init__(reason)
+        self.reason = reason
 
 
 async def _async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
     """Read a system's identity, requiring at least one station."""
     if not _is_http_url(url):
-        raise InvalidUrl
+        raise CannotAddSystem("invalid_url")
     client = MobilityFeedsClient(session=async_get_clientsession(hass))
-    feed = await client.get_gbfs_feed_from_url(url)
-    system = await feed.get_system_info()
-    if not await feed.get_stations():
-        raise NoStations
+    try:
+        feed = await client.get_gbfs_feed_from_url(url)
+        system = await feed.get_system_info()
+        has_stations = bool(await feed.get_stations())
+    except SourceConnectionError as err:
+        raise CannotAddSystem("cannot_connect") from err
+    except FeedParseError as err:
+        raise CannotAddSystem("invalid_feed") from err
+    if not has_stations:
+        raise CannotAddSystem("no_stations")
     return system
+
+
+def _system_title(system: GbfsSystemInfo, url: str, fallback: str | None = None) -> str:
+    """Name a system by itself, then by what found it, then by its host."""
+    return system.name or system.operator or fallback or URL(url).host or url
 
 
 def _is_http_url(url: str) -> bool:
@@ -82,6 +95,11 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for a GBFS system."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._discovered_url = ""
+        self._discovered_title = ""
 
     @classmethod
     @callback
@@ -106,6 +124,41 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
         current_url: str = self._get_reconfigure_entry().data[CONF_URL]
         return await self._async_step_url("reconfigure", user_input, current_url)
 
+    async def async_step_integration_discovery(
+        self, discovery_info: DiscoveryInfoType
+    ) -> ConfigFlowResult:
+        """Confirm a system another integration found, such as Mobility Database."""
+        url: str = discovery_info[CONF_URL]
+        try:
+            system = await _async_read_system(self.hass, url)
+        except CannotAddSystem as err:
+            return self.async_abort(reason=err.reason)
+        except Exception:
+            _LOGGER.exception("Unexpected exception reading a GBFS system")
+            return self.async_abort(reason="unknown")
+        await self.async_set_unique_id(system.system_id)
+        self._abort_if_unique_id_configured()
+        self._discovered_url = url
+        self._discovered_title = _system_title(
+            system, url, discovery_info.get(CONF_NAME)
+        )
+        self.context["title_placeholders"] = {"name": self._discovered_title}
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before adding a discovered system."""
+        if user_input is not None:
+            return self.async_create_entry(
+                title=self._discovered_title, data={CONF_URL: self._discovered_url}
+            )
+        self._set_confirm_only()
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            description_placeholders={"name": self._discovered_title},
+        )
+
     async def _async_step_url(
         self, step_id: str, user_input: dict[str, Any] | None, current_url: str | None
     ) -> ConfigFlowResult:
@@ -114,14 +167,8 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
             url: str = user_input[CONF_URL]
             try:
                 system = await _async_read_system(self.hass, url)
-            except InvalidUrl:
-                errors["base"] = "invalid_url"
-            except SourceConnectionError:
-                errors["base"] = "cannot_connect"
-            except FeedParseError:
-                errors["base"] = "invalid_feed"
-            except NoStations:
-                errors["base"] = "no_stations"
+            except CannotAddSystem as err:
+                errors["base"] = err.reason
             except Exception:
                 _LOGGER.exception("Unexpected exception reading a GBFS system")
                 errors["base"] = "unknown"
@@ -140,7 +187,7 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=system.name or system.operator or URL(url).host or url,
+                    title=_system_title(system, url),
                     data={CONF_URL: url},
                 )
         return self.async_show_form(

@@ -1,8 +1,14 @@
 {
   "config": {
+    "flow_title": "{name}",
     "abort": {
       "already_configured": "This system is already added.",
-      "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead."
+      "cannot_connect": "Failed to connect",
+      "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
+      "invalid_url": "Enter an http or https URL.",
+      "no_stations": "This system has no stations. Systems with only free-floating vehicles aren't supported yet.",
+      "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead.",
+      "unknown": "Unexpected error"
     },
     "error": {
       "cannot_connect": "Failed to connect",
@@ -12,6 +18,9 @@
       "unknown": "Unexpected error"
     },
     "step": {
+      "discovery_confirm": {
+        "description": "Do you want to add {name}?"
+      },
       "reconfigure": {
         "data": {
           "url": "URL"

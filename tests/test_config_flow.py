@@ -17,8 +17,12 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
-from homeassistant.const import CONF_URL
+from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
+    ConfigEntryState,
+)
+from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -450,3 +454,90 @@ async def test_add_station_entry_not_loaded(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "entry_not_loaded"
+
+
+@pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
+async def test_discovery(hass: HomeAssistant) -> None:
+    """Test a discovered system is confirmed, then added."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+    assert result["description_placeholders"] == {"name": "Example Bikes"}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Example Bikes"
+    assert result["data"] == {CONF_URL: V3_URL}
+    assert result["result"].unique_id == "example_bikes"
+
+
+def _without_names(document: dict[str, Any]) -> None:
+    del document["data"]["name"]
+    del document["data"]["operator"]
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_discovery_title_falls_back_to_the_discovered_name(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a system without a name or operator is titled as discovered."""
+    await serve_edited_v3_feed(
+        hass, aioclient_mock, {"system_information": _without_names}
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+    )
+    assert result["description_placeholders"] == {"name": "Catalog Bikes"}
+
+
+@pytest.mark.usefixtures("mock_v3_feed")
+async def test_discovery_already_configured(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a system that is already added isn't offered again."""
+    mock_config_entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(("url", "serve", "error"), URL_ERROR_CASES)
+async def test_discovery_errors(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    url: str,
+    serve: Callable[[AiohttpClientMocker], None],
+    error: str,
+) -> None:
+    """Test a discovered URL that can't be added aborts with the reason."""
+    serve(aioclient_mock)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: url, CONF_NAME: "Catalog Bikes"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == error
+
+
+@pytest.mark.usefixtures("mock_v3_feed")
+async def test_discovery_unexpected_error(hass: HomeAssistant) -> None:
+    """Test an unexpected error aborts the discovery."""
+    with _unexpected_error():
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_INTEGRATION_DISCOVERY},
+            data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unknown"
