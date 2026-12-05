@@ -2,14 +2,9 @@
 
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from aiohttp import ClientError
-from aiomobilitydatabase.feeds import (
-    Circle,
-    GbfsFormFactor,
-    GbfsVehicle,
-    GbfsVehicleType,
-)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -35,6 +30,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.gbfs.area import vehicles_in
 from custom_components.gbfs.const import (
     CONF_STATION_ID,
     DOMAIN,
@@ -42,9 +38,8 @@ from custom_components.gbfs.const import (
     SUBENTRY_TYPE_STATION,
     UPDATE_INTERVAL,
 )
-from custom_components.gbfs.sensor import _area_group_description
 
-from . import DOCKLESS_URL, MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_v3_feed
+from . import DOCKLESS_URL, MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_feed
 
 MAIN_ST = "sensor.main_st_1st_ave"
 
@@ -162,7 +157,7 @@ async def test_station_missing_from_status(
             if station["station_id"] != "s2"
         ]
 
-    await serve_edited_v3_feed(hass, aioclient_mock, {"station_status": drop_s2})
+    await serve_edited_feed(hass, aioclient_mock, {"station_status": drop_s2})
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Variant Bikes",
@@ -201,7 +196,7 @@ async def test_new_vehicle_type_counts_in_its_group(
             {"vehicle_type_id": "ebike_xl", "count": 4}
         )
 
-    await serve_edited_v3_feed(
+    await serve_edited_feed(
         hass,
         aioclient_mock,
         {"vehicle_types": add_type, "station_status": count_type},
@@ -227,7 +222,7 @@ async def test_docks_sensor_for_station_without_status_at_setup(
             if station["station_id"] != "s1"
         ]
 
-    await serve_edited_v3_feed(hass, aioclient_mock, {"station_status": drop_s1})
+    await serve_edited_feed(hass, aioclient_mock, {"station_status": drop_s1})
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Variant Bikes",
@@ -264,7 +259,7 @@ async def test_empty_vehicle_breakdown_counts_zero(
         station["num_vehicles_available"] = 0
         station["vehicle_types_available"] = []
 
-    await serve_edited_v3_feed(hass, aioclient_mock, {"station_status": empty_station})
+    await serve_edited_feed(hass, aioclient_mock, {"station_status": empty_station})
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -379,6 +374,12 @@ async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert hass.states.get(count).state == STATE_UNAVAILABLE
 
+    hass.states.async_set(
+        "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 500}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(count).state == "3"
+
 
 async def test_area_sensors_unavailable_without_vehicles(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
@@ -392,36 +393,83 @@ async def test_area_sensors_unavailable_without_vehicles(
     assert state.state == STATE_UNAVAILABLE
 
 
-def test_area_group_ignores_vehicles_of_unknown_type() -> None:
-    """Test a vehicle without a published type counts towards no group."""
-    circle = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
-    types = {
-        "scooter": GbfsVehicleType(
-            id="scooter",
-            form_factor=GbfsFormFactor.SCOOTER_STANDING,
-            propulsion_type=None,
-            name=None,
-            max_range_m=None,
-            rider_capacity=None,
-        )
+async def test_area_counts_vehicles_of_unpublished_types(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test vehicles without a published type count in total, not in a group.
+
+    The untyped vehicle breaks the spec on purpose: the library tolerates it.
+    """
+
+    def add_vehicles(document: dict[str, Any]) -> None:
+        base = {"lat": 40.7, "lon": -74.0, "is_reserved": False, "is_disabled": False}
+        document["data"]["vehicles"] += [
+            {**base, "vehicle_id": "ghost", "vehicle_type_id": "ghost"},
+            {**base, "vehicle_id": "untyped"},
+        ]
+
+    await serve_edited_feed(
+        hass, aioclient_mock, {"vehicle_status": add_vehicles}, "v3_dockless"
+    )
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+    )
+    assert hass.states.get("sensor.near_home_vehicles_available").state == "5"
+    assert hass.states.get("sensor.near_home_scooters").state == "2"
+    assert hass.states.get("sensor.near_home_e_bikes").state == "1"
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
+    """Test a zone's occupant count doesn't re-scan, but its attributes do."""
+    attributes = {
+        EntityStateAttribute.LATITUDE: 40.7,
+        EntityStateAttribute.LONGITUDE: -74.0,
+        ZoneEntityStateAttribute.RADIUS: 500,
     }
+    hass.states.async_set("zone.work", "0", attributes)
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+    )
+    count = "sensor.work_vehicles_available"
+    with patch("custom_components.gbfs.sensor.vehicles_in", wraps=vehicles_in) as scan:
+        occupied = {
+            **attributes,
+            ZoneEntityStateAttribute.PERSONS: ["person.alice"],
+            ZoneEntityStateAttribute.DEVICE_TRACKERS: ["device_tracker.phone"],
+        }
+        hass.states.async_set("zone.work", "1", occupied)
+        await hass.async_block_till_done()
+        assert scan.call_count == 0
+        assert hass.states.get(count).state == "3"
 
-    def vehicle(vehicle_type_id: str | None) -> GbfsVehicle:
-        return GbfsVehicle(
-            id=f"v_{vehicle_type_id}",
-            latitude=40.7,
-            longitude=-74.0,
-            is_reserved=False,
-            is_disabled=False,
-            vehicle_type_id=vehicle_type_id,
-            current_range_m=None,
-            current_fuel_percent=None,
-            last_reported=None,
-            station_id=None,
-            home_station_id=None,
-            pricing_plan_id=None,
-            rental_uris=None,
+        hass.states.async_set(
+            "zone.work", "1", {**occupied, ZoneEntityStateAttribute.RADIUS: 150}
         )
+        await hass.async_block_till_done()
+        assert scan.call_count == len(
+            [e for e in er.async_get(hass).entities.values() if e.platform == DOMAIN]
+        )
+        assert hass.states.get(count).state == "1"
 
-    inside = [vehicle("scooter"), vehicle("unpublished"), vehicle(None)]
-    assert _area_group_description("scooters").value_fn(circle, inside, types) == 1
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_unknown_subentry_type_creates_no_entities(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a subentry of a type this version doesn't know has no sensors."""
+    future = ConfigSubentryDataWithId(
+        data={},
+        subentry_id="future_1",
+        subentry_type="future",
+        title="Future",
+        unique_id="future",
+    )
+    entry = await _setup(hass, DOCKLESS_URL, "example_scooters", [future])
+    assert not er.async_entries_for_config_entry(entity_registry, entry.entry_id)

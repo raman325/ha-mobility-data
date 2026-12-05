@@ -28,7 +28,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .area import area_circle, nearest_m, vehicles_in
-from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_AREA
+from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
 
 PARALLEL_UPDATES = 0
@@ -196,19 +196,19 @@ async def async_setup_entry(
                 ),
                 config_subentry_id=subentry_id,
             )
-            continue
-        station = coordinator.data.stations.get(subentry.data[CONF_STATION_ID])
-        descriptions = [VEHICLES_AVAILABLE]
-        if station is None or station.is_virtual_station is not True:
-            descriptions.append(DOCKS_AVAILABLE)
-        descriptions.extend(group_descriptions)
-        async_add_entities(
-            (
-                GbfsStationSensor(coordinator, subentry, description)
-                for description in descriptions
-            ),
-            config_subentry_id=subentry_id,
-        )
+        elif subentry.subentry_type == SUBENTRY_TYPE_STATION:
+            station = coordinator.data.stations.get(subentry.data[CONF_STATION_ID])
+            descriptions = [VEHICLES_AVAILABLE]
+            if station is None or station.is_virtual_station is not True:
+                descriptions.append(DOCKS_AVAILABLE)
+            descriptions.extend(group_descriptions)
+            async_add_entities(
+                (
+                    GbfsStationSensor(coordinator, subentry, description)
+                    for description in descriptions
+                ),
+                config_subentry_id=subentry_id,
+            )
 
 
 class GbfsStationSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
@@ -272,6 +272,7 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._subentry = subentry
+        self._circle: Circle | None = None
         system = coordinator.system
         # The subentry ID, not its unique ID: moving an area changes the latter.
         area_id = f"{coordinator.config_entry.unique_id}_area_{subentry.subentry_id}"
@@ -285,7 +286,8 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Follow the area's zone, when it has one."""
+        """Compute the area, then follow its zone when it has one."""
+        self._async_recompute()
         await super().async_added_to_hass()
         if (zone_id := self._subentry.data.get(CONF_ZONE)) is not None:
             self.async_on_remove(
@@ -295,28 +297,39 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
             )
 
     @callback
+    def _async_recompute(self) -> None:
+        """Scan the area's vehicles once, for the state written next."""
+        data = self.coordinator.data
+        circle = area_circle(self.hass, self._subentry)
+        if circle is None or data.vehicles is None:
+            self._circle = None
+            self._attr_available = False
+            self._attr_native_value = None
+            return
+        self._circle = circle
+        self._attr_available = True
+        self._attr_native_value = self.entity_description.value_fn(
+            circle, vehicles_in(circle, data.vehicles), data.vehicle_types
+        )
+
+    @callback
     def _async_zone_changed(self, event: Event[EventStateChangedData]) -> None:
-        """Re-count with the zone's new position or size."""
+        """Re-count when the zone appears, goes away, moves or is resized."""
+        # A zone's attributes also list who is in it, which doesn't change the area.
+        if area_circle(self.hass, self._subentry) == self._circle:
+            return
+        self._async_recompute()
         self.async_write_ha_state()
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Re-count with the new vehicles."""
+        self._async_recompute()
+        super()._handle_coordinator_update()
 
     @property
     @override
     def available(self) -> bool:
         """Return if vehicles were fetched and the area's zone exists."""
-        return (
-            super().available
-            and self.coordinator.data.vehicles is not None
-            and area_circle(self.hass, self._subentry) is not None
-        )
-
-    @property
-    @override
-    def native_value(self) -> float | None:
-        """Return the count or distance."""
-        circle = area_circle(self.hass, self._subentry)
-        vehicles = self.coordinator.data.vehicles
-        # Home Assistant reads the value only while the entity is available.
-        assert circle is not None and vehicles is not None
-        return self.entity_description.value_fn(
-            circle, vehicles_in(circle, vehicles), self.coordinator.data.vehicle_types
-        )
+        return super().available and self._attr_available

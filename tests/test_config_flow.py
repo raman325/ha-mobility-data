@@ -57,7 +57,7 @@ from . import (
     V2_URL,
     V3_URL,
     mock_feed,
-    serve_edited_v3_feed,
+    serve_edited_feed,
 )
 
 STATION_INFORMATION_TTL = timedelta(seconds=300)
@@ -117,7 +117,7 @@ async def test_user_flow_seasonal_system(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a system listing stations is added though it has none right now."""
-    await serve_edited_v3_feed(
+    await serve_edited_feed(
         hass,
         aioclient_mock,
         {"station_information": lambda doc: doc["data"].update(stations=[])},
@@ -509,7 +509,7 @@ async def test_add_station_removed_from_feed(
     options = result["data_schema"].schema[CONF_STATION_ID].config["options"]
     assert [option["value"] for option in options] == ["s2", "s3"]
 
-    await serve_edited_v3_feed(
+    await serve_edited_feed(
         hass,
         aioclient_mock,
         {
@@ -569,7 +569,7 @@ async def test_add_station_picker_without_subentries(
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    await serve_edited_v3_feed(hass, aioclient_mock, edits)
+    await serve_edited_feed(hass, aioclient_mock, edits)
     freezer.tick(STATION_INFORMATION_TTL)
 
     result = await hass.config_entries.subentries.async_init(
@@ -648,7 +648,7 @@ async def test_discovery_title_falls_back_to_the_discovered_name(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a system without a name or operator is titled as discovered."""
-    await serve_edited_v3_feed(
+    await serve_edited_feed(
         hass, aioclient_mock, {"system_information": _without_names}
     )
     result = await hass.config_entries.flow.async_init(
