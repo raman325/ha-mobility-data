@@ -17,7 +17,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from custom_components.transit.const import SUBENTRY_TYPE_AREA, UPDATE_INTERVAL
+from custom_components.mobility_data.const import SUBENTRY_TYPE_AREA, UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 

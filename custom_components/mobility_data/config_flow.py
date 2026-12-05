@@ -1,4 +1,4 @@
-"""Config flow for the Transit (GTFS & GBFS) integration."""
+"""Config flow for the MobilityData (GTFS & GBFS) integration."""
 
 import logging
 from typing import Any, override
@@ -43,7 +43,7 @@ URL_SCHEMA = probatio.Schema(
 )
 
 
-class TransitConfigFlow(ConfigFlow, domain=DOMAIN):
+class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for a transit feed."""
 
     VERSION = 1

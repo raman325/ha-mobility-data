@@ -13,7 +13,7 @@ from yarl import URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from custom_components.transit.const import STATION_FILE, VEHICLE_FILES
+from custom_components.mobility_data.const import STATION_FILE, VEHICLE_FILES
 
 
 class CannotAddSystem(Exception):

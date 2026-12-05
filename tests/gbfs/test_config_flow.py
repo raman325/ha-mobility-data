@@ -42,7 +42,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.transit.const import (
+from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,

@@ -27,13 +27,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from custom_components.transit.const import (
+from custom_components.mobility_data.const import (
     CONF_STATION_ID,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
 )
-from custom_components.transit.zones import subentry_circle
+from custom_components.mobility_data.zones import subentry_circle
 
 from .area import nearest_m, vehicles_in
 from .coordinator import GbfsConfigEntry, GbfsCoordinator

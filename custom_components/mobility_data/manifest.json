@@ -1,6 +1,6 @@
 {
-  "domain": "transit",
-  "name": "Transit (GTFS & GBFS)",
+  "domain": "mobility_data",
+  "name": "MobilityData (GTFS & GBFS)",
   "after_dependencies": ["zone"],
   "categories": [
     "vehicles_transport.bikes_scooters",
@@ -8,10 +8,10 @@
   ],
   "codeowners": ["@raman325"],
   "config_flow": true,
-  "documentation": "https://github.com/raman325/ha-transit",
+  "documentation": "https://github.com/raman325/ha-mobility-data",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/raman325/ha-transit/issues",
+  "issue_tracker": "https://github.com/raman325/ha-mobility-data/issues",
   "loggers": ["aiomobilitydatabase"],
   "requirements": ["aiomobilitydatabase==0.9.0"],
   "version": "0.0.0"

@@ -19,7 +19,7 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: mypy custom_components/transit
+        entry: mypy custom_components/mobility_data
         language: system
         pass_filenames: false
         types: [python]

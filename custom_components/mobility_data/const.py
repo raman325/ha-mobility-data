@@ -1,9 +1,9 @@
-"""Constants for the Transit (GTFS & GBFS) integration."""
+"""Constants for the MobilityData (GTFS & GBFS) integration."""
 
 from datetime import timedelta
 from enum import StrEnum
 
-DOMAIN = "transit"
+DOMAIN = "mobility_data"
 
 CONF_STATION_ID = "station_id"
 

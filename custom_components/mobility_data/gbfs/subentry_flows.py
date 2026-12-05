@@ -29,13 +29,13 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.location import distance
 
-from custom_components.transit.const import (
+from custom_components.mobility_data.const import (
     CONF_STATION_ID,
     DEFAULT_AREA_RADIUS,
     SUBENTRY_TYPE_STATION,
     VEHICLE_FILES,
 )
-from custom_components.transit.zones import (
+from custom_components.mobility_data.zones import (
     LOCATION_SCHEMA,
     ZONE_SCHEMA,
     location_data,

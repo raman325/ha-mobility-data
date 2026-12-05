@@ -30,7 +30,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.transit.const import (
+from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,
@@ -39,7 +39,7 @@ from custom_components.transit.const import (
     UPDATE_INTERVAL,
     FeedType,
 )
-from custom_components.transit.gbfs.area import vehicles_in
+from custom_components.mobility_data.gbfs.area import vehicles_in
 
 from . import DOCKLESS_URL, MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_feed
 
@@ -441,7 +441,7 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
     )
     count = "sensor.work_vehicles_available"
     with patch(
-        "custom_components.transit.gbfs.sensor.vehicles_in", wraps=vehicles_in
+        "custom_components.mobility_data.gbfs.sensor.vehicles_in", wraps=vehicles_in
     ) as scan:
         occupied = {
             **attributes,

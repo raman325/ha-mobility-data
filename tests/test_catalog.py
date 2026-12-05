@@ -7,7 +7,7 @@ from aiomobilitydatabase import BoundingFilterMethod, SourceInfo
 from aiomobilitydatabase.feeds import Circle, PublicCatalog, PublicGbfsFeed
 import pytest
 
-from custom_components.transit.catalog import (
+from custom_components.mobility_data.catalog import (
     GbfsCandidate,
     async_find_gbfs_feeds,
     circle_boxes,

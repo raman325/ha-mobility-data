@@ -258,7 +258,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["custom_components/transit"]
+source = ["custom_components/mobility_data"]
 
 [tool.coverage.report]
 fail_under = 100

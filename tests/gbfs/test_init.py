@@ -17,7 +17,7 @@ from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS, CONF
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from custom_components.transit.const import (
+from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,
@@ -180,7 +180,9 @@ async def test_vehicle_failure_keeps_stations(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a failing vehicle file doesn't fail the update, and is logged once."""
-    caplog.set_level(logging.INFO, logger="custom_components.transit.gbfs.coordinator")
+    caplog.set_level(
+        logging.INFO, logger="custom_components.mobility_data.gbfs.coordinator"
+    )
     # Registered first, so it wins over the fixture mock of the same URL.
     aioclient_mock.get(f"{BASE_URL}/v2/free_bike_status.json", status=500)
     mock_feed(aioclient_mock, "v2")

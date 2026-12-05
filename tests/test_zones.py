@@ -17,8 +17,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from custom_components.transit.const import SUBENTRY_TYPE_AREA
-from custom_components.transit.zones import (
+from custom_components.mobility_data.const import SUBENTRY_TYPE_AREA
+from custom_components.mobility_data.zones import (
     location_data,
     location_unique_id,
     radius_is_valid,

@@ -26,7 +26,7 @@ jobs:
       - run: uv pip install --system -r requirements_dev.txt
       - run: ruff format --check .
       - run: ruff check .
-      - run: mypy custom_components/transit
+      - run: mypy custom_components/mobility_data
 
   test:
     name: Tests

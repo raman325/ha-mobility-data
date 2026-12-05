@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 
-from custom_components.transit.const import (
+from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,

@@ -1,7 +1,7 @@
 {
-  "name": "Transit (GTFS & GBFS)",
+  "name": "MobilityData (GTFS & GBFS)",
   "zip_release": true,
-  "filename": "transit.zip",
+  "filename": "mobility_data.zip",
   "homeassistant": "2026.12.0",
   "render_readme": true,
   "hide_default_branch": true

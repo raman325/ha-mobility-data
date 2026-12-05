@@ -1,1 +1,1 @@
-"""Tests for the Transit (GTFS & GBFS) integration."""
+"""Tests for the MobilityData (GTFS & GBFS) integration."""

@@ -14,7 +14,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ github.event.release.tag_name }}
-      INTEGRATION: custom_components/transit
+      INTEGRATION: custom_components/mobility_data
     steps:
       - uses: actions/checkout@v7
       - name: Stamp the version
@@ -27,26 +27,26 @@ jobs:
           grep -qF "\"version\": \"${VERSION}\"" "${INTEGRATION}/manifest.json"
           test "$(git diff --numstat -- "${INTEGRATION}/manifest.json" | cut -f1,2)" = "$(printf '1\t1')"
           python3 -m json.tool "${INTEGRATION}/manifest.json" > /dev/null
-      # HACS unzips the asset into custom_components/transit/, so the files go
+      # HACS unzips the asset into custom_components/mobility_data/, so the files go
       # at the archive root.
       - name: Zip the integration
-        run: cd "${INTEGRATION}" && zip -r transit.zip ./ -x '__pycache__/*' '*/__pycache__/*' '*.pyc'
+        run: cd "${INTEGRATION}" && zip -r mobility_data.zip ./ -x '__pycache__/*' '*/__pycache__/*' '*.pyc'
       # Checked before upload: once uploaded, HACS can already install it.
       - name: Check the zip
         run: |
-          unzip -p "${INTEGRATION}/transit.zip" manifest.json | grep -qF "\"version\": \"${VERSION}\""
-          if unzip -Z1 "${INTEGRATION}/transit.zip" | grep -E '(^|/)__pycache__/|\.pyc$'; then
+          unzip -p "${INTEGRATION}/mobility_data.zip" manifest.json | grep -qF "\"version\": \"${VERSION}\""
+          if unzip -Z1 "${INTEGRATION}/mobility_data.zip" | grep -E '(^|/)__pycache__/|\.pyc$'; then
             echo "::error::The zip contains bytecode"
             exit 1
           fi
       - name: Upload the zip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${VERSION}" "${INTEGRATION}/transit.zip" --repo "${GITHUB_REPOSITORY}" --clobber
+        run: gh release upload "${VERSION}" "${INTEGRATION}/mobility_data.zip" --repo "${GITHUB_REPOSITORY}" --clobber
       # And the asset the release now holds, in case the upload went wrong.
       - name: Check the released asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download "${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern transit.zip --dir "${RUNNER_TEMP}/asset"
-          unzip -p "${RUNNER_TEMP}/asset/transit.zip" manifest.json | grep -qF "\"version\": \"${VERSION}\""
+          gh release download "${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern mobility_data.zip --dir "${RUNNER_TEMP}/asset"
+          unzip -p "${RUNNER_TEMP}/asset/mobility_data.zip" manifest.json | grep -qF "\"version\": \"${VERSION}\""

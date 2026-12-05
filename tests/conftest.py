@@ -1,4 +1,4 @@
-"""Fixtures for the Transit (GTFS & GBFS) integration tests."""
+"""Fixtures for the MobilityData (GTFS & GBFS) integration tests."""
 
 from collections.abc import Generator, Mapping
 import json
@@ -25,10 +25,10 @@ from homeassistant.data_entry_flow import (
 )
 from homeassistant.helpers.translation import async_get_translations
 
-from custom_components import transit
-from custom_components.transit.const import DOMAIN
+from custom_components import mobility_data
+from custom_components.mobility_data.const import DOMAIN
 
-TRANSLATIONS_PATH = Path(transit.__file__).parent / "translations" / "en.json"
+TRANSLATIONS_PATH = Path(mobility_data.__file__).parent / "translations" / "en.json"
 
 
 def _lookup(strings: dict[str, Any], key: str) -> str | None:
@@ -216,7 +216,7 @@ def home_location(hass: HomeAssistant) -> None:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Skip entry setup in flow tests."""
     with patch(
-        "custom_components.transit.async_setup_entry",
+        "custom_components.mobility_data.async_setup_entry",
         new_callable=AsyncMock,
         return_value=None,
     ) as mock_setup_entry:

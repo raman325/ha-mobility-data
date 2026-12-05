@@ -5,7 +5,7 @@ from typing import Any
 from aiomobilitydatabase.feeds import Circle, GbfsVehicle
 import pytest
 
-from custom_components.transit.gbfs.area import nearest_m, vehicles_in
+from custom_components.mobility_data.gbfs.area import nearest_m, vehicles_in
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
 
