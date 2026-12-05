@@ -1,19 +1,36 @@
 """Tests for the catalog search helpers."""
 
+import csv
+import io
 import math
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock
 
-from aiomobilitydatabase import BoundingFilterMethod, SourceInfo
-from aiomobilitydatabase.feeds import Circle, PublicCatalog, PublicGbfsFeed
+from aiomobilitydatabase import SourceInfo
+from aiomobilitydatabase.feeds import (
+    Circle,
+    MobilityFeedsClient,
+    PublicCatalog,
+    PublicGbfsFeed,
+)
 import pytest
+from pytest_homeassistant.common import load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.mobility_data.catalog import (
+    Box,
     GbfsCandidate,
     async_find_gbfs_feeds,
     circle_boxes,
 )
+from custom_components.mobility_data.const import DOMAIN
+
+from . import CATALOG_URL
 
 KM_PER_DEGREE = 111.32
+HEADER = load_fixture("feeds_v2.csv", DOMAIN).splitlines()[0].split(",")
 
 
 def _feed(
@@ -34,6 +51,34 @@ def _feed(
         bounding_box=None,
         bounding_box_generated_at=None,
     )
+
+
+def _box_row(feed_id: str, box: Box) -> dict[str, str]:
+    """Return an export row of a GBFS system covering a box."""
+    (south, north), (west, east) = box
+    return {
+        "id": feed_id,
+        "data_type": "gbfs",
+        "provider": "Bikes",
+        "urls.direct_download": f"https://{feed_id}.example.com/gbfs.json",
+        "urls.authentication_type": "0",
+        "location.bounding_box.minimum_latitude": repr(south),
+        "location.bounding_box.maximum_latitude": repr(north),
+        "location.bounding_box.minimum_longitude": repr(west),
+        "location.bounding_box.maximum_longitude": repr(east),
+    }
+
+
+def _catalog(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, rows: list[dict[str, str]]
+) -> PublicCatalog:
+    """Return a catalog reading an export of these rows."""
+    text = io.StringIO()
+    writer = csv.DictWriter(text, HEADER, restval="")
+    writer.writeheader()
+    writer.writerows(rows)
+    aioclient_mock.get(CATALOG_URL, text=text.getvalue())
+    return MobilityFeedsClient(session=async_get_clientsession(hass)).public_catalog
 
 
 def test_box_around_a_circle() -> None:
@@ -95,34 +140,66 @@ def test_box_across_the_antimeridian_is_split(
     assert lon_b == pytest.approx(east_box)
 
 
-async def test_find_queries_each_box_partially_enclosed() -> None:
-    """Test the catalog is asked for systems overlapping each box."""
-    catalog = AsyncMock(spec=PublicCatalog)
-    catalog.get_gbfs_feeds.return_value = []
-    circle = Circle(latitude=0.0, longitude=179.99, radius_m=5000)
-    await async_find_gbfs_feeds(catalog, circle)
-    assert catalog.get_gbfs_feeds.await_args_list == [
-        call(
-            limit=0,
-            dataset_latitudes=latitudes,
-            dataset_longitudes=longitudes,
-            bounding_filter_method=BoundingFilterMethod.PARTIALLY_ENCLOSED,
-        )
-        for latitudes, longitudes in circle_boxes(circle)
+async def test_find_systems_overlapping_or_inside_the_circle(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test systems whose box overlaps, covers or lies within the circle's are found.
+
+    Each once, even one whose box is the circle's, which matches both ways:
+    those overlapping or covering the box first, then those inside it.
+    """
+    circle = Circle(latitude=40.7, longitude=-74.0, radius_m=5000)
+    [box] = circle_boxes(circle)
+    (_, north), (west, east) = box
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
+        [
+            _box_row("covering", ((40.0, 41.0), (-75.0, -73.0))),
+            _box_row("equal", box),
+            _box_row("inside", ((40.69, 40.71), (-74.01, -73.99))),
+            _box_row("outside", ((51.4, 51.6), (-0.2, 0.1))),
+            _box_row("overlapping", ((north - 0.01, north + 0.5), (west, east))),
+            _box_row("touching", ((north, north + 0.5), (west, east))),
+        ],
+    )
+    found = await async_find_gbfs_feeds(catalog, circle)
+    assert [candidate.feed_id for candidate in found] == [
+        "covering",
+        "equal",
+        "overlapping",
+        "inside",
     ]
 
 
-async def test_find_filters_and_merges() -> None:
-    """Test systems without a URL or needing a key are left out, each once."""
-    catalog = AsyncMock(spec=PublicCatalog)
-    catalog.get_gbfs_feeds.side_effect = [
+async def test_find_across_the_antimeridian_lists_a_system_once(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a system in both boxes of a circle across 180° is found once."""
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
         [
-            _feed("a", provider="A Bikes"),
-            _feed("keyed", authentication_type=1),
-            _feed("no_url", url=None),
-            _feed("unstated", provider=None, authentication_type=None),
+            _box_row("east", ((-1.0, 1.0), (-180.0, -179.0))),
+            _box_row("spanning", ((-1.0, 1.0), (-180.0, 180.0))),
+            _box_row("west", ((-1.0, 1.0), (179.0, 180.0))),
         ],
-        [_feed("a", provider="A Bikes"), _feed("b", provider="B Bikes")],
+    )
+    found = await async_find_gbfs_feeds(
+        catalog, Circle(latitude=0.0, longitude=179.99, radius_m=5000)
+    )
+    assert [candidate.feed_id for candidate in found] == ["spanning", "west", "east"]
+
+
+async def test_find_filters() -> None:
+    """Test systems without a URL or needing a key are left out."""
+    catalog = AsyncMock(spec=PublicCatalog)
+    catalog.get_gbfs_feeds.return_value = [
+        _feed("a", provider="A Bikes"),
+        _feed("keyed", authentication_type=1),
+        _feed("no_url", url=None),
+        _feed("unstated", provider=None, authentication_type=None),
+        _feed("b", provider="B Bikes"),
     ]
     found = await async_find_gbfs_feeds(
         catalog, Circle(latitude=0.0, longitude=179.99, radius_m=5000)

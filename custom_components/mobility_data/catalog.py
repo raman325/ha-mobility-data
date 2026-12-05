@@ -1,10 +1,16 @@
 """Feeds in the Mobility Database's public catalog around a circle."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import math
 
 from aiomobilitydatabase import BoundingFilterMethod
-from aiomobilitydatabase.feeds import Circle, PublicCatalog
+from aiomobilitydatabase.feeds import (
+    Circle,
+    PublicCatalog,
+    PublicGbfsFeed,
+    PublicGtfsFeed,
+)
 
 # Kilometers per degree of latitude, and of longitude at the equator.
 KM_PER_DEGREE = 111.32
@@ -47,32 +53,53 @@ class GbfsCandidate:
     url: str
 
 
+async def async_feeds_in_circle[F: PublicGbfsFeed | PublicGtfsFeed](
+    circle: Circle,
+    query: Callable[[Box, BoundingFilterMethod], Awaitable[list[F]]],
+) -> list[F]:
+    """Return the feeds whose box overlaps, covers or lies within the circle's.
+
+    ``query`` returns the catalog's feeds passing one bounding filter for one
+    box. The catalog's partially enclosed filter is "overlaps or covers": a
+    feed the box encloses needs the completely enclosed one too. Each feed
+    once: per box, those overlapping or covering it, then those inside it.
+    """
+    found: dict[str, F] = {}
+    for box in circle_boxes(circle):
+        for method in (
+            BoundingFilterMethod.PARTIALLY_ENCLOSED,
+            BoundingFilterMethod.COMPLETELY_ENCLOSED,
+        ):
+            for feed in await query(box, method):
+                found.setdefault(feed.id, feed)
+    return list(found.values())
+
+
 async def async_find_gbfs_feeds(
     catalog: PublicCatalog, circle: Circle
 ) -> list[GbfsCandidate]:
-    """Return the catalog's GBFS systems whose coverage overlaps the circle.
+    """Return the catalog's GBFS systems whose coverage meets the circle's box.
 
     Left out: systems without an auto-discovery URL, and systems that need
-    authentication. Each system once, in catalog order within each box.
+    authentication. Order as :func:`async_feeds_in_circle`.
     """
-    found: dict[str, GbfsCandidate] = {}
-    for latitudes, longitudes in circle_boxes(circle):
-        for feed in await catalog.get_gbfs_feeds(
+
+    async def query(box: Box, method: BoundingFilterMethod) -> list[PublicGbfsFeed]:
+        latitudes, longitudes = box
+        return await catalog.get_gbfs_feeds(
             limit=0,
             dataset_latitudes=latitudes,
             dataset_longitudes=longitudes,
-            bounding_filter_method=BoundingFilterMethod.PARTIALLY_ENCLOSED,
-        ):
-            source = feed.source_info
-            if (
-                feed.id in found
-                or source.producer_url is None
-                or source.authentication_type not in (None, 0)
-            ):
-                continue
-            found[feed.id] = GbfsCandidate(
-                feed_id=feed.id,
-                name=feed.provider or feed.id,
-                url=source.producer_url,
-            )
-    return list(found.values())
+            bounding_filter_method=method,
+        )
+
+    return [
+        GbfsCandidate(
+            feed_id=feed.id,
+            name=feed.provider or feed.id,
+            url=feed.source_info.producer_url,
+        )
+        for feed in await async_feeds_in_circle(circle, query)
+        if feed.source_info.producer_url is not None
+        and feed.source_info.authentication_type in (None, 0)
+    ]

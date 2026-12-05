@@ -121,6 +121,14 @@ async def test_search_lists_gbfs_systems(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_catalog")
+async def test_search_lists_systems_inside_the_circle(hass: HomeAssistant) -> None:
+    """Test a circle around a system's whole coverage still lists it."""
+    result = await _search(hass, {**HOME, CONF_RADIUS: 50000})
+    _assert_feeds(result)
+    assert _gbfs_options(result) == ALL_NEAR_HOME
+
+
+@pytest.mark.usefixtures("mock_catalog")
 async def test_search_default_radius(hass: HomeAssistant) -> None:
     """Test a circle without a radius gets the default 5 km one.
 
