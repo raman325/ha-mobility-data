@@ -38,7 +38,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.location import distance
 
-from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
+from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION, VEHICLE_FILES
 from .coordinator import GbfsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,20 +62,23 @@ class CannotAddSystem(Exception):
 
 
 async def _async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
-    """Read a system's identity, requiring at least one station."""
+    """Read a system's identity, requiring stations or vehicles."""
     if not _is_http_url(url):
         raise CannotAddSystem("invalid_url")
     client = MobilityFeedsClient(session=async_get_clientsession(hass))
     try:
         feed = await client.get_gbfs_feed_from_url(url)
         system = await feed.get_system_info()
-        has_stations = bool(await feed.get_stations())
+        # Whether vehicles are published, not whether any are free right now.
+        publishes = bool(VEHICLE_FILES & await feed.get_file_names()) or bool(
+            await feed.get_stations()
+        )
     except SourceConnectionError as err:
         raise CannotAddSystem("cannot_connect") from err
     except FeedParseError as err:
         raise CannotAddSystem("invalid_feed") from err
-    if not has_stations:
-        raise CannotAddSystem("no_stations")
+    if not publishes:
+        raise CannotAddSystem("no_data")
     return system
 
 

@@ -6,7 +6,7 @@
       "cannot_connect": "Failed to connect",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL isn't an http or https URL.",
-      "no_stations": "This system has no stations. Systems with only free-floating vehicles aren't supported yet.",
+      "no_data": "This system publishes neither stations nor vehicles.",
       "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead.",
       "unknown": "Unexpected error"
     },
@@ -14,7 +14,7 @@
       "cannot_connect": "Failed to connect",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "Enter an http or https URL.",
-      "no_stations": "This system has no stations. Systems with only free-floating vehicles aren't supported yet.",
+      "no_data": "This system publishes neither stations nor vehicles.",
       "unknown": "Unexpected error"
     },
     "step": {

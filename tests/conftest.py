@@ -32,7 +32,7 @@ from homeassistant.helpers.translation import async_get_translations
 from custom_components import gbfs
 from custom_components.gbfs.const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
 
-from . import STATION_SUBENTRY_ID, V3_URL, mock_feed
+from . import DOCKLESS_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
 
 TRANSLATIONS_PATH = Path(gbfs.__file__).parent / "translations" / "en.json"
 
@@ -267,3 +267,34 @@ async def init_integration(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     return mock_config_entry
+
+
+@pytest.fixture
+def mock_dockless_feed(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
+    """Serve the dockless fixture system."""
+    mock_feed(aioclient_mock, "v3_dockless")
+    return aioclient_mock
+
+
+@pytest.fixture
+def dockless_entry() -> MockConfigEntry:
+    """Return the dockless system without subentries."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Scooters",
+        unique_id="example_scooters",
+        data={CONF_URL: DOCKLESS_URL},
+    )
+
+
+@pytest.fixture
+async def init_dockless(
+    hass: HomeAssistant,
+    dockless_entry: MockConfigEntry,
+    mock_dockless_feed: AiohttpClientMocker,
+) -> MockConfigEntry:
+    """Set up the dockless system."""
+    dockless_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(dockless_entry.entry_id)
+    await hass.async_block_till_done()
+    return dockless_entry

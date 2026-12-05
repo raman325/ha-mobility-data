@@ -1,0 +1,16 @@
+{
+  "last_updated": "2026-11-05T12:00:00Z",
+  "ttl": 0,
+  "version": "3.0",
+  "data": {
+    "vehicles": [
+      { "vehicle_id": "sc1", "lat": 40.701, "lon": -74.0, "is_reserved": false, "is_disabled": false, "vehicle_type_id": "scooter", "current_range_meters": 12000, "last_reported": "2026-11-05T11:59:00Z" },
+      { "vehicle_id": "sc2", "lat": 40.703, "lon": -74.0, "is_reserved": false, "is_disabled": false, "vehicle_type_id": "scooter", "current_range_meters": 9000, "last_reported": "2026-11-05T11:59:00Z" },
+      { "vehicle_id": "eb1", "lat": 40.7, "lon": -74.004, "is_reserved": false, "is_disabled": false, "vehicle_type_id": "ebike", "current_range_meters": 30000, "last_reported": "2026-11-05T11:59:00Z" },
+      { "vehicle_id": "sc3", "lat": 40.7005, "lon": -74.0, "is_reserved": true, "is_disabled": false, "vehicle_type_id": "scooter", "current_range_meters": 8000, "last_reported": "2026-11-05T11:59:00Z" },
+      { "vehicle_id": "sc4", "lat": 40.7002, "lon": -74.0, "is_reserved": false, "is_disabled": true, "vehicle_type_id": "scooter", "current_range_meters": 0, "last_reported": "2026-11-05T11:59:00Z" },
+      { "vehicle_id": "d1", "lat": 40.7001, "lon": -74.0, "station_id": "hub", "is_reserved": false, "is_disabled": false, "vehicle_type_id": "ebike", "current_range_meters": 40000, "last_reported": "2026-11-05T11:59:00Z" },
+      { "vehicle_id": "sc5", "lat": 40.72, "lon": -74.0, "is_reserved": false, "is_disabled": false, "vehicle_type_id": "scooter", "current_range_meters": 15000, "last_reported": "2026-11-05T11:59:00Z" }
+    ]
+  }
+}

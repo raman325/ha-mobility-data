@@ -28,6 +28,8 @@ DOCUMENTS = (
     "station_information",
     "station_status",
     "vehicle_types",
+    "vehicle_status",
+    "free_bike_status",
 )
 
 

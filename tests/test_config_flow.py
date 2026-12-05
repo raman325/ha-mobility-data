@@ -60,8 +60,41 @@ async def test_user_flow(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "example_bikes"
 
 
-def _serve_dockless(aioclient_mock: AiohttpClientMocker) -> None:
-    mock_feed(aioclient_mock, "v3_dockless")
+@pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
+async def test_user_flow_dockless(hass: HomeAssistant) -> None:
+    """Test a system with only free-floating vehicles can be added."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: DOCKLESS_URL}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Example Scooters"
+    assert result["result"].unique_id == "example_scooters"
+
+
+EMPTY_URL = f"{BASE_URL}/empty/gbfs.json"
+
+
+def _serve_empty(aioclient_mock: AiohttpClientMocker) -> None:
+    """Serve a system that publishes neither stations nor vehicles."""
+    aioclient_mock.get(
+        EMPTY_URL,
+        json={
+            "last_updated": "2026-11-05T12:00:00Z",
+            "ttl": 0,
+            "version": "3.0",
+            "data": {
+                "feeds": [
+                    {
+                        "name": "system_information",
+                        "url": f"{BASE_URL}/v3/system_information.json",
+                    }
+                ]
+            },
+        },
+    )
     aioclient_mock.get(
         f"{BASE_URL}/v3/system_information.json",
         text=load_fixture("v3/system_information.json", DOMAIN),
@@ -93,7 +126,7 @@ URL_ERROR_CASES = [
         "invalid_feed",
         id="invalid_feed",
     ),
-    pytest.param(DOCKLESS_URL, _serve_dockless, "no_stations", id="no_stations"),
+    pytest.param(EMPTY_URL, _serve_empty, "no_data", id="no_data"),
 ]
 
 

@@ -1,4 +1,4 @@
-aiomobilitydatabase==0.7.1
+aiomobilitydatabase @ git+https://github.com/raman325/aiomobilitydatabase.git@c7029d3f5ddc1469e65c6896522a35ffb16131b1
 homeassistant==2026.12.0
 mypy==2.4.1
 pre-commit==4.7.0
