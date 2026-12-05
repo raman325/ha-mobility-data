@@ -72,7 +72,7 @@
           "gbfs_url": "Enter a bike or scooter share's GBFS URL",
           "search": "Find feeds near a location"
         },
-        "title": "Add a transit feed"
+        "title": "Add a feed"
       }
     }
   },

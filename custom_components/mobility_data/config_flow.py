@@ -114,7 +114,7 @@ def _escape_markdown(text: str) -> str:
 
 
 class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for a transit feed."""
+    """Handle a config flow for a mobility feed."""
 
     VERSION = 1
 

@@ -1,4 +1,4 @@
-"""Sensors of transit feeds."""
+"""Sensors of mobility feeds."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
