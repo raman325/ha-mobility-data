@@ -258,7 +258,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["custom_components/gbfs"]
+source = ["custom_components/transit"]
 
 [tool.coverage.report]
 fail_under = 100

@@ -17,8 +17,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from custom_components.gbfs.area import area_circle, nearest_m, vehicles_in
-from custom_components.gbfs.const import SUBENTRY_TYPE_AREA
+from custom_components.transit.area import area_circle, nearest_m, vehicles_in
+from custom_components.transit.const import SUBENTRY_TYPE_AREA
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
 

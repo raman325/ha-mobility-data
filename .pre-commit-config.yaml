@@ -19,7 +19,7 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: mypy custom_components/gbfs
+        entry: mypy custom_components/transit
         language: system
         pass_filenames: false
         types: [python]

@@ -1,4 +1,4 @@
-"""Tests for the GBFS integration."""
+"""Tests for the Transit (GTFS & GBFS) integration."""
 
 from collections.abc import Callable
 from typing import Any
@@ -12,7 +12,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.gbfs.const import DOMAIN
+from custom_components.transit.const import DOMAIN
 
 BASE_URL = "https://gbfs.example.com"
 V3_URL = f"{BASE_URL}/v3/gbfs.json"

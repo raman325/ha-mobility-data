@@ -1,4 +1,4 @@
-"""The General Bikeshare Feed Specification (GBFS) integration."""
+"""The Transit (GTFS & GBFS) integration."""
 
 from aiomobilitydatabase.feeds import MobilityFeedsClient, MobilityFeedsError
 

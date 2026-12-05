@@ -1,8 +1,8 @@
-"""Constants for the GBFS integration."""
+"""Constants for the Transit (GTFS & GBFS) integration."""
 
 from datetime import timedelta
 
-DOMAIN = "gbfs"
+DOMAIN = "transit"
 
 CONF_STATION_ID = "station_id"
 

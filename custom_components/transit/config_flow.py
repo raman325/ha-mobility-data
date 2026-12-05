@@ -1,4 +1,4 @@
-"""Config flow for the GBFS integration."""
+"""Config flow for the Transit (GTFS & GBFS) integration."""
 
 from collections.abc import Iterable, Mapping
 from http import HTTPStatus
@@ -130,8 +130,8 @@ def _is_http_url(url: str) -> bool:
         return False
 
 
-class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for a GBFS system."""
+class TransitConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for a transit feed."""
 
     VERSION = 1
 

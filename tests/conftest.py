@@ -1,4 +1,4 @@
-"""Fixtures for the GBFS integration tests."""
+"""Fixtures for the Transit (GTFS & GBFS) integration tests."""
 
 from collections.abc import Generator, Mapping
 import json
@@ -29,12 +29,16 @@ from homeassistant.data_entry_flow import (
 )
 from homeassistant.helpers.translation import async_get_translations
 
-from custom_components import gbfs
-from custom_components.gbfs.const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
+from custom_components import transit
+from custom_components.transit.const import (
+    CONF_STATION_ID,
+    DOMAIN,
+    SUBENTRY_TYPE_STATION,
+)
 
 from . import DOCKLESS_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
 
-TRANSLATIONS_PATH = Path(gbfs.__file__).parent / "translations" / "en.json"
+TRANSLATIONS_PATH = Path(transit.__file__).parent / "translations" / "en.json"
 
 
 def _lookup(strings: dict[str, Any], key: str) -> str | None:
@@ -229,7 +233,7 @@ def mock_v3_feed(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Skip entry setup in flow tests."""
     with patch(
-        "custom_components.gbfs.async_setup_entry",
+        "custom_components.transit.async_setup_entry",
         new_callable=AsyncMock,
         return_value=None,
     ) as mock_setup_entry:
