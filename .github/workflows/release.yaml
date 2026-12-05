@@ -1,0 +1,52 @@
+---
+name: Release
+
+# yamllint disable-line rule:truthy
+on:
+  release:
+    types: [published]
+
+jobs:
+  release_zip_file:
+    name: Prepare release asset
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ github.event.release.tag_name }}
+      INTEGRATION: custom_components/gbfs
+    steps:
+      - uses: actions/checkout@v7
+      - name: Stamp the version
+        run: |
+          sed -i "s/\"version\": \"0.0.0\"/\"version\": \"${VERSION}\"/" "${INTEGRATION}/manifest.json"
+      # A sed pattern that stops matching edits nothing and exits 0, so the
+      # asset would ship with 0.0.0; fail the release instead.
+      - name: Check the stamped version
+        run: |
+          grep -qF "\"version\": \"${VERSION}\"" "${INTEGRATION}/manifest.json"
+          test "$(git diff --numstat -- "${INTEGRATION}/manifest.json" | cut -f1,2)" = "$(printf '1\t1')"
+          python3 -m json.tool "${INTEGRATION}/manifest.json" > /dev/null
+      # HACS unzips the asset into custom_components/gbfs/, so the files go
+      # at the archive root.
+      - name: Zip the integration
+        run: cd "${INTEGRATION}" && zip -r gbfs.zip ./ -x '__pycache__/*' '*/__pycache__/*' '*.pyc'
+      # Checked before upload: once uploaded, HACS can already install it.
+      - name: Check the zip
+        run: |
+          unzip -p "${INTEGRATION}/gbfs.zip" manifest.json | grep -qF "\"version\": \"${VERSION}\""
+          if unzip -Z1 "${INTEGRATION}/gbfs.zip" | grep -E '(^|/)__pycache__/|\.pyc$'; then
+            echo "::error::The zip contains bytecode"
+            exit 1
+          fi
+      - name: Upload the zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${VERSION}" "${INTEGRATION}/gbfs.zip" --repo "${GITHUB_REPOSITORY}" --clobber
+      # And the asset the release now holds, in case the upload went wrong.
+      - name: Check the released asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern gbfs.zip --dir "${RUNNER_TEMP}/asset"
+          unzip -p "${RUNNER_TEMP}/asset/gbfs.zip" manifest.json | grep -qF "\"version\": \"${VERSION}\""
