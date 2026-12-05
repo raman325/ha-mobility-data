@@ -1,11 +1,17 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection
 import logging
 from typing import Any, override
 
-from aiomobilitydatabase.feeds import Circle, FeedParseError, SourceConnectionError
+from aiomobilitydatabase.feeds import (
+    Circle,
+    FeedParseError,
+    MobilityFeedsClient,
+    PublicCatalog,
+    SourceConnectionError,
+)
 import probatio
 
 from homeassistant.config_entries import (
@@ -27,6 +33,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers import discovery_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
     LocationSelectorConfig,
@@ -41,7 +48,6 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.typing import DiscoveryInfoType
 
 from .catalog import GbfsCandidate, async_find_gbfs_feeds
-from .client import async_get_client
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -74,13 +80,12 @@ SEARCH_SCHEMA = probatio.Schema(
 )
 
 
-def _candidate_labels(candidates: Iterable[GbfsCandidate]) -> dict[str, str]:
+def _candidate_labels(candidates: Collection[GbfsCandidate]) -> dict[str, str]:
     """Label each candidate by name, adding the feed id where names repeat.
 
     The catalog names GBFS systems by provider, and a provider can run several
     systems close together.
     """
-    candidates = list(candidates)
     counts = Counter(candidate.name for candidate in candidates)
     return {
         candidate.feed_id: (
@@ -102,7 +107,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovered_url = ""
         self._discovered_title = ""
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
-        self._gbfs_labels: dict[str, str] = {}
+        # The flow's own: its cache holds the parsed export (megabytes) until
+        # the catalog is dropped, so it goes with the flow.
+        self._catalog: PublicCatalog | None = None
 
     @classmethod
     @callback
@@ -145,10 +152,12 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     longitude=location[CONF_LONGITUDE],
                     radius_m=location[CONF_RADIUS],
                 )
+                if self._catalog is None:
+                    self._catalog = MobilityFeedsClient(
+                        session=async_get_clientsession(self.hass)
+                    ).public_catalog
                 try:
-                    candidates = await async_find_gbfs_feeds(
-                        async_get_client(self.hass).public_catalog, circle
-                    )
+                    candidates = await async_find_gbfs_feeds(self._catalog, circle)
                 except SourceConnectionError:
                     errors["base"] = "cannot_connect"
                 except FeedParseError:
@@ -167,9 +176,6 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                         for candidate in candidates
                         if candidate.url not in configured
                     }
-                    self._gbfs_labels = _candidate_labels(
-                        self._gbfs_candidates.values()
-                    )
                     if self._gbfs_candidates:
                         return await self.async_step_feeds()
                     errors["base"] = "no_feeds"
@@ -212,7 +218,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                         SelectSelectorConfig(
                             options=[
                                 SelectOptionDict(value=feed_id, label=label)
-                                for feed_id, label in self._gbfs_labels.items()
+                                for feed_id, label in _candidate_labels(
+                                    self._gbfs_candidates.values()
+                                ).items()
                             ],
                             multiple=True,
                             mode=SelectSelectorMode.LIST,

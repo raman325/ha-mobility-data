@@ -160,17 +160,23 @@ async def test_search_leaves_out_configured_systems(hass: HomeAssistant) -> None
     ]
 
 
-async def test_search_reads_the_catalog_once(
+async def test_search_reads_the_catalog_once_per_flow(
     hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
-    """Test later searches, in the same flow or another, reuse the export."""
+    """Test a second search in the flow reuses the export."""
     result = await _search(hass, NOWHERE)
     assert result["errors"] == {"base": "no_feeds"}
-    result = await _search_again(hass, result)
-    _assert_feeds(result)
-    result = await _search(hass)
-    _assert_feeds(result)
+    _assert_feeds(await _search_again(hass, result))
     assert mock_catalog.call_count == 1
+
+
+async def test_search_new_flow_reads_the_catalog_again(
+    hass: HomeAssistant, mock_catalog: AiohttpClientMocker
+) -> None:
+    """Test a new flow downloads the export again: the catalog goes with a flow."""
+    _assert_feeds(await _search(hass))
+    _assert_feeds(await _search(hass))
+    assert mock_catalog.call_count == 2
 
 
 @pytest.mark.usefixtures("mock_catalog")
