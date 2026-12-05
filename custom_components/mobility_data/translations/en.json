@@ -11,7 +11,7 @@
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL isn't an http or https URL.",
       "no_data": "This system publishes neither stations nor vehicles.",
-      "nothing_added": "None of the picked feeds can be added:\n{skipped}",
+      "nothing_added": "No picked feed was added to **Discovered**:\n{skipped}",
       "same_system": "Same system as {other}",
       "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead.",
       "unknown": "Unexpected error"

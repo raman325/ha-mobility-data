@@ -657,6 +657,23 @@ async def test_discovery_already_configured(
     assert result["reason"] == "already_configured"
 
 
+async def test_discovery_reloads_entry_in_setup_retry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test discovering a system whose entry is retrying setup reloads it."""
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_INTEGRATION_DISCOVERY},
+            data=DISCOVERY_DATA,
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
 async def test_discovery_already_in_progress(hass: HomeAssistant) -> None:
     """Test a system is only offered once while its discovery is pending."""
     for expected in (FlowResultType.FORM, FlowResultType.ABORT):

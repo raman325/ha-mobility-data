@@ -345,7 +345,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         # Every discovery here was picked by the user, so a system they ignored
         # is offered again, as Home Assistant lets the user step add it.
         if entry is not None and entry.source != SOURCE_IGNORE:
-            return self.async_abort(reason="already_configured")
+            # Aborts, reloading an entry in setup retry: the system answered.
+            self._abort_if_unique_id_configured()
         self._discovered_url = discovery_info[CONF_URL]
         self._discovered_title = discovery_info[CONF_TITLE]
         self.context["title_placeholders"] = {"name": self._discovered_title}
