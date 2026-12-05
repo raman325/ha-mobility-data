@@ -10,6 +10,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data.const import DOMAIN
@@ -60,3 +61,13 @@ async def serve_edited_feed(
         edit(document)
         aioclient_mock.get(f"{BASE_URL}/{version}/{name}.json", json=document)
     mock_feed(aioclient_mock, version)
+
+
+async def start_gbfs_url_flow(hass: HomeAssistant) -> ConfigFlowResult:
+    """Start a user flow and pick adding a system by its URL."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "gbfs_url"}
+    )

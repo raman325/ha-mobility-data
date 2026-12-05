@@ -60,6 +60,7 @@ from . import (
     V3_URL,
     mock_feed,
     serve_edited_feed,
+    start_gbfs_url_flow,
 )
 
 STATION_INFORMATION_TTL = timedelta(seconds=300)
@@ -68,11 +69,9 @@ STATION_INFORMATION_TTL = timedelta(seconds=300)
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
 async def test_user_flow(hass: HomeAssistant) -> None:
     """Test adding a system by its discovery URL."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "gbfs_url"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: V3_URL}
@@ -86,9 +85,7 @@ async def test_user_flow(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
 async def test_user_flow_dockless(hass: HomeAssistant) -> None:
     """Test a system with only free-floating vehicles can be added."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: DOCKLESS_URL}
     )
@@ -104,9 +101,7 @@ async def test_user_flow_dockless_v2(
 ) -> None:
     """Test a 2.x system listing only free_bike_status can be added."""
     mock_feed(aioclient_mock, "v2_dockless")
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: V2_DOCKLESS_URL}
     )
@@ -124,9 +119,7 @@ async def test_user_flow_seasonal_system(
         aioclient_mock,
         {"station_information": lambda doc: doc["data"].update(stations=[])},
     )
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: V3_URL}
     )
@@ -252,9 +245,7 @@ async def test_user_flow_errors(
 ) -> None:
     """Test errors are shown and the flow recovers."""
     serve(aioclient_mock)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: url}
     )
@@ -274,9 +265,7 @@ async def test_user_flow_unexpected_error(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test an unexpected error is shown and the flow recovers."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     with _unexpected_error():
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_URL: V3_URL}
@@ -297,9 +286,7 @@ async def test_user_flow_already_configured(
 ) -> None:
     """Test a system can only be added once."""
     mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: V3_URL}
     )
@@ -783,9 +770,7 @@ async def test_manual_add_replaces_pending_discovery(hass: HomeAssistant) -> Non
     )
     assert discovery["step_id"] == "discovery_confirm"
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: V3_URL}
     )

@@ -3,9 +3,16 @@
 import logging
 from typing import Any, override
 
+from aiomobilitydatabase.feeds import (
+    Circle,
+    FeedParseError,
+    MobilityFeedsClient,
+    SourceConnectionError,
+)
 import probatio
 
 from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigEntryState,
@@ -13,17 +20,35 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     ConfigSubentryFlow,
 )
-from homeassistant.const import CONF_NAME, CONF_URL
+from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
+    CONF_NAME,
+    CONF_RADIUS,
+    CONF_URL,
+)
 from homeassistant.core import callback
+from homeassistant.helpers import discovery_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    LocationSelector,
+    LocationSelectorConfig,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 from homeassistant.helpers.typing import DiscoveryInfoType
 
+from .catalog import GbfsCandidate, async_find_gbfs_feeds
 from .const import (
     CONF_FEED_TYPE,
+    CONF_GBFS_FEEDS,
+    DEFAULT_SEARCH_RADIUS,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
@@ -31,6 +56,7 @@ from .const import (
 )
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
+from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,6 +64,14 @@ URL_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_URL): TextSelector(
             TextSelectorConfig(type=TextSelectorType.URL)
+        )
+    }
+)
+
+SEARCH_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_LOCATION): LocationSelector(
+            LocationSelectorConfig(radius=True)
         )
     }
 )
@@ -52,6 +86,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize the flow."""
         self._discovered_url = ""
         self._discovered_title = ""
+        self._gbfs_candidates: dict[str, GbfsCandidate] = {}
 
     @classmethod
     @callback
@@ -69,8 +104,122 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Add a system by its auto-discovery URL."""
-        return await self._async_step_url("user", user_input, None)
+        """Ask how to find the feed."""
+        return self.async_show_menu(step_id="user", menu_options=["search", "gbfs_url"])
+
+    async def async_step_gbfs_url(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a GBFS system by its auto-discovery URL."""
+        return await self._async_step_url("gbfs_url", user_input, None)
+
+    async def async_step_search(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Find the catalog's feeds around a circle on the map."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            location = location_data(user_input[CONF_LOCATION], DEFAULT_SEARCH_RADIUS)
+            if not radius_is_valid(location[CONF_RADIUS]):
+                errors[CONF_LOCATION] = "invalid_radius"
+            else:
+                circle = Circle(
+                    latitude=location[CONF_LATITUDE],
+                    longitude=location[CONF_LONGITUDE],
+                    radius_m=location[CONF_RADIUS],
+                )
+                client = MobilityFeedsClient(session=async_get_clientsession(self.hass))
+                try:
+                    candidates = await async_find_gbfs_feeds(
+                        client.public_catalog, circle
+                    )
+                except SourceConnectionError, FeedParseError:
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected exception searching the catalog")
+                    errors["base"] = "unknown"
+                else:
+                    configured = {
+                        entry.data[CONF_URL]
+                        for entry in self._async_current_entries(include_ignore=False)
+                        if entry.data[CONF_FEED_TYPE] == FeedType.GBFS
+                    }
+                    self._gbfs_candidates = {
+                        candidate.feed_id: candidate
+                        for candidate in candidates
+                        if candidate.url not in configured
+                    }
+                    if self._gbfs_candidates:
+                        return await self.async_step_feeds()
+                    errors["base"] = "no_feeds"
+        return self.async_show_form(
+            step_id="search",
+            data_schema=self.add_suggested_values_to_schema(
+                SEARCH_SCHEMA,
+                user_input
+                or {
+                    CONF_LOCATION: {
+                        CONF_LATITUDE: self.hass.config.latitude,
+                        CONF_LONGITUDE: self.hass.config.longitude,
+                        CONF_RADIUS: DEFAULT_SEARCH_RADIUS,
+                    }
+                },
+            ),
+            errors=errors,
+        )
+
+    async def async_step_feeds(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the feeds to add."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            # The selector only accepts listed options.
+            picks = [
+                self._gbfs_candidates[feed_id]
+                for feed_id in user_input.get(CONF_GBFS_FEEDS, [])
+            ]
+            if picks:
+                return await self._async_discover(picks)
+            errors["base"] = "nothing_selected"
+        return self.async_show_form(
+            step_id="feeds",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Optional(CONF_GBFS_FEEDS): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value=candidate.feed_id, label=candidate.name
+                                )
+                                for candidate in self._gbfs_candidates.values()
+                            ],
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def _async_discover(self, picks: list[GbfsCandidate]) -> ConfigFlowResult:
+        """Offer each pick under Discovered."""
+        for candidate in picks:
+            discovery_flow.async_create_flow(
+                self.hass,
+                DOMAIN,
+                {"source": SOURCE_INTEGRATION_DISCOVERY},
+                {
+                    CONF_FEED_TYPE: FeedType.GBFS,
+                    CONF_URL: candidate.url,
+                    CONF_NAME: candidate.name,
+                },
+            )
+        return self.async_abort(
+            reason="discovered",
+            description_placeholders={"count": str(len(picks))},
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -82,7 +231,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
     ) -> ConfigFlowResult:
-        """Confirm a system another integration found, such as Mobility Database."""
+        """Confirm a system the search step found."""
         url: str = discovery_info[CONF_URL]
         try:
             system = await async_read_system(self.hass, url)

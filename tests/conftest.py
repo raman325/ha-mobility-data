@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import (
     DISCOVERY_SOURCES,
@@ -27,6 +29,8 @@ from homeassistant.helpers.translation import async_get_translations
 
 from custom_components import mobility_data
 from custom_components.mobility_data.const import DOMAIN
+
+from . import CATALOG_URL
 
 TRANSLATIONS_PATH = Path(mobility_data.__file__).parent / "translations" / "en.json"
 
@@ -221,3 +225,10 @@ def mock_setup_entry() -> Generator[AsyncMock]:
         return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
+
+
+@pytest.fixture
+def mock_catalog(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
+    """Serve the catalog fixture as the public export."""
+    aioclient_mock.get(CATALOG_URL, text=load_fixture("feeds_v2.csv", DOMAIN))
+    return aioclient_mock

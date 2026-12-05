@@ -2,9 +2,10 @@
   "config": {
     "flow_title": "{name}",
     "abort": {
-      "already_configured": "This system is already added.",
+      "already_configured": "This feed is already added.",
       "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
+      "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL isn't an http or https URL.",
       "no_data": "This system publishes neither stations nor vehicles.",
@@ -15,13 +16,34 @@
       "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
+      "invalid_radius": "The radius must be greater than 0.",
       "invalid_url": "Enter an http or https URL.",
       "no_data": "This system publishes neither stations nor vehicles.",
+      "no_feeds": "No feeds that can be added were found here. Try a larger radius.",
+      "nothing_selected": "Pick at least one feed.",
       "unknown": "Unexpected error"
     },
     "step": {
       "discovery_confirm": {
         "description": "Do you want to add {name}?"
+      },
+      "feeds": {
+        "data": {
+          "gbfs_feeds": "Bike & scooter share (GBFS)"
+        },
+        "data_description": {
+          "gbfs_feeds": "Systems renting out bikes, scooters, mopeds or cars."
+        },
+        "description": "Each feed you pick is offered under **Discovered** on the integrations page, where you add it.",
+        "title": "Pick feeds"
+      },
+      "gbfs_url": {
+        "data": {
+          "url": "URL"
+        },
+        "data_description": {
+          "url": "The system's GBFS auto-discovery URL, usually ending in gbfs.json."
+        }
       },
       "reconfigure": {
         "data": {
@@ -31,13 +53,21 @@
           "url": "The system's GBFS auto-discovery URL, usually ending in gbfs.json."
         }
       },
-      "user": {
+      "search": {
         "data": {
-          "url": "URL"
+          "location": "Location"
         },
         "data_description": {
-          "url": "The system's GBFS auto-discovery URL, usually ending in gbfs.json."
-        }
+          "location": "Feeds in the Mobility Database catalog whose coverage overlaps the circle are listed."
+        },
+        "title": "Find feeds"
+      },
+      "user": {
+        "menu_options": {
+          "gbfs_url": "Enter a bike or scooter share's GBFS URL",
+          "search": "Find feeds near a location"
+        },
+        "title": "Add a transit feed"
       }
     }
   },

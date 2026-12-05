@@ -28,3 +28,9 @@ class FeedType(StrEnum):
 
     GBFS = "gbfs"
     GTFS = "gtfs"
+
+
+CONF_GBFS_FEEDS = "gbfs_feeds"
+
+# The radius the search circle starts with, in meters.
+DEFAULT_SEARCH_RADIUS = 5000
