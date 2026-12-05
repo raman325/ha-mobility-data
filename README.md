@@ -4,6 +4,9 @@ Shows how many shared bikes, e-bikes, scooters and other vehicles are
 available at docking stations and in areas you choose, for any system that
 publishes a [GBFS](https://gbfs.org) feed.
 
+Only GBFS (shared bikes, scooters, mopeds and cars) works today. Support
+for GTFS (transit schedules) is coming.
+
 ## Install
 
 Until the integration is listed in the Home Assistant Marketplace, add this
@@ -17,11 +20,16 @@ Go to **Settings > Devices & services > Add integration > MobilityData (GTFS &
 GBFS)** and choose one of:
 
 - **Find feeds near a location.** Draw a circle on the map (it starts at
-  your home with a 5 km radius). The integration lists the systems in the
-  [Mobility Database](https://mobilitydatabase.org) catalog whose coverage
-  overlaps it. Systems that need credentials, and ones you already added,
-  aren't listed; when one provider runs several systems nearby, each is
-  shown with its catalog ID. Each system you pick is checked and then
+  your home with a 5 km radius). The
+  [Mobility Database](https://mobilitydatabase.org) catalog gives each
+  system's coverage as a bounding box (a latitude and longitude rectangle),
+  and the integration lists the systems whose box overlaps or lies within
+  the box around your circle.
+  Systems that need credentials, ones the catalog marks as replaced by
+  another entry, and ones you already added, aren't listed; when one
+  provider runs several systems nearby, each is shown with its catalog ID.
+  A system the catalog gives no bounding box for can't be found this way;
+  add it by its URL instead. Each system you pick is checked and then
   offered under **Discovered** on the integrations page, where you add it.
   The closing message names any pick that wasn't offered and why: it can't
   be read, it's already added, it's already waiting under Discovered, or
@@ -35,6 +43,17 @@ A system can be added if it lists docking stations or free-floating
 vehicles. A seasonal system with no stations right now is fine. Systems
 that refuse access (HTTP 401 or 403) can't be added, because the
 integration doesn't support credentials for them.
+
+## Change a system's URL
+
+If a system moves its feed, open the system's entry and choose
+**Reconfigure**, then enter the new auto-discovery URL. The URL must serve
+the same system (the same GBFS `system_id`); a URL of a different system is
+refused, so add that one as a new system instead. The stations and areas
+you added are kept, and the system reloads with the new URL.
+
+If the URL starts serving a different system, the entry fails to set up
+and says so. Reconfigure it with the URL its system moved to, or remove it.
 
 ## Stations
 
