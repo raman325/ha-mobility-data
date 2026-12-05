@@ -7,7 +7,7 @@
       "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
       "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
-      "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nThese can't be added:\n{skipped}",
+      "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL isn't an http or https URL.",
       "no_data": "This system publishes neither stations nor vehicles.",

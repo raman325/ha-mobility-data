@@ -72,7 +72,7 @@ _LOGGER = logging.getLogger(__name__)
 # How many picked systems are read at once.
 CHECK_CONCURRENCY = 4
 
-_MARKDOWN_SPECIAL = re.compile(r"([\\*_`\[\]<>])")
+_MARKDOWN_SPECIAL = re.compile(r"([\\*_`~|\[\]<>])")
 
 URL_SCHEMA = probatio.Schema(
     {
@@ -256,11 +256,6 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected exception reading a GBFS system")
             return "unknown"
-        if any(
-            entry.unique_id == system.system_id
-            for entry in self._async_current_entries(include_ignore=False)
-        ):
-            return "already_configured"
         return system
 
     async def _async_discover(self, picks: list[GbfsCandidate]) -> ConfigFlowResult:

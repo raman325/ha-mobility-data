@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_USER,
+    ConfigEntryState,
 )
 from homeassistant.const import (
     CONF_LATITUDE,
@@ -397,6 +398,28 @@ async def test_feeds_skip_system_already_added(
         "- Example Bikes: This feed is already added."
     )
     assert _discovery_flows(hass) == []
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_feeds_pick_reloads_retrying_entry(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test picking a system whose entry is retrying setup reloads that entry."""
+    mock_feed(aioclient_mock, "v3")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="example_bikes",
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: MIRROR_URL},
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await _pick(hass, "gbfs-example")
+    assert result["reason"] == "nothing_added"
+    assert result["description_placeholders"]["skipped"] == (
+        "- Example Bikes: This feed is already added."
+    )
+    reload.assert_called_once_with(entry.entry_id)
 
 
 @pytest.mark.usefixtures("mock_catalog")
