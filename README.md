@@ -40,6 +40,7 @@ If the system publishes vehicles, **Add area** counts the free-floating
 vehicles inside a circle. Choose one of:
 
 - A zone. The area follows the zone's position and size.
+- A person or device tracker, and a radius. The area moves with it.
 - A spot on the map and a radius.
 
 Each area gets these sensors:
@@ -53,6 +54,12 @@ To change an area, use **Change area**. A map area can be moved or renamed;
 a zone area can be pointed at another zone. If the zone is deleted or its
 entity ID is renamed, the area's sensors are unavailable until a zone with
 that entity ID exists again or you pick another zone.
+
+A tracker area can follow another person or device tracker, or get a new
+radius. If the tracker reports no position (a router-based tracker, or a
+person away without GPS) or is deleted, the area's sensors are unavailable
+until it has a position again. Positions never leave Home Assistant: the
+system's vehicle list is downloaded whole and filtered locally.
 
 ### What is counted
 

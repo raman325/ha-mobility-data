@@ -85,6 +85,7 @@
       },
       "entry_type": "Area",
       "error": {
+        "entity_not_found": "That entity doesn't exist. Pick another one.",
         "invalid_radius": "The radius must be greater than 0.",
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
@@ -93,6 +94,16 @@
         "user": "Add area"
       },
       "step": {
+        "change_tracker": {
+          "data": {
+            "entity_id": "Person or device tracker",
+            "radius": "Radius"
+          },
+          "data_description": {
+            "entity_id": "The area moves with it. While it reports no position, the area's sensors are unavailable.",
+            "radius": "Free-floating vehicles this close to it are counted."
+          }
+        },
         "change_zone": {
           "data": {
             "zone": "Zone"
@@ -121,9 +132,20 @@
             "name": "Shown as the area's device name."
           }
         },
+        "tracker": {
+          "data": {
+            "entity_id": "Person or device tracker",
+            "radius": "Radius"
+          },
+          "data_description": {
+            "entity_id": "The area moves with it. While it reports no position, the area's sensors are unavailable.",
+            "radius": "Free-floating vehicles this close to it are counted."
+          }
+        },
         "user": {
           "menu_options": {
             "location": "A spot on the map",
+            "tracker": "A person or device tracker",
             "zone": "A zone"
           },
           "title": "Where should vehicles be counted?"

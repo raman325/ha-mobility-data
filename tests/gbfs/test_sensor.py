@@ -19,6 +19,7 @@ from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
+    CONF_ENTITY_ID,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_RADIUS,
@@ -477,3 +478,44 @@ async def test_unknown_subentry_type_creates_no_entities(
     )
     entry = await _setup(hass, DOCKLESS_URL, "example_scooters", [future])
     assert not er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_follows_its_tracker(hass: HomeAssistant) -> None:
+    """Test a tracker area re-counts as the tracker moves or loses its position."""
+    alex = {
+        EntityStateAttribute.LATITUDE: 40.7,
+        EntityStateAttribute.LONGITUDE: -74.0,
+        ATTR_FRIENDLY_NAME: "Alex",
+    }
+    hass.states.async_set("person.alex", "not_home", alex)
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [
+            _area(
+                "Alex",
+                {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500},
+                "person.alex,500",
+            )
+        ],
+    )
+    count = "sensor.alex_vehicles_available"
+    nearest = "sensor.alex_nearest_vehicle"
+    assert hass.states.get(count).state == "3"
+
+    hass.states.async_set(
+        "person.alex", "not_home", {**alex, EntityStateAttribute.LATITUDE: 40.72}
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
+
+    # A person away without GPS has no position.
+    hass.states.async_set("person.alex", "not_home", {ATTR_FRIENDLY_NAME: "Alex"})
+    await hass.async_block_till_done()
+    assert hass.states.get(count).state == STATE_UNAVAILABLE
+
+    hass.states.async_set("person.alex", "not_home", alex)
+    await hass.async_block_till_done()
+    assert hass.states.get(count).state == "3"

@@ -12,6 +12,7 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.const import (
+    CONF_ENTITY_ID,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
@@ -37,10 +38,12 @@ from custom_components.mobility_data.const import (
 )
 from custom_components.mobility_data.zones import (
     LOCATION_SCHEMA,
+    TRACKER_SCHEMA,
     ZONE_SCHEMA,
     location_data,
     location_unique_id,
     radius_is_valid,
+    tracker_unique_id,
 )
 
 from .coordinator import GbfsConfigEntry
@@ -148,7 +151,9 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
         # Once the feed exists, a source failure doesn't make this raise.
         if not VEHICLE_FILES & await entry.runtime_data.feed.get_file_names():
             return self.async_abort(reason="no_vehicles")
-        return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["zone", "tracker", "location"]
+        )
 
     async def async_step_zone(
         self, user_input: dict[str, Any] | None = None
@@ -195,6 +200,58 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
             errors=errors,
         )
 
+    async def async_step_tracker(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick a person or device tracker for the area to follow, and a radius."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            entity_id: str = user_input[CONF_ENTITY_ID]
+            # The selector checks the id's form, not that the entity exists.
+            if (state := self.hass.states.get(entity_id)) is None:
+                errors[CONF_ENTITY_ID] = "entity_not_found"
+            else:
+                data = {CONF_ENTITY_ID: entity_id, CONF_RADIUS: user_input[CONF_RADIUS]}
+                return self.async_create_entry(
+                    title=state.name, data=data, unique_id=tracker_unique_id(data)
+                )
+        return self.async_show_form(
+            step_id="tracker",
+            data_schema=self.add_suggested_values_to_schema(
+                TRACKER_SCHEMA, user_input or {CONF_RADIUS: DEFAULT_AREA_RADIUS}
+            ),
+            errors=errors,
+        )
+
+    async def async_step_change_tracker(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Point a tracker area at another tracker, or change its radius."""
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            entity_id: str = user_input[CONF_ENTITY_ID]
+            if (state := self.hass.states.get(entity_id)) is None:
+                errors[CONF_ENTITY_ID] = "entity_not_found"
+            else:
+                data = {CONF_ENTITY_ID: entity_id, CONF_RADIUS: user_input[CONF_RADIUS]}
+                # Another area on the same tracker and radius aborts as
+                # already_configured.
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=state.name,
+                    data=data,
+                    unique_id=tracker_unique_id(data),
+                )
+        return self.async_show_form(
+            step_id="change_tracker",
+            data_schema=self.add_suggested_values_to_schema(
+                TRACKER_SCHEMA, user_input or subentry.data
+            ),
+            errors=errors,
+        )
+
     async def async_step_location(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -229,9 +286,12 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Move a map-picked area, or point a zone area at another zone."""
-        if CONF_ZONE in self._get_reconfigure_subentry().data:
+        """Move a map-picked area, or point a zone or tracker area elsewhere."""
+        data = self._get_reconfigure_subentry().data
+        if CONF_ZONE in data:
             return await self.async_step_change_zone()
+        if CONF_ENTITY_ID in data:
+            return await self.async_step_change_tracker()
         return await self.async_step_move()
 
     async def async_step_move(

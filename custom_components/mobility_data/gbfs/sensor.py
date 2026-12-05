@@ -20,7 +20,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import CONF_ZONE, UnitOfLength
+from homeassistant.const import UnitOfLength
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -33,7 +33,7 @@ from custom_components.mobility_data.const import (
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
 )
-from custom_components.mobility_data.zones import subentry_circle
+from custom_components.mobility_data.zones import followed_entity_id, subentry_circle
 
 from .area import nearest_m, vehicles_in
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
@@ -305,13 +305,13 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Compute the area, then follow its zone when it has one."""
+        """Compute the area, then follow its zone or tracker when it has one."""
         self._async_recompute()
         await super().async_added_to_hass()
-        if (zone_id := self._subentry.data.get(CONF_ZONE)) is not None:
+        if (entity_id := followed_entity_id(self._subentry)) is not None:
             self.async_on_remove(
                 async_track_state_change_event(
-                    self.hass, [zone_id], self._async_zone_changed
+                    self.hass, [entity_id], self._async_followed_changed
                 )
             )
 
@@ -332,9 +332,10 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
         )
 
     @callback
-    def _async_zone_changed(self, event: Event[EventStateChangedData]) -> None:
-        """Re-count when the zone appears, goes away, moves or is resized."""
-        # A zone's attributes also list who is in it, which doesn't change the area.
+    def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Re-count when the zone or tracker appears, goes away, moves or resizes."""
+        # Other attributes (who is in a zone, a tracker's battery) don't move
+        # the area.
         if subentry_circle(self.hass, self._subentry) == self._circle:
             return
         self._async_recompute()
@@ -350,5 +351,5 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return if vehicles were fetched and the area's zone exists."""
+        """Return if vehicles were fetched and the area has a circle."""
         return super().available and self._attr_available

@@ -30,6 +30,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
+    CONF_ENTITY_ID,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
@@ -752,7 +753,7 @@ async def test_add_area_from_zone(
     hass.states.async_set("zone.work", "0", WORK_ZONE)
     result = await _start_area_flow(hass, init_dockless)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["zone", "location"]
+    assert result["menu_options"] == ["zone", "tracker", "location"]
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "zone"}
@@ -1103,3 +1104,126 @@ async def test_add_station_without_stations(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_stations"
+
+
+ALEX = {
+    EntityStateAttribute.LATITUDE: 40.7,
+    EntityStateAttribute.LONGITUDE: -74.0,
+    ATTR_FRIENDLY_NAME: "Alex",
+}
+
+
+async def test_add_area_following_a_tracker(
+    hass: HomeAssistant, init_dockless: MockConfigEntry
+) -> None:
+    """Test an area that follows a person, with the radius chosen."""
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    result = await _start_area_flow(hass, init_dockless)
+    assert result["menu_options"] == ["zone", "tracker", "location"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "tracker"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "tracker"
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_RADIUS) == 500
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Alex"
+    assert result["data"] == {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
+    assert result["unique_id"] == "person.alex,300"
+
+
+async def test_add_area_following_a_missing_tracker(
+    hass: HomeAssistant, init_dockless: MockConfigEntry
+) -> None:
+    """Test a tracker that doesn't exist is refused."""
+    result = await _start_area_flow(hass, init_dockless)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "tracker"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "person.gone", CONF_RADIUS: 300}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_ENTITY_ID: "entity_not_found"}
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_add_area_following_a_tracker_twice(hass: HomeAssistant) -> None:
+    """Test the same tracker and radius can't be added twice."""
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    data = {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
+    entry = await _setup_dockless_with(
+        hass, [_area("area_alex", "Alex", data, "person.alex,300")]
+    )
+    result = await _start_area_flow(hass, entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "tracker"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], data
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_change_tracker_of_tracker_area(hass: HomeAssistant) -> None:
+    """Test a tracker area can follow another tracker with another radius."""
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    hass.states.async_set(
+        "device_tracker.phone", "not_home", {**ALEX, ATTR_FRIENDLY_NAME: "Phone"}
+    )
+    entry = await _setup_dockless_with(
+        hass,
+        [
+            _area(
+                "area_alex",
+                "Alex",
+                {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300},
+                "person.alex,300",
+            )
+        ],
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_alex")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "change_tracker"
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_ENTITY_ID)
+        == "person.alex"
+    )
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 800}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = entry.subentries["area_alex"]
+    assert subentry.title == "Phone"
+    assert dict(subentry.data) == {
+        CONF_ENTITY_ID: "device_tracker.phone",
+        CONF_RADIUS: 800,
+    }
+    assert subentry.unique_id == "device_tracker.phone,800"
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_change_tracker_to_missing_tracker(hass: HomeAssistant) -> None:
+    """Test a tracker area can't follow a tracker that doesn't exist."""
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    data = {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
+    entry = await _setup_dockless_with(
+        hass, [_area("area_alex", "Alex", data, "person.alex,300")]
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_alex")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "person.gone", CONF_RADIUS: 300}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "change_tracker"
+    assert result["errors"] == {CONF_ENTITY_ID: "entity_not_found"}
+    assert dict(entry.subentries["area_alex"].data) == data

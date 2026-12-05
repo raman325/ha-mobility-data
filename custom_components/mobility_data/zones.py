@@ -1,17 +1,21 @@
-"""Circles a subentry covers: a zone it follows, or a spot on the map."""
+"""Circles a subentry covers: a zone or tracker it follows, or a spot on the map."""
 
 from collections.abc import Mapping
 import math
+from typing import Any
 
 from aiomobilitydatabase.feeds import Circle
 import probatio
 
+from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
+from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
 from homeassistant.components.zone import (
     DOMAIN as ZONE_DOMAIN,
     ZoneEntityStateAttribute,
 )
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
+    CONF_ENTITY_ID,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
@@ -19,6 +23,7 @@ from homeassistant.const import (
     CONF_RADIUS,
     CONF_ZONE,
     EntityStateAttribute,
+    UnitOfLength,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
@@ -26,6 +31,9 @@ from homeassistant.helpers.selector import (
     EntitySelectorConfig,
     LocationSelector,
     LocationSelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     TextSelector,
 )
 
@@ -46,30 +54,79 @@ LOCATION_SCHEMA = probatio.Schema(
     }
 )
 
+TRACKER_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_ENTITY_ID): EntitySelector(
+            EntitySelectorConfig(domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN])
+        ),
+        probatio.Required(CONF_RADIUS): NumberSelector(
+            NumberSelectorConfig(
+                min=1,
+                max=100000,
+                step=1,
+                unit_of_measurement=UnitOfLength.METERS,
+                mode=NumberSelectorMode.BOX,
+            )
+        ),
+    }
+)
+
 
 def subentry_circle(hass: HomeAssistant, subentry: ConfigSubentry) -> Circle | None:
     """Return the subentry's circle now.
 
-    None when its zone is gone or incomplete, or when the radius isn't positive.
+    None when its zone or tracker is gone or has no position, or when the
+    radius isn't positive.
     """
-    if (zone_id := subentry.data.get(CONF_ZONE)) is None:
-        circle = Circle(
-            latitude=subentry.data[CONF_LATITUDE],
-            longitude=subentry.data[CONF_LONGITUDE],
-            radius_m=subentry.data[CONF_RADIUS],
-        )
-    elif (state := hass.states.get(zone_id)) is None:
-        return None
+    data = subentry.data
+    if (zone_id := data.get(CONF_ZONE)) is not None:
+        circle = _entity_circle(hass, zone_id, None)
+    elif (entity_id := data.get(CONF_ENTITY_ID)) is not None:
+        circle = _entity_circle(hass, entity_id, data[CONF_RADIUS])
     else:
-        try:
-            circle = Circle(
-                latitude=float(state.attributes[EntityStateAttribute.LATITUDE]),
-                longitude=float(state.attributes[EntityStateAttribute.LONGITUDE]),
-                radius_m=float(state.attributes[ZoneEntityStateAttribute.RADIUS]),
-            )
-        except KeyError, TypeError, ValueError:
-            return None
-    return circle if circle.radius_m > 0 else None
+        circle = Circle(
+            latitude=data[CONF_LATITUDE],
+            longitude=data[CONF_LONGITUDE],
+            radius_m=data[CONF_RADIUS],
+        )
+    return circle if circle is not None and circle.radius_m > 0 else None
+
+
+def _entity_circle(
+    hass: HomeAssistant, entity_id: str, radius: float | None
+) -> Circle | None:
+    """Return the circle around an entity's position, or None without one.
+
+    A zone brings its own radius (``radius`` None); a tracker's is given.
+    """
+    if (state := hass.states.get(entity_id)) is None:
+        return None
+    attributes = state.attributes
+    try:
+        return Circle(
+            latitude=float(attributes[EntityStateAttribute.LATITUDE]),
+            longitude=float(attributes[EntityStateAttribute.LONGITUDE]),
+            radius_m=float(
+                attributes[ZoneEntityStateAttribute.RADIUS]
+                if radius is None
+                else radius
+            ),
+        )
+    except KeyError, TypeError, ValueError:
+        return None
+
+
+def followed_entity_id(subentry: ConfigSubentry) -> str | None:
+    """Return the zone or tracker whose state moves the subentry's circle."""
+    entity_id: str | None = subentry.data.get(CONF_ZONE) or subentry.data.get(
+        CONF_ENTITY_ID
+    )
+    return entity_id
+
+
+def tracker_unique_id(data: Mapping[str, Any]) -> str:
+    """Identify a tracker area by its tracker and rounded radius."""
+    return f"{data[CONF_ENTITY_ID]},{round(data[CONF_RADIUS])}"
 
 
 def location_data(

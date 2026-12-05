@@ -1,7 +1,7 @@
 {
   "domain": "mobility_data",
   "name": "MobilityData (GTFS & GBFS)",
-  "after_dependencies": ["zone"],
+  "after_dependencies": ["device_tracker", "person", "zone"],
   "categories": [
     "vehicles_transport.bikes_scooters",
     "vehicles_transport.public_transport"
