@@ -1,6 +1,6 @@
 """Config flow for the GBFS integration."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 import logging
 from typing import Any, override
@@ -15,6 +15,7 @@ from aiomobilitydatabase.feeds import (
 import probatio
 from yarl import URL
 
+from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntry,
@@ -24,10 +25,23 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_NAME, CONF_URL, UnitOfLength
+from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
+    CONF_NAME,
+    CONF_RADIUS,
+    CONF_URL,
+    CONF_ZONE,
+    UnitOfLength,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    LocationSelector,
+    LocationSelectorConfig,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -41,8 +55,10 @@ from homeassistant.util.location import distance
 
 from .const import (
     CONF_STATION_ID,
+    DEFAULT_AREA_RADIUS,
     DOMAIN,
     STATION_FILE,
+    SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
     VEHICLE_FILES,
 )
@@ -130,7 +146,10 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
-        return {SUBENTRY_TYPE_STATION: StationSubentryFlowHandler}
+        return {
+            SUBENTRY_TYPE_STATION: StationSubentryFlowHandler,
+            SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler,
+        }
 
     @override
     async def async_step_user(
@@ -302,6 +321,143 @@ class StationSubentryFlowHandler(ConfigSubentryFlow):
                         )
                     )
                 }
+            ),
+            errors=errors,
+        )
+
+
+ZONE_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_ZONE): EntitySelector(
+            EntitySelectorConfig(domain=ZONE_DOMAIN)
+        )
+    }
+)
+
+LOCATION_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_NAME): TextSelector(),
+        probatio.Required(CONF_LOCATION): LocationSelector(
+            LocationSelectorConfig(radius=True)
+        ),
+    }
+)
+
+
+def _location_data(location: Mapping[str, float]) -> dict[str, float]:
+    """Return the subentry data of a map-picked area."""
+    return {
+        CONF_LATITUDE: location[CONF_LATITUDE],
+        CONF_LONGITUDE: location[CONF_LONGITUDE],
+        CONF_RADIUS: location.get(CONF_RADIUS, DEFAULT_AREA_RADIUS),
+    }
+
+
+def _location_unique_id(data: Mapping[str, float]) -> str:
+    """Identify a map-picked area by its rounded center and radius."""
+    return (
+        f"{data[CONF_LATITUDE]:.5f},{data[CONF_LONGITUDE]:.5f},"
+        f"{round(data[CONF_RADIUS])}"
+    )
+
+
+class AreaSubentryFlowHandler(ConfigSubentryFlow):
+    """Handle adding an area whose free-floating vehicles are counted."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Check the system publishes vehicles, then ask how to place the area."""
+        entry: GbfsConfigEntry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+        # Once the feed exists, a source failure doesn't make this raise.
+        if not VEHICLE_FILES & await entry.runtime_data.feed.get_file_names():
+            return self.async_abort(reason="no_vehicles")
+        return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
+
+    async def async_step_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick a zone for the area to follow."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            zone_id: str = user_input[CONF_ZONE]
+            # The selector checks the id's form, not that the zone exists.
+            if (state := self.hass.states.get(zone_id)) is None:
+                errors[CONF_ZONE] = "zone_not_found"
+            else:
+                return self.async_create_entry(
+                    title=state.name, data={CONF_ZONE: zone_id}, unique_id=zone_id
+                )
+        return self.async_show_form(
+            step_id="zone", data_schema=ZONE_SCHEMA, errors=errors
+        )
+
+    async def async_step_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick a spot on the map and a radius, starting at home."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = _location_data(user_input[CONF_LOCATION])
+            if data[CONF_RADIUS] <= 0:
+                errors[CONF_LOCATION] = "invalid_radius"
+            else:
+                return self.async_create_entry(
+                    title=user_input[CONF_NAME],
+                    data=data,
+                    unique_id=_location_unique_id(data),
+                )
+        return self.async_show_form(
+            step_id="location",
+            data_schema=self.add_suggested_values_to_schema(
+                LOCATION_SCHEMA,
+                user_input
+                or {
+                    CONF_LOCATION: {
+                        CONF_LATITUDE: self.hass.config.latitude,
+                        CONF_LONGITUDE: self.hass.config.longitude,
+                        CONF_RADIUS: DEFAULT_AREA_RADIUS,
+                    }
+                },
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Move a map-picked area; a zone area follows its zone instead."""
+        if CONF_ZONE in self._get_reconfigure_subentry().data:
+            return self.async_abort(reason="zone_follows")
+        return await self.async_step_move()
+
+    async def async_step_move(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask for the area's new name, spot and radius."""
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = _location_data(user_input[CONF_LOCATION])
+            if data[CONF_RADIUS] <= 0:
+                errors[CONF_LOCATION] = "invalid_radius"
+            else:
+                # Moving onto another area aborts as already_configured.
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=user_input[CONF_NAME],
+                    data=data,
+                    unique_id=_location_unique_id(data),
+                )
+        return self.async_show_form(
+            step_id="move",
+            data_schema=self.add_suggested_values_to_schema(
+                LOCATION_SCHEMA,
+                user_input
+                or {CONF_NAME: subentry.title, CONF_LOCATION: dict(subentry.data)},
             ),
             errors=errors,
         )

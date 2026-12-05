@@ -42,6 +42,60 @@
     }
   },
   "config_subentries": {
+    "area": {
+      "abort": {
+        "already_configured": "This area is already added.",
+        "entry_not_loaded": "The system must finish loading before areas can be added.",
+        "no_vehicles": "This system doesn't publish free-floating vehicles. Add a station instead.",
+        "zone_follows": "This area follows its zone. Edit the zone to move it."
+      },
+      "entry_type": "Area",
+      "error": {
+        "invalid_radius": "The radius must be greater than 0.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "reconfigure": "Move area",
+        "user": "Add area"
+      },
+      "step": {
+        "location": {
+          "data": {
+            "location": "Location",
+            "name": "Name"
+          },
+          "data_description": {
+            "location": "Free-floating vehicles inside the circle are counted.",
+            "name": "Shown as the area's device name."
+          }
+        },
+        "move": {
+          "data": {
+            "location": "Location",
+            "name": "Name"
+          },
+          "data_description": {
+            "location": "Free-floating vehicles inside the circle are counted.",
+            "name": "Shown as the area's device name."
+          }
+        },
+        "user": {
+          "menu_options": {
+            "location": "A spot on the map",
+            "zone": "A zone"
+          },
+          "title": "Where should vehicles be counted?"
+        },
+        "zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "The area follows the zone when you move or resize it."
+          }
+        }
+      }
+    },
     "station": {
       "abort": {
         "already_configured": "This station is already added.",
