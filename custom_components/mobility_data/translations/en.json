@@ -15,6 +15,7 @@
     "error": {
       "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
+      "catalog_unreadable": "The Mobility Database catalog couldn't be read. Try again later.",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_radius": "The radius must be greater than 0.",
       "invalid_url": "Enter an http or https URL.",

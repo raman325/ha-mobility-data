@@ -21,6 +21,7 @@ VEHICLE_FILES = frozenset({"vehicle_status", "free_bike_status"})
 UPDATE_INTERVAL = timedelta(seconds=60)
 
 CONF_FEED_TYPE = "feed_type"
+CONF_GBFS_FEEDS = "gbfs_feeds"
 
 
 class FeedType(StrEnum):
@@ -29,8 +30,6 @@ class FeedType(StrEnum):
     GBFS = "gbfs"
     GTFS = "gtfs"
 
-
-CONF_GBFS_FEEDS = "gbfs_feeds"
 
 # The radius the search circle starts with, in meters.
 DEFAULT_SEARCH_RADIUS = 5000

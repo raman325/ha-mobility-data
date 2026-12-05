@@ -5,14 +5,13 @@ from http import HTTPStatus
 from aiomobilitydatabase.feeds import (
     FeedParseError,
     GbfsSystemInfo,
-    MobilityFeedsClient,
     SourceConnectionError,
 )
 from yarl import URL
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from custom_components.mobility_data.client import async_get_client
 from custom_components.mobility_data.const import STATION_FILE, VEHICLE_FILES
 
 
@@ -36,9 +35,8 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
     """
     if not is_http_url(url):
         raise CannotAddSystem("invalid_url")
-    client = MobilityFeedsClient(session=async_get_clientsession(hass))
     try:
-        feed = await client.get_gbfs_feed_from_url(url)
+        feed = await async_get_client(hass).get_gbfs_feed_from_url(url)
         system = await feed.get_system_info()
         files = await feed.get_file_names()
         # Each is empty when its file isn't listed. A listed file that can't be

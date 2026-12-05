@@ -30,15 +30,18 @@ from custom_components.mobility_data.const import (
     FeedType,
 )
 
-from . import CATALOG_URL
-from .gbfs import V3_URL, mock_feed
+from . import CATALOG_URL, serve_catalog
+from .gbfs import MIXED_URL, V3_URL, mock_feed
 
 HOME = {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 5000}
+# Nowhere near a system: the south of New Zealand.
+NOWHERE = {CONF_LATITUDE: -45.0, CONF_LONGITUDE: 170.0}
 ALL_NEAR_HOME = [
     ("gbfs-broken", "Broken Bikes"),
     ("gbfs-example", "Example Bikes"),
     ("gbfs-mirror", "Example Bikes Mirror"),
-    ("gbfs-scooters", "Example Scooters"),
+    ("gbfs-scooters", "Example Scooters (gbfs-scooters)"),
+    ("gbfs-scooters-mixed", "Example Scooters (gbfs-scooters-mixed)"),
     ("gbfs-unnamed", "gbfs-unnamed"),
 ]
 
@@ -54,9 +57,19 @@ async def _start_search(hass: HomeAssistant) -> Any:
 
 async def _search(hass: HomeAssistant, location: dict[str, float] = HOME) -> Any:
     result = await _start_search(hass)
+    return await _search_again(hass, result, location)
+
+
+async def _search_again(
+    hass: HomeAssistant, result: Any, location: dict[str, float] = HOME
+) -> Any:
     return await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_LOCATION: location}
     )
+
+
+def _shown_location(result: Any) -> Any:
+    return get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION)
 
 
 def _gbfs_options(result: Any) -> list[tuple[str, str]]:
@@ -66,6 +79,12 @@ def _gbfs_options(result: Any) -> list[tuple[str, str]]:
         if key == CONF_GBFS_FEEDS
     )
     return [(option["value"], option["label"]) for option in selector.config["options"]]
+
+
+def _assert_feeds(result: Any) -> None:
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "feeds"
+    assert result["errors"] == {}
 
 
 async def test_menu(hass: HomeAssistant) -> None:
@@ -82,77 +101,123 @@ async def test_search_starts_at_home(hass: HomeAssistant) -> None:
     result = await _start_search(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "search"
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == HOME
-    )
+    assert _shown_location(result) == HOME
 
 
 @pytest.mark.usefixtures("mock_catalog")
 async def test_search_lists_gbfs_systems(hass: HomeAssistant) -> None:
-    """Test systems near home are listed, without unusable ones."""
+    """Test systems near home are listed, without unusable ones.
+
+    A provider running several systems gets each labeled with its feed id.
+    """
     result = await _search(hass)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "feeds"
+    _assert_feeds(result)
     assert _gbfs_options(result) == ALL_NEAR_HOME
 
 
 @pytest.mark.usefixtures("mock_catalog")
 async def test_search_default_radius(hass: HomeAssistant) -> None:
-    """Test a circle without a radius gets the default one."""
-    result = await _search(hass, {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0})
-    assert _gbfs_options(result) == ALL_NEAR_HOME
+    """Test a circle without a radius gets the default 5 km one.
+
+    The center is 3.3 km north of the coverage of most systems: 2 km doesn't
+    reach them, 5 km does, and the scooters further south stay out.
+    """
+    north = {CONF_LATITUDE: 40.83, CONF_LONGITUDE: -74.0}
+    result = await _search(hass, {**north, CONF_RADIUS: 2000})
+    assert result["errors"] == {"base": "no_feeds"}
+
+    result = await _search_again(hass, result, north)
+    _assert_feeds(result)
+    assert _gbfs_options(result) == [
+        ("gbfs-broken", "Broken Bikes"),
+        ("gbfs-example", "Example Bikes"),
+        ("gbfs-mirror", "Example Bikes Mirror"),
+        ("gbfs-unnamed", "gbfs-unnamed"),
+    ]
 
 
 @pytest.mark.usefixtures("mock_catalog")
 async def test_search_leaves_out_configured_systems(hass: HomeAssistant) -> None:
-    """Test a system already added is left out; an ignored one is not."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="example_bikes",
-        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
-    ).add_to_hass(hass)
+    """Test systems already added are left out; an ignored one is not.
+
+    A label repeated only by a system left out stays bare.
+    """
+    for unique_id, url in (("example_bikes", V3_URL), ("mixed_scooters", MIXED_URL)):
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=unique_id,
+            data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url},
+        ).add_to_hass(hass)
     MockConfigEntry(
         domain=DOMAIN, source=SOURCE_IGNORE, unique_id="example_scooters"
     ).add_to_hass(hass)
     result = await _search(hass)
     assert _gbfs_options(result) == [
-        option for option in ALL_NEAR_HOME if option[0] != "gbfs-example"
+        ("gbfs-broken", "Broken Bikes"),
+        ("gbfs-mirror", "Example Bikes Mirror"),
+        ("gbfs-scooters", "Example Scooters"),
+        ("gbfs-unnamed", "gbfs-unnamed"),
     ]
+
+
+async def test_search_reads_the_catalog_once(
+    hass: HomeAssistant, mock_catalog: AiohttpClientMocker
+) -> None:
+    """Test later searches, in the same flow or another, reuse the export."""
+    result = await _search(hass, NOWHERE)
+    assert result["errors"] == {"base": "no_feeds"}
+    result = await _search_again(hass, result)
+    _assert_feeds(result)
+    result = await _search(hass)
+    _assert_feeds(result)
+    assert mock_catalog.call_count == 1
 
 
 @pytest.mark.usefixtures("mock_catalog")
 async def test_search_finds_nothing(hass: HomeAssistant) -> None:
-    """Test a circle without usable systems asks for another one."""
-    result = await _search(
-        hass, {CONF_LATITUDE: -45.0, CONF_LONGITUDE: 170.0, CONF_RADIUS: 1000}
-    )
+    """Test a circle without usable systems asks for another one.
+
+    The circle searched is shown again, with the default radius filled in.
+    """
+    result = await _search(hass, NOWHERE)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "search"
     assert result["errors"] == {"base": "no_feeds"}
+    assert _shown_location(result) == {**NOWHERE, CONF_RADIUS: 5000}
+
+    _assert_feeds(await _search_again(hass, result))
 
 
 @pytest.mark.parametrize(
-    "serve",
+    ("serve", "error"),
     [
-        pytest.param({"exc": ClientError()}, id="unreachable"),
-        pytest.param({"text": "not an export"}, id="unreadable"),
+        pytest.param({"exc": ClientError()}, "cannot_connect", id="unreachable"),
+        pytest.param({"text": "not an export"}, "catalog_unreadable", id="unreadable"),
     ],
 )
-async def test_search_cannot_connect(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, serve: dict[str, Any]
+async def test_search_catalog_errors(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    serve: dict[str, Any],
+    error: str,
 ) -> None:
-    """Test a catalog that can't be read is reported."""
+    """Test a catalog that can't be read is reported and searched again."""
     aioclient_mock.get(CATALOG_URL, **serve)
     result = await _search(hass)
     assert result["step_id"] == "search"
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": error}
+    assert _shown_location(result) == HOME
+
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    _assert_feeds(await _search_again(hass, result))
 
 
 @pytest.mark.usefixtures("mock_catalog")
 async def test_search_unexpected_error(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test an unexpected error is reported and logged."""
+    """Test an unexpected error is reported and logged, and the flow recovers."""
     with patch(
         "aiomobilitydatabase.feeds.PublicCatalog.get_gbfs_feeds",
         side_effect=RuntimeError,
@@ -161,24 +226,29 @@ async def test_search_unexpected_error(
     assert result["errors"] == {"base": "unknown"}
     assert "Unexpected exception searching the catalog" in caplog.text
 
+    _assert_feeds(await _search_again(hass, result))
+
 
 async def test_search_invalid_radius(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
     """Test a radius of 0 is refused before the catalog is read."""
-    result = await _search(
-        hass, {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 0}
-    )
+    location = {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 0}
+    result = await _search(hass, location)
     assert result["errors"] == {CONF_LOCATION: "invalid_radius"}
-    assert aioclient_mock.call_count == 0
+    assert _shown_location(result) == location
+    assert mock_catalog.call_count == 0
+
+    _assert_feeds(await _search_again(hass, result))
 
 
 @pytest.mark.usefixtures("mock_catalog")
 @pytest.mark.parametrize("user_input", [{}, {CONF_GBFS_FEEDS: []}])
 async def test_feeds_nothing_selected(
-    hass: HomeAssistant, user_input: dict[str, Any]
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, user_input: dict[str, Any]
 ) -> None:
     """Test submitting no picks asks for one."""
+    mock_feed(aioclient_mock, "v3")
     result = await _search(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input
@@ -186,6 +256,13 @@ async def test_feeds_nothing_selected(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "feeds"
     assert result["errors"] == {"base": "nothing_selected"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_GBFS_FEEDS: ["gbfs-example"]}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "discovered"
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.usefixtures("mock_catalog")

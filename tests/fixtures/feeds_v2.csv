@@ -2,6 +2,7 @@ id,data_type,entity_type,location.country_code,location.subdivision_name,locatio
 gbfs-example,gbfs,,US,New York,New York,Example Bikes,,,,,,https://gbfs.example.com/v3/gbfs.json,0,,,,,40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,
 gbfs-mirror,gbfs,,US,New York,New York,Example Bikes Mirror,,,,,,https://mirror.example.com/v3/gbfs.json,0,,,,,40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,
 gbfs-scooters,gbfs,,US,New York,New York,Example Scooters,,,,,,https://gbfs.example.com/v3_dockless/gbfs.json,0,,,,,40.65,40.75,-74.05,-73.95,2026-11-29 02:49:12+00:00,active,,,
+gbfs-scooters-mixed,gbfs,,US,New York,New York,Example Scooters,,,,,,https://gbfs.example.com/v3_mixed/gbfs.json,0,,,,,40.65,40.75,-74.05,-73.95,2026-11-29 02:49:12+00:00,active,,,
 gbfs-broken,gbfs,,US,New York,New York,Broken Bikes,,,,,,https://gbfs.example.com/broken/gbfs.json,0,,,,,40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,
 gbfs-keyed,gbfs,,US,New York,New York,Keyed Bikes,,,,,,https://gbfs.example.com/keyed/gbfs.json,1,https://keys.example.com,,,,40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,
 gbfs-nourl,gbfs,,US,New York,New York,No URL Bikes,,,,,,,0,,,,,40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,
