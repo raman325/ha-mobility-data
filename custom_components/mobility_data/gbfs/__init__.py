@@ -4,9 +4,10 @@ from aiomobilitydatabase.feeds import MobilityFeedsError
 
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
 from custom_components.mobility_data.client import async_get_client
+from custom_components.mobility_data.const import DOMAIN
 
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
 
@@ -18,6 +19,16 @@ async def async_setup_gbfs_entry(hass: HomeAssistant, entry: GbfsConfigEntry) ->
         system = await feed.get_system_info()
     except MobilityFeedsError as err:
         raise ConfigEntryNotReady(f"Error reading GBFS system: {err}") from err
+    if system.system_id != entry.unique_id:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="system_changed",
+            translation_placeholders={
+                "url": entry.data[CONF_URL],
+                "system_id": system.system_id,
+                "expected_system_id": str(entry.unique_id),
+            },
+        )
     coordinator = GbfsCoordinator(hass, entry, feed, system)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator

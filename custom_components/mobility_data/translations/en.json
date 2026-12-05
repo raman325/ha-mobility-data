@@ -228,5 +228,10 @@
         "unit_of_measurement": "vehicles"
       }
     }
+  },
+  "exceptions": {
+    "system_changed": {
+      "message": "{url} now serves a different GBFS system ({system_id}, not {expected_system_id}). Use Reconfigure to point this entry at its system's URL, or remove it."
+    }
   }
 }

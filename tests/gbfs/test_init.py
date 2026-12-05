@@ -61,6 +61,27 @@ async def test_setup_retry(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.usefixtures("mock_v3_feed")
+async def test_setup_fails_when_the_url_serves_another_system(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entry whose URL now serves a different system fails to set up."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other Bikes",
+        unique_id="other_bikes",
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.reason == (
+        f"{V3_URL} now serves a different GBFS system (example_bikes, not "
+        "other_bikes). Use Reconfigure to point this entry at its system's "
+        "URL, or remove it"
+    )
+
+
 @pytest.mark.usefixtures("init_integration")
 async def test_adding_station_reloads(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
@@ -189,7 +210,7 @@ async def test_vehicle_failure_keeps_stations(
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Example Bikes",
-        unique_id="example_bikes_v2",
+        unique_id="old_bikes",
         data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V2_URL},
         subentries_data=[
             ConfigSubentryDataWithId(
