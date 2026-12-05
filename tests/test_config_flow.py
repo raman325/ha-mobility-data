@@ -111,7 +111,7 @@ async def test_search_starts_at_home(hass: HomeAssistant) -> None:
 
 @pytest.mark.usefixtures("mock_catalog")
 async def test_search_lists_gbfs_systems(hass: HomeAssistant) -> None:
-    """Test systems near home are listed, without unusable ones.
+    """Test systems near home are listed, without unusable or replaced ones.
 
     A provider running several systems gets each labeled with its feed id.
     """

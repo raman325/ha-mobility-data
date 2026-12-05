@@ -80,8 +80,9 @@ async def async_find_gbfs_feeds(
 ) -> list[GbfsCandidate]:
     """Return the catalog's GBFS systems whose coverage meets the circle's box.
 
-    Left out: systems without an auto-discovery URL, and systems that need
-    authentication. Order as :func:`async_feeds_in_circle`.
+    Left out: systems without an auto-discovery URL, systems that need
+    authentication, and systems the catalog redirects to a replacement (which
+    is a catalog row of its own). Order as :func:`async_feeds_in_circle`.
     """
 
     async def query(box: Box, method: BoundingFilterMethod) -> list[PublicGbfsFeed]:
@@ -102,4 +103,5 @@ async def async_find_gbfs_feeds(
         for feed in await async_feeds_in_circle(circle, query)
         if feed.source_info.producer_url is not None
         and feed.source_info.authentication_type in (None, 0)
+        and not any(redirect.target_id for redirect in feed.redirects or ())
     ]

@@ -5,7 +5,7 @@ import io
 import math
 from unittest.mock import AsyncMock
 
-from aiomobilitydatabase import SourceInfo
+from aiomobilitydatabase import Redirect, SourceInfo
 from aiomobilitydatabase.feeds import (
     Circle,
     MobilityFeedsClient,
@@ -39,6 +39,7 @@ def _feed(
     provider: str | None = "Bikes",
     url: str | None = "https://bikes.example.com/gbfs.json",
     authentication_type: int | None = 0,
+    redirects: tuple[Redirect, ...] = (),
 ) -> PublicGbfsFeed:
     return PublicGbfsFeed(
         id=feed_id,
@@ -47,7 +48,7 @@ def _feed(
         source_info=SourceInfo(
             producer_url=url, authentication_type=authentication_type
         ),
-        redirects=(),
+        redirects=redirects,
         bounding_box=None,
         bounding_box_generated_at=None,
     )
@@ -192,13 +193,22 @@ async def test_find_across_the_antimeridian_lists_a_system_once(
 
 
 async def test_find_filters() -> None:
-    """Test systems without a URL or needing a key are left out."""
+    """Test systems without a URL, needing a key or replaced are left out.
+
+    A redirect without a target replaces nothing.
+    """
     catalog = AsyncMock(spec=PublicCatalog)
     catalog.get_gbfs_feeds.return_value = [
         _feed("a", provider="A Bikes"),
         _feed("keyed", authentication_type=1),
         _feed("no_url", url=None),
         _feed("unstated", provider=None, authentication_type=None),
+        _feed("replaced", redirects=(Redirect(target_id="b"),)),
+        _feed(
+            "unredirected",
+            provider="U Bikes",
+            redirects=(Redirect(target_id=None, comment="Moved, no target"),),
+        ),
         _feed("b", provider="B Bikes"),
     ]
     found = await async_find_gbfs_feeds(
@@ -211,6 +221,11 @@ async def test_find_filters() -> None:
         GbfsCandidate(
             feed_id="unstated",
             name="unstated",
+            url="https://bikes.example.com/gbfs.json",
+        ),
+        GbfsCandidate(
+            feed_id="unredirected",
+            name="U Bikes",
             url="https://bikes.example.com/gbfs.json",
         ),
         GbfsCandidate(
