@@ -5,7 +5,7 @@
       "already_configured": "This system is already added.",
       "cannot_connect": "Failed to connect",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
-      "invalid_url": "Enter an http or https URL.",
+      "invalid_url": "The URL isn't an http or https URL.",
       "no_stations": "This system has no stations. Systems with only free-floating vehicles aren't supported yet.",
       "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead.",
       "unknown": "Unexpected error"

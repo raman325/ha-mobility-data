@@ -18,6 +18,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_USER,
     ConfigEntryState,
@@ -134,7 +135,9 @@ async def test_user_flow_errors(
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
-async def test_user_flow_unexpected_error(hass: HomeAssistant) -> None:
+async def test_user_flow_unexpected_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """Test an unexpected error is shown and the flow recovers."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -145,6 +148,7 @@ async def test_user_flow_unexpected_error(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "unknown"}
+    assert "Unexpected exception reading a GBFS system" in caplog.text
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: V3_URL}
@@ -287,6 +291,30 @@ async def test_reconfigure_other_system(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert mock_config_entry.data == {CONF_URL: V3_URL}
+
+
+@pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
+async def test_reconfigure_other_system_with_pending_discovery(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a pending discovery doesn't change why a different system is refused."""
+    mock_config_entry.add_to_hass(hass)
+    mock_feed(aioclient_mock, "v2")
+    discovery = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: V2_URL, CONF_NAME: "Old Bikes"},
+    )
+    assert discovery["step_id"] == "discovery_confirm"
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: V2_URL}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -467,6 +495,8 @@ async def test_discovery(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "discovery_confirm"
     assert result["description_placeholders"] == {"name": "Example Bikes"}
+    [pending] = hass.config_entries.flow.async_progress()
+    assert pending["context"]["title_placeholders"] == {"name": "Example Bikes"}
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -531,7 +561,9 @@ async def test_discovery_errors(
 
 
 @pytest.mark.usefixtures("mock_v3_feed")
-async def test_discovery_unexpected_error(hass: HomeAssistant) -> None:
+async def test_discovery_unexpected_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """Test an unexpected error aborts the discovery."""
     with _unexpected_error():
         result = await hass.config_entries.flow.async_init(
@@ -541,3 +573,56 @@ async def test_discovery_unexpected_error(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown"
+    assert "Unexpected exception reading a GBFS system" in caplog.text
+
+
+@pytest.mark.usefixtures("mock_v3_feed")
+async def test_discovery_already_in_progress(hass: HomeAssistant) -> None:
+    """Test a system is only offered once while its discovery is pending."""
+    for expected in (FlowResultType.FORM, FlowResultType.ABORT):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_INTEGRATION_DISCOVERY},
+            data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        )
+        assert result["type"] is expected
+    assert result["reason"] == "already_in_progress"
+
+
+@pytest.mark.usefixtures("mock_v3_feed")
+async def test_discovery_ignored(hass: HomeAssistant) -> None:
+    """Test a system the user ignored isn't offered again."""
+    MockConfigEntry(
+        domain=DOMAIN, source=SOURCE_IGNORE, unique_id="example_bikes"
+    ).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
+async def test_manual_add_replaces_pending_discovery(hass: HomeAssistant) -> None:
+    """Test adding a system by hand dismisses its pending discovery."""
+    discovery = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+    )
+    assert discovery["step_id"] == "discovery_confirm"
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: V3_URL}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert not [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["flow_id"] == discovery["flow_id"]
+    ]

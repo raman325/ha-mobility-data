@@ -153,7 +153,6 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(
                 title=self._discovered_title, data={CONF_URL: self._discovered_url}
             )
-        self._set_confirm_only()
         return self.async_show_form(
             step_id="discovery_confirm",
             description_placeholders={"name": self._discovered_title},
@@ -173,7 +172,11 @@ class GbfsConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception reading a GBFS system")
                 errors["base"] = "unknown"
             else:
-                await self.async_set_unique_id(system.system_id)
+                # Never yield to a pending discovery: a manual add replaces it, and
+                # reconfigure checks the id itself.
+                await self.async_set_unique_id(
+                    system.system_id, raise_on_progress=False
+                )
                 if self.source == SOURCE_RECONFIGURE:
                     self._abort_if_unique_id_mismatch()
                     entry = self._get_reconfigure_entry()
