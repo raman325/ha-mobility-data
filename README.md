@@ -103,8 +103,10 @@ sensors become unavailable.
 
 ## Credits
 
-The icon and logo are MobilityData's, from
-[MobilityData/gtfs-validator](https://github.com/MobilityData/gtfs-validator)
-(Apache License 2.0). This integration isn't affiliated with or endorsed by
+The icon and logo are derived from MobilityData's logo in
+[MobilityData/gtfs-validator](https://github.com/MobilityData/gtfs-validator),
+under the Apache License 2.0. See
+[BRAND-LICENSE.txt](custom_components/mobility_data/BRAND-LICENSE.txt) for
+the source, the changes made and the license text. This integration isn't affiliated with or endorsed by
 MobilityData; it uses their public catalog, the
 [Mobility Database](https://mobilitydatabase.org).
