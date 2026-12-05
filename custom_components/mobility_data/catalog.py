@@ -78,7 +78,7 @@ async def async_feeds_in_circle[F: PublicGbfsFeed | PublicGtfsFeed](
 async def async_find_gbfs_feeds(
     catalog: PublicCatalog, circle: Circle
 ) -> list[GbfsCandidate]:
-    """Return the catalog's GBFS systems whose coverage meets the circle's box.
+    """Return the catalog's GBFS systems whose box overlaps or lies within the circle's.
 
     Left out: systems without an auto-discovery URL, systems that need
     authentication, and systems the catalog redirects to a replacement (which
