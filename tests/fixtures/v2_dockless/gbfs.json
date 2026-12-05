@@ -1,0 +1,19 @@
+{
+  "last_updated": 1730808000,
+  "ttl": 0,
+  "version": "2.3",
+  "data": {
+    "en": {
+      "feeds": [
+        {
+          "name": "system_information",
+          "url": "https://gbfs.example.com/v2_dockless/system_information.json"
+        },
+        {
+          "name": "free_bike_status",
+          "url": "https://gbfs.example.com/v2_dockless/free_bike_status.json"
+        }
+      ]
+    }
+  }
+}

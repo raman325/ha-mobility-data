@@ -3,6 +3,7 @@
     "flow_title": "{name}",
     "abort": {
       "already_configured": "This system is already added.",
+      "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL isn't an http or https URL.",
@@ -11,6 +12,7 @@
       "unknown": "Unexpected error"
     },
     "error": {
+      "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "Enter an http or https URL.",

@@ -1,6 +1,7 @@
 """Config flow for the GBFS integration."""
 
 from collections.abc import Iterable
+from http import HTTPStatus
 import logging
 from typing import Any, override
 
@@ -38,7 +39,13 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.location import distance
 
-from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION, VEHICLE_FILES
+from .const import (
+    CONF_STATION_ID,
+    DOMAIN,
+    STATION_FILE,
+    SUBENTRY_TYPE_STATION,
+    VEHICLE_FILES,
+)
 from .coordinator import GbfsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,22 +69,34 @@ class CannotAddSystem(Exception):
 
 
 async def _async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
-    """Read a system's identity, requiring stations or vehicles."""
+    """Read a system's identity, requiring it to list stations or vehicles.
+
+    A system qualifies if it lists a station file or a vehicle file, even if
+    it has no stations or vehicles right now (a seasonal system). The station
+    and vehicle files it lists are read (a docked system's optional vehicle
+    file may be missing), so a broken feed is refused here instead of failing
+    setup.
+    """
     if not _is_http_url(url):
         raise CannotAddSystem("invalid_url")
     client = MobilityFeedsClient(session=async_get_clientsession(hass))
     try:
         feed = await client.get_gbfs_feed_from_url(url)
         system = await feed.get_system_info()
-        # Whether vehicles are published, not whether any are free right now.
-        publishes = bool(VEHICLE_FILES & await feed.get_file_names()) or bool(
-            await feed.get_stations()
-        )
+        files = await feed.get_file_names()
+        # Each is empty when its file isn't listed. A listed file that can't be
+        # read raises, except a docked system's optional vehicle file.
+        await feed.get_stations()
+        if VEHICLE_FILES & files:
+            await feed.get_vehicles()
     except SourceConnectionError as err:
+        # The library reports a rejected GBFS request (401/403) this way.
+        if err.status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            raise CannotAddSystem("authentication_required") from err
         raise CannotAddSystem("cannot_connect") from err
     except FeedParseError as err:
         raise CannotAddSystem("invalid_feed") from err
-    if not publishes:
+    if STATION_FILE not in files and not VEHICLE_FILES & files:
         raise CannotAddSystem("no_data")
     return system
 

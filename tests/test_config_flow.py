@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -33,6 +34,7 @@ from . import (
     BASE_URL,
     DOCKLESS_URL,
     MIRROR_URL,
+    V2_DOCKLESS_URL,
     V2_URL,
     V3_URL,
     mock_feed,
@@ -71,7 +73,62 @@ async def test_user_flow_dockless(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Example Scooters"
+    assert result["data"] == {CONF_URL: DOCKLESS_URL}
     assert result["result"].unique_id == "example_scooters"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_dockless_v2(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a 2.x system listing only free_bike_status can be added."""
+    mock_feed(aioclient_mock, "v2_dockless")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: V2_DOCKLESS_URL}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_URL: V2_DOCKLESS_URL}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_seasonal_system(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a system listing stations is added though it has none right now."""
+    await serve_edited_v3_feed(
+        hass,
+        aioclient_mock,
+        {"station_information": lambda doc: doc["data"].update(stations=[])},
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: V3_URL}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+def _serve_dockless_without_vehicles(aioclient_mock: AiohttpClientMocker) -> None:
+    """Serve a dockless system whose required vehicle file answers 404."""
+    # Registered first, so it wins over the fixture mock of the same URL.
+    aioclient_mock.get(
+        f"{BASE_URL}/v3_dockless/vehicle_status.json", status=HTTPStatus.NOT_FOUND
+    )
+    mock_feed(aioclient_mock, "v3_dockless")
+
+
+def _serve_v2_without_stations(aioclient_mock: AiohttpClientMocker) -> None:
+    """Serve a v2 system, which also lists free_bike_status, failing stations."""
+    # Registered first, so it wins over the fixture mock of the same URL.
+    aioclient_mock.get(
+        f"{BASE_URL}/v2/station_information.json",
+        status=HTTPStatus.INTERNAL_SERVER_ERROR,
+    )
+    mock_feed(aioclient_mock, "v2")
 
 
 EMPTY_URL = f"{BASE_URL}/empty/gbfs.json"
@@ -127,6 +184,30 @@ URL_ERROR_CASES = [
         id="invalid_feed",
     ),
     pytest.param(EMPTY_URL, _serve_empty, "no_data", id="no_data"),
+    pytest.param(
+        V3_URL,
+        lambda m: m.get(V3_URL, status=HTTPStatus.UNAUTHORIZED),
+        "authentication_required",
+        id="unauthorized",
+    ),
+    pytest.param(
+        V3_URL,
+        lambda m: m.get(V3_URL, status=HTTPStatus.FORBIDDEN),
+        "authentication_required",
+        id="forbidden",
+    ),
+    pytest.param(
+        V2_URL,
+        _serve_v2_without_stations,
+        "cannot_connect",
+        id="listed_station_file_failing",
+    ),
+    pytest.param(
+        DOCKLESS_URL,
+        _serve_dockless_without_vehicles,
+        "cannot_connect",
+        id="listed_vehicle_file_missing",
+    ),
 ]
 
 
