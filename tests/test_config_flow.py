@@ -1122,3 +1122,15 @@ async def test_add_station_not_hidden_by_area(
     )
     options = result["data_schema"].schema[CONF_STATION_ID].config["options"]
     assert [option["value"] for option in options] == ["s2", "s3"]
+
+
+async def test_add_station_without_stations(
+    hass: HomeAssistant, init_dockless: MockConfigEntry
+) -> None:
+    """Test a system without stations offers none."""
+    result = await hass.config_entries.subentries.async_init(
+        (init_dockless.entry_id, SUBENTRY_TYPE_STATION),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"

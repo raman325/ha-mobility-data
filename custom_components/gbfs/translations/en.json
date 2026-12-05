@@ -107,7 +107,8 @@
       "abort": {
         "already_configured": "This station is already added.",
         "cannot_connect": "Failed to connect",
-        "entry_not_loaded": "The system must finish loading before stations can be added."
+        "entry_not_loaded": "The system must finish loading before stations can be added.",
+        "no_stations": "This system has no stations right now. If it has free-floating vehicles, add an area instead."
       },
       "entry_type": "Station",
       "error": {

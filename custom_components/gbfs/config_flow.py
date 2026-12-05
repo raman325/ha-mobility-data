@@ -293,6 +293,8 @@ class StationSubentryFlowHandler(ConfigSubentryFlow):
         if not coordinator.last_update_success:
             return self.async_abort(reason="cannot_connect")
         stations = coordinator.data.stations
+        if not stations:
+            return self.async_abort(reason="no_stations")
         errors: dict[str, str] = {}
         if user_input is not None:
             if (station := stations.get(user_input[CONF_STATION_ID])) is None:
