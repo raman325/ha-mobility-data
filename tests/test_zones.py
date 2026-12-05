@@ -165,7 +165,7 @@ async def test_tracker_without_a_position(
 ) -> None:
     """Test a missing tracker, or one without a position, has no circle."""
     if attributes is not None:
-        hass.states.async_set("device_tracker.phone", "home", attributes)
+        hass.states.async_set("device_tracker.phone", "not_home", attributes)
     subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500.0})
     assert subentry_circle(hass, subentry) is None
 
@@ -277,4 +277,30 @@ async def test_tracker_unknown_or_unavailable(hass: HomeAssistant, state: str) -
         },
     )
     subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500})
+    assert subentry_circle(hass, subentry) is None
+
+
+@pytest.mark.parametrize(
+    ("state", "attributes", "placed"),
+    [
+        pytest.param("home", {}, True, id="legacy_home"),
+        pytest.param("not_home", {}, False, id="legacy_away"),
+        pytest.param("home", {IN_ZONES: []}, False, id="modern_empty_zones"),
+        pytest.param("not_home", {IN_ZONES: []}, False, id="modern_away"),
+    ],
+)
+async def test_legacy_scanner_at_home(
+    hass: HomeAssistant, state: str, attributes: dict[str, Any], placed: bool
+) -> None:
+    """Test a scanner that lists no zones is home only when it says so."""
+    _set_zone(hass, "zone.home", 40.7)
+    hass.states.async_set("device_tracker.old", state, attributes)
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.old", CONF_RADIUS: 500})
+    assert subentry_circle(hass, subentry) == (HOME if placed else None)
+
+
+async def test_legacy_scanner_at_home_without_home_zone(hass: HomeAssistant) -> None:
+    """Test a legacy scanner at home has no circle while there is no home zone."""
+    hass.states.async_set("device_tracker.old", "home", {})
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.old", CONF_RADIUS: 500})
     assert subentry_circle(hass, subentry) is None

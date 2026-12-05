@@ -19,12 +19,13 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import UnitOfLength
+from homeassistant.const import CONF_ZONE, UnitOfLength
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.mobility_data.const import (
@@ -308,12 +309,17 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
         """Compute the area, then follow its zone or tracker when it has one."""
         self._async_recompute()
         await super().async_added_to_hass()
-        if (entity_id := followed_entity_id(self._subentry)) is not None:
-            self.async_on_remove(
-                async_track_state_change_event(
-                    self.hass, [entity_id], self._async_followed_changed
-                )
-            )
+        if (entity_id := followed_entity_id(self._subentry)) is None:
+            return
+        # A tracker that lists only the zones it's in is placed at one of them,
+        # so a tracker area also follows every zone.
+        domains = set() if CONF_ZONE in self._subentry.data else {ZONE_DOMAIN}
+        tracked = async_track_state_change_filtered(
+            self.hass,
+            TrackStates(False, {entity_id}, domains),
+            self._async_followed_changed,
+        )
+        self.async_on_remove(tracked.async_remove)
 
     @callback
     def _async_recompute(self) -> None:
@@ -334,8 +340,8 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
     @callback
     def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
         """Re-count when the zone or tracker appears, goes away, moves or resizes."""
-        # Other attributes (who is in a zone, a tracker's battery) don't move
-        # the area.
+        # Other changes (who is in a zone, a tracker's battery, a zone the
+        # tracker isn't placed in) don't move the area.
         if subentry_circle(self.hass, self._subentry) == self._circle:
             return
         self._async_recompute()

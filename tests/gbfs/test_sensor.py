@@ -606,3 +606,80 @@ async def test_tracker_area_follows_its_new_tracker(hass: HomeAssistant) -> None
     )
     await hass.async_block_till_done()
     assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
+
+
+def _set_zone(hass: HomeAssistant, zone_id: str, latitude: float) -> None:
+    hass.states.async_set(
+        zone_id,
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: latitude,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 100,
+        },
+    )
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_tracker_area_follows_the_zone_it_is_placed_in(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a scanner's area moves with its zone while the scanner stays put."""
+    _set_zone(hass, "zone.home", 40.7)
+    _set_zone(hass, "zone.work", 40.72)
+    _set_zone(hass, "zone.school", 41.0)
+    hass.states.async_set(
+        "device_tracker.phone",
+        "home",
+        {
+            ATTR_FRIENDLY_NAME: "Phone",
+            DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home", "zone.work"],
+        },
+    )
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [
+            _area(
+                "Phone (500 m)",
+                {CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500},
+                "device_tracker.phone,500",
+            )
+        ],
+    )
+    nearest = "sensor.phone_500_m_nearest_vehicle"
+    assert float(hass.states.get(nearest).state) == pytest.approx(111.2, abs=0.1)
+
+    # Another zone, or people entering the scanner's zone, don't touch the area.
+    reported = hass.states.get(nearest).last_reported
+    freezer.tick(timedelta(seconds=1))
+    with patch(
+        "custom_components.mobility_data.gbfs.sensor.vehicles_in", wraps=vehicles_in
+    ) as scan:
+        _set_zone(hass, "zone.school", 41.1)
+        hass.states.async_set(
+            "zone.home",
+            "2",
+            {
+                **hass.states.get("zone.home").attributes,
+                ZoneEntityStateAttribute.PERSONS: ["person.alex", "person.sam"],
+            },
+        )
+        await hass.async_block_till_done()
+    assert scan.call_count == 0
+    assert hass.states.get(nearest).last_reported == reported
+
+    _set_zone(hass, "zone.home", 40.72)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
+
+    # Without its first zone, the scanner is placed at the next one it lists.
+    _set_zone(hass, "zone.work", 40.7)
+    hass.states.async_remove("zone.home")
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(111.2, abs=0.1)
+
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+    assert hass.states.get(nearest).state == STATE_UNAVAILABLE

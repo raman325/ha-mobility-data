@@ -14,6 +14,7 @@ from homeassistant.components.device_tracker import (
 from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
 from homeassistant.components.zone import (
     DOMAIN as ZONE_DOMAIN,
+    ENTITY_ID_HOME,
     ZoneEntityStateAttribute,
 )
 from homeassistant.config_entries import ConfigSubentry
@@ -25,6 +26,7 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_RADIUS,
     CONF_ZONE,
+    STATE_HOME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -139,7 +141,8 @@ def _tracker_circle(
     person whose source is one, still lists the zones it is in. It is placed at
     the center of the first of them that exists and has coordinates: Home
     Assistant lists a scanner's own zone first, and otherwise the smallest
-    zone first.
+    zone first. A legacy scanner at home lists no zones and counts as in the
+    home zone, as it does for Home Assistant's person entity.
     """
     if (state := hass.states.get(entity_id)) is None or state.state in (
         STATE_UNKNOWN,
@@ -148,6 +151,8 @@ def _tracker_circle(
         return None
     if (position := _position(state)) is None:
         zone_ids = state.attributes.get(DeviceTrackerEntityStateAttribute.IN_ZONES)
+        if zone_ids is None and state.state == STATE_HOME:
+            zone_ids = [ENTITY_ID_HOME]
         if not isinstance(zone_ids, list):
             return None
         position = next(
