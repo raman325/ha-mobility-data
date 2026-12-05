@@ -4,6 +4,12 @@ from datetime import timedelta
 from typing import Any
 
 from aiohttp import ClientError
+from aiomobilitydatabase.feeds import (
+    Circle,
+    GbfsFormFactor,
+    GbfsVehicle,
+    GbfsVehicleType,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -14,19 +20,31 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentryDataWithId
-from homeassistant.const import CONF_URL, STATE_UNAVAILABLE
+from homeassistant.const import (
+    ATTR_FRIENDLY_NAME,
+    CONF_LATITUDE,
+    CONF_LONGITUDE,
+    CONF_RADIUS,
+    CONF_URL,
+    CONF_ZONE,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.gbfs.const import (
     CONF_STATION_ID,
     DOMAIN,
+    SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
     UPDATE_INTERVAL,
 )
+from custom_components.gbfs.sensor import _area_group_description
 
-from . import MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_v3_feed
+from . import DOCKLESS_URL, MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_v3_feed
 
 MAIN_ST = "sensor.main_st_1st_ave"
 
@@ -253,3 +271,157 @@ async def test_empty_vehicle_breakdown_counts_zero(
 
     assert hass.states.get(f"{MAIN_ST}_classic_bikes").state == "0"
     assert hass.states.get(f"{MAIN_ST}_e_bikes").state == "0"
+
+
+HOME_AREA = {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500}
+
+
+def _area(title: str, data: dict[str, Any], unique_id: str) -> ConfigSubentryDataWithId:
+    return ConfigSubentryDataWithId(
+        data=data,
+        subentry_id="area_1",
+        subentry_type=SUBENTRY_TYPE_AREA,
+        title=title,
+        unique_id=unique_id,
+    )
+
+
+async def _setup(
+    hass: HomeAssistant,
+    url: str,
+    system_id: str,
+    subentries: list[ConfigSubentryDataWithId],
+) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Area Bikes",
+        unique_id=system_id,
+        data={CONF_URL: url},
+        subentries_data=subentries,
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the sensors of an area in a dockless system."""
+    entry = await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+    )
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+    assert hass.states.get("sensor.near_home_vehicles_available").state == "3"
+    assert hass.states.get("sensor.near_home_scooters").state == "2"
+    assert hass.states.get("sensor.near_home_e_bikes").state == "1"
+    nearest = hass.states.get("sensor.near_home_nearest_vehicle")
+    assert float(nearest.state) == pytest.approx(111.2, abs=0.1)
+
+
+async def test_area_sensors_from_free_bike_status(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a GBFS 2.x area, without vehicle types, counts its bikes."""
+    mock_feed(aioclient_mock, "v2")
+    gare = {CONF_LATITUDE: 48.84, CONF_LONGITUDE: 2.37, CONF_RADIUS: 500}
+    await _setup(hass, V2_URL, "old_bikes", [_area("Near Gare", gare, "gare")])
+    assert hass.states.get("sensor.near_gare_vehicles_available").state == "1"
+    assert hass.states.get("sensor.near_gare_scooters") is None
+    nearest = hass.states.get("sensor.near_gare_nearest_vehicle")
+    assert float(nearest.state) == pytest.approx(111.2, abs=0.1)
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
+    """Test a zone area re-counts when the zone moves, shrinks or goes away."""
+    work = {
+        EntityStateAttribute.LATITUDE: 40.7,
+        EntityStateAttribute.LONGITUDE: -74.0,
+        ATTR_FRIENDLY_NAME: "Work",
+    }
+    hass.states.async_set(
+        "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 500}
+    )
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+    )
+    count = "sensor.work_vehicles_available"
+    nearest = "sensor.work_nearest_vehicle"
+    assert hass.states.get(count).state == "3"
+
+    hass.states.async_set(
+        "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 150}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(count).state == "1"
+
+    moved = {
+        **work,
+        EntityStateAttribute.LATITUDE: 40.72,
+        ZoneEntityStateAttribute.RADIUS: 150,
+    }
+    hass.states.async_set("zone.work", "0", moved)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
+
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+    assert hass.states.get(count).state == STATE_UNAVAILABLE
+
+
+async def test_area_sensors_unavailable_without_vehicles(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test area sensors are unavailable while the vehicle fetch fails."""
+    aioclient_mock.get("https://gbfs.example.com/v2/free_bike_status.json", status=500)
+    mock_feed(aioclient_mock, "v2")
+    gare = {CONF_LATITUDE: 48.84, CONF_LONGITUDE: 2.37, CONF_RADIUS: 500}
+    await _setup(hass, V2_URL, "old_bikes", [_area("Near Gare", gare, "gare")])
+    state = hass.states.get("sensor.near_gare_vehicles_available")
+    assert state.state == STATE_UNAVAILABLE
+
+
+def test_area_group_ignores_vehicles_of_unknown_type() -> None:
+    """Test a vehicle without a published type counts towards no group."""
+    circle = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
+    types = {
+        "scooter": GbfsVehicleType(
+            id="scooter",
+            form_factor=GbfsFormFactor.SCOOTER_STANDING,
+            propulsion_type=None,
+            name=None,
+            max_range_m=None,
+            rider_capacity=None,
+        )
+    }
+
+    def vehicle(vehicle_type_id: str | None) -> GbfsVehicle:
+        return GbfsVehicle(
+            id=f"v_{vehicle_type_id}",
+            latitude=40.7,
+            longitude=-74.0,
+            is_reserved=False,
+            is_disabled=False,
+            vehicle_type_id=vehicle_type_id,
+            current_range_m=None,
+            current_fuel_percent=None,
+            last_reported=None,
+            station_id=None,
+            home_station_id=None,
+            pricing_plan_id=None,
+            rental_uris=None,
+        )
+
+    inside = [vehicle("scooter"), vehicle("unpublished"), vehicle(None)]
+    assert _area_group_description("scooters").value_fn(circle, inside, types) == 1

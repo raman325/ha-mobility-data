@@ -1,28 +1,34 @@
-"""Sensors for GBFS stations."""
+"""Sensors for GBFS stations and areas."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import override
 
 from aiomobilitydatabase.feeds import (
+    Circle,
     GbfsFormFactor,
     GbfsPropulsionType,
     GbfsStation,
+    GbfsVehicle,
     GbfsVehicleType,
 )
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_ZONE, UnitOfLength
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
+from .area import area_circle, nearest_m, vehicles_in
+from .const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_AREA
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
 
 PARALLEL_UPDATES = 0
@@ -111,23 +117,85 @@ def _group_description(group: str) -> GbfsSensorEntityDescription:
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class GbfsAreaSensorEntityDescription(SensorEntityDescription):
+    """Describes a GBFS area sensor."""
+
+    value_fn: Callable[
+        [Circle, Sequence[GbfsVehicle], Mapping[str, GbfsVehicleType]], float | None
+    ]
+
+
+AREA_VEHICLES_AVAILABLE = GbfsAreaSensorEntityDescription(
+    key="vehicles_available",
+    translation_key="vehicles_available",
+    state_class=SensorStateClass.MEASUREMENT,
+    value_fn=lambda _circle, inside, _types: len(inside),
+)
+
+NEAREST_VEHICLE = GbfsAreaSensorEntityDescription(
+    key="nearest_vehicle",
+    translation_key="nearest_vehicle",
+    device_class=SensorDeviceClass.DISTANCE,
+    state_class=SensorStateClass.MEASUREMENT,
+    native_unit_of_measurement=UnitOfLength.METERS,
+    suggested_display_precision=0,
+    value_fn=lambda circle, inside, _types: nearest_m(circle, inside),
+)
+
+
+def _area_group_description(group: str) -> GbfsAreaSensorEntityDescription:
+    """Describe the sensor counting one group's free vehicles in an area."""
+
+    def value(
+        _circle: Circle,
+        inside: Sequence[GbfsVehicle],
+        vehicle_types: Mapping[str, GbfsVehicleType],
+    ) -> int:
+        return sum(
+            1
+            for vehicle in inside
+            if vehicle.vehicle_type_id is not None
+            and (vehicle_type := vehicle_types.get(vehicle.vehicle_type_id)) is not None
+            and vehicle_group(vehicle_type) == group
+        )
+
+    return GbfsAreaSensorEntityDescription(
+        key=group,
+        translation_key=group,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=value,
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: GbfsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up sensors for each station subentry."""
+    """Set up sensors for each station and area subentry."""
     coordinator = entry.runtime_data
     groups = {
         group
         for vehicle_type in coordinator.data.vehicle_types.values()
         if (group := vehicle_group(vehicle_type)) is not None
     }
-    group_descriptions = [
-        _group_description(group) for group in GROUPS if group in groups
+    present = [group for group in GROUPS if group in groups]
+    group_descriptions = [_group_description(group) for group in present]
+    area_descriptions = [
+        AREA_VEHICLES_AVAILABLE,
+        *(_area_group_description(group) for group in present),
+        NEAREST_VEHICLE,
     ]
     for subentry_id, subentry in entry.subentries.items():
-        if subentry.subentry_type != SUBENTRY_TYPE_STATION:
+        if subentry.subentry_type == SUBENTRY_TYPE_AREA:
+            async_add_entities(
+                (
+                    GbfsAreaSensor(coordinator, subentry, description)
+                    for description in area_descriptions
+                ),
+                config_subentry_id=subentry_id,
+            )
             continue
         station = coordinator.data.stations.get(subentry.data[CONF_STATION_ID])
         descriptions = [VEHICLES_AVAILABLE]
@@ -185,4 +253,70 @@ class GbfsStationSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
         data = self.coordinator.data
         return self.entity_description.value_fn(
             data.stations[self._station_id], data.vehicle_types
+        )
+
+
+class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
+    """A count, or a distance, of the free-floating vehicles in one area."""
+
+    _attr_has_entity_name = True
+    entity_description: GbfsAreaSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: GbfsCoordinator,
+        subentry: ConfigSubentry,
+        description: GbfsAreaSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._subentry = subentry
+        system = coordinator.system
+        # The subentry ID, not its unique ID: moving an area changes the latter.
+        area_id = f"{coordinator.config_entry.unique_id}_area_{subentry.subentry_id}"
+        self._attr_unique_id = f"{area_id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, area_id)},
+            name=subentry.title,
+            manufacturer=system.operator or system.name,
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the area's zone, when it has one."""
+        await super().async_added_to_hass()
+        if (zone_id := self._subentry.data.get(CONF_ZONE)) is not None:
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, [zone_id], self._async_zone_changed
+                )
+            )
+
+    @callback
+    def _async_zone_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Re-count with the zone's new position or size."""
+        self.async_write_ha_state()
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if vehicles were fetched and the area's zone exists."""
+        return (
+            super().available
+            and self.coordinator.data.vehicles is not None
+            and area_circle(self.hass, self._subentry) is not None
+        )
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the count or distance."""
+        circle = area_circle(self.hass, self._subentry)
+        vehicles = self.coordinator.data.vehicles
+        # Home Assistant reads the value only while the entity is available.
+        assert circle is not None and vehicles is not None
+        return self.entity_description.value_fn(
+            circle, vehicles_in(circle, vehicles), self.coordinator.data.vehicle_types
         )

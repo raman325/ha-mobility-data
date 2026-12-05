@@ -198,7 +198,7 @@ async def test_vehicle_failure_keeps_stations(
     assert entry.runtime_data.data.stations
     assert len(messages("are unavailable")) == 1
 
-    # No entity listens yet, so the coordinator doesn't poll on its own.
+    # A manual refresh; a failure that persists isn't logged again.
     await entry.runtime_data.async_refresh()
     assert len(messages("are unavailable")) == 1
 
