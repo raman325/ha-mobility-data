@@ -85,7 +85,7 @@
       },
       "entry_type": "Area",
       "error": {
-        "entity_not_found": "That entity doesn't exist. Pick another one.",
+        "entity_not_found": "That person or device tracker doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
@@ -100,8 +100,8 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. While it reports no position, the area's sensors are unavailable.",
-            "radius": "Free-floating vehicles this close to it are counted."
+            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors are unavailable.",
+            "radius": "Free-floating vehicles within this distance of it are counted."
           }
         },
         "change_zone": {
@@ -138,8 +138,8 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. While it reports no position, the area's sensors are unavailable.",
-            "radius": "Free-floating vehicles this close to it are counted."
+            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors are unavailable.",
+            "radius": "Free-floating vehicles within this distance of it are counted."
           }
         },
         "user": {

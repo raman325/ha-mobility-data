@@ -56,10 +56,14 @@ entity ID is renamed, the area's sensors are unavailable until a zone with
 that entity ID exists again or you pick another zone.
 
 A tracker area can follow another person or device tracker, or get a new
-radius. If the tracker reports no position (a router-based tracker, or a
-person away without GPS) or is deleted, the area's sensors are unavailable
-until it has a position again. Positions never leave Home Assistant: the
-system's vehicle list is downloaded whole and filtered locally.
+radius. A tracker that reports only the zone it's in, such as a router-based
+tracker or a person it is the source of, is placed at that zone's center. If
+the tracker reports neither coordinates nor a zone (a person away without
+GPS), is unknown or unavailable, or is deleted, the area's sensors are
+unavailable until it can be placed again. If the tracker's entity ID is
+renamed, the area's sensors are unavailable until a tracker with that entity
+ID exists again or you pick another tracker. Positions never leave Home
+Assistant: the system's vehicle list is downloaded whole and filtered locally.
 
 ### What is counted
 

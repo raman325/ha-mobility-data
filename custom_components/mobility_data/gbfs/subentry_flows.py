@@ -200,21 +200,36 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
             errors=errors,
         )
 
+    def _tracker_area(
+        self, user_input: dict[str, Any], errors: dict[str, str]
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Return a tracker area's title and data, or None after adding errors."""
+        radius: float = user_input[CONF_RADIUS]
+        if not radius_is_valid(radius):
+            errors[CONF_RADIUS] = "invalid_radius"
+        entity_id: str = user_input[CONF_ENTITY_ID]
+        # The selector checks the id's form, not that the entity exists.
+        if (state := self.hass.states.get(entity_id)) is None:
+            errors[CONF_ENTITY_ID] = "entity_not_found"
+            return None
+        if errors:
+            return None
+        # The radius tells apart areas that follow the same tracker.
+        return (
+            f"{state.name} ({round(radius)} m)",
+            {CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius},
+        )
+
     async def async_step_tracker(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Pick a person or device tracker for the area to follow, and a radius."""
         errors: dict[str, str] = {}
-        if user_input is not None:
-            entity_id: str = user_input[CONF_ENTITY_ID]
-            # The selector checks the id's form, not that the entity exists.
-            if (state := self.hass.states.get(entity_id)) is None:
-                errors[CONF_ENTITY_ID] = "entity_not_found"
-            else:
-                data = {CONF_ENTITY_ID: entity_id, CONF_RADIUS: user_input[CONF_RADIUS]}
-                return self.async_create_entry(
-                    title=state.name, data=data, unique_id=tracker_unique_id(data)
-                )
+        if user_input is not None and (area := self._tracker_area(user_input, errors)):
+            title, data = area
+            return self.async_create_entry(
+                title=title, data=data, unique_id=tracker_unique_id(data)
+            )
         return self.async_show_form(
             step_id="tracker",
             data_schema=self.add_suggested_values_to_schema(
@@ -229,21 +244,17 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
         """Point a tracker area at another tracker, or change its radius."""
         subentry = self._get_reconfigure_subentry()
         errors: dict[str, str] = {}
-        if user_input is not None:
-            entity_id: str = user_input[CONF_ENTITY_ID]
-            if (state := self.hass.states.get(entity_id)) is None:
-                errors[CONF_ENTITY_ID] = "entity_not_found"
-            else:
-                data = {CONF_ENTITY_ID: entity_id, CONF_RADIUS: user_input[CONF_RADIUS]}
-                # Another area on the same tracker and radius aborts as
-                # already_configured.
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    subentry,
-                    title=state.name,
-                    data=data,
-                    unique_id=tracker_unique_id(data),
-                )
+        if user_input is not None and (area := self._tracker_area(user_input, errors)):
+            title, data = area
+            # Another area on the same tracker and radius aborts as
+            # already_configured.
+            return self.async_update_and_abort(
+                self._get_entry(),
+                subentry,
+                title=title,
+                data=data,
+                unique_id=tracker_unique_id(data),
+            )
         return self.async_show_form(
             step_id="change_tracker",
             data_schema=self.add_suggested_values_to_schema(

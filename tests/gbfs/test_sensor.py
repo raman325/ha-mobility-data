@@ -15,6 +15,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import (
@@ -42,7 +43,15 @@ from custom_components.mobility_data.const import (
 )
 from custom_components.mobility_data.gbfs.area import vehicles_in
 
-from . import DOCKLESS_URL, MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_feed
+from . import (
+    BASE_URL,
+    DOCKLESS_URL,
+    MIXED_URL,
+    V2_URL,
+    V3_URL,
+    mock_feed,
+    serve_edited_feed,
+)
 
 MAIN_ST = "sensor.main_st_1st_ave"
 
@@ -480,42 +489,120 @@ async def test_unknown_subentry_type_creates_no_entities(
     assert not er.async_entries_for_config_entry(entity_registry, entry.entry_id)
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
-async def test_area_follows_its_tracker(hass: HomeAssistant) -> None:
-    """Test a tracker area re-counts as the tracker moves or loses its position."""
-    alex = {
-        EntityStateAttribute.LATITUDE: 40.7,
-        EntityStateAttribute.LONGITUDE: -74.0,
-        ATTR_FRIENDLY_NAME: "Alex",
-    }
-    hass.states.async_set("person.alex", "not_home", alex)
-    await _setup(
+ALEX = {
+    EntityStateAttribute.LATITUDE: 40.7,
+    EntityStateAttribute.LONGITUDE: -74.0,
+    ATTR_FRIENDLY_NAME: "Alex",
+}
+DOCKLESS_VEHICLES_URL = f"{BASE_URL}/v3_dockless/vehicle_status.json"
+
+
+async def _setup_alex_area(hass: HomeAssistant) -> MockConfigEntry:
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    return await _setup(
         hass,
         DOCKLESS_URL,
         "example_scooters",
         [
             _area(
-                "Alex",
+                "Alex (500 m)",
                 {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500},
                 "person.alex,500",
             )
         ],
     )
-    count = "sensor.alex_vehicles_available"
-    nearest = "sensor.alex_nearest_vehicle"
+
+
+async def test_area_follows_its_tracker(
+    hass: HomeAssistant, mock_dockless_feed: AiohttpClientMocker
+) -> None:
+    """Test a tracker area re-counts as the tracker moves or loses its position."""
+
+    def vehicle_calls() -> int:
+        return sum(
+            str(call[1]) == DOCKLESS_VEHICLES_URL
+            for call in mock_dockless_feed.mock_calls
+        )
+
+    await _setup_alex_area(hass)
+    count = "sensor.alex_500_m_vehicles_available"
+    nearest = "sensor.alex_500_m_nearest_vehicle"
     assert hass.states.get(count).state == "3"
+    fetched = vehicle_calls()
+    assert fetched > 0
 
     hass.states.async_set(
-        "person.alex", "not_home", {**alex, EntityStateAttribute.LATITUDE: 40.72}
+        "person.alex", "not_home", {**ALEX, EntityStateAttribute.LATITUDE: 40.72}
     )
     await hass.async_block_till_done()
     assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
+    # Moving re-counts the vehicles already fetched.
+    assert vehicle_calls() == fetched
 
     # A person away without GPS has no position.
     hass.states.async_set("person.alex", "not_home", {ATTR_FRIENDLY_NAME: "Alex"})
     await hass.async_block_till_done()
     assert hass.states.get(count).state == STATE_UNAVAILABLE
 
-    hass.states.async_set("person.alex", "not_home", alex)
+    hass.states.async_set("person.alex", "not_home", ALEX)
     await hass.async_block_till_done()
     assert hass.states.get(count).state == "3"
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_tracker_area_at_home_by_scanner(hass: HomeAssistant) -> None:
+    """Test a person seen home by a scanner is placed at home's center."""
+    hass.states.async_set(
+        "zone.home",
+        "1",
+        {
+            EntityStateAttribute.LATITUDE: 40.72,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 100,
+        },
+    )
+    await _setup_alex_area(hass)
+    nearest = "sensor.alex_500_m_nearest_vehicle"
+    assert float(hass.states.get(nearest).state) == pytest.approx(111.2, abs=0.1)
+
+    # A connection tracker reports the zone it's in, not coordinates.
+    hass.states.async_set(
+        "person.alex",
+        "home",
+        {
+            ATTR_FRIENDLY_NAME: "Alex",
+            DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"],
+        },
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_tracker_area_follows_its_new_tracker(hass: HomeAssistant) -> None:
+    """Test a reconfigured tracker area stops following its old tracker."""
+    hass.states.async_set(
+        "device_tracker.phone", "not_home", {**ALEX, ATTR_FRIENDLY_NAME: "Phone"}
+    )
+    entry = await _setup_alex_area(hass)
+    nearest = "sensor.alex_500_m_nearest_vehicle"
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_1")
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500}
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(111.2, abs=0.1)
+
+    hass.states.async_set(
+        "person.alex", "not_home", {**ALEX, EntityStateAttribute.LATITUDE: 40.72}
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(111.2, abs=0.1)
+
+    hass.states.async_set(
+        "device_tracker.phone",
+        "not_home",
+        {**ALEX, ATTR_FRIENDLY_NAME: "Phone", EntityStateAttribute.LATITUDE: 40.72},
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)

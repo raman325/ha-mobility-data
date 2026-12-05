@@ -6,6 +6,7 @@ from typing import Any
 from aiomobilitydatabase.feeds import Circle
 import pytest
 
+from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
@@ -14,6 +15,8 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_ZONE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
@@ -188,3 +191,90 @@ def test_tracker_unique_id_rounds() -> None:
     """Test a tracker area is identified by the tracker and its rounded radius."""
     data = {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 499.6}
     assert tracker_unique_id(data) == "person.alex,500"
+
+
+IN_ZONES = DeviceTrackerEntityStateAttribute.IN_ZONES
+
+
+def _set_zone(hass: HomeAssistant, zone_id: str, latitude: float) -> None:
+    hass.states.async_set(
+        zone_id,
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: latitude,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 100,
+        },
+    )
+
+
+async def test_scanner_at_home_is_placed_at_home(hass: HomeAssistant) -> None:
+    """Test a scanner without coordinates is placed at the zone it's in."""
+    _set_zone(hass, "zone.home", 40.7)
+    hass.states.async_set("device_tracker.phone", "home", {IN_ZONES: ["zone.home"]})
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500})
+    assert subentry_circle(hass, subentry) == HOME
+
+
+async def test_person_on_a_connection_tracker(hass: HomeAssistant) -> None:
+    """Test a person whose source is a connection tracker is placed at its zone."""
+    _set_zone(hass, "zone.work", 40.72)
+    _set_zone(hass, "zone.campus", 40.8)
+    hass.states.async_set(
+        "person.alex", "Work", {IN_ZONES: ["zone.work", "zone.campus"]}
+    )
+    subentry = _subentry({CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300})
+    assert subentry_circle(hass, subentry) == Circle(
+        latitude=40.72, longitude=-74.0, radius_m=300
+    )
+
+
+@pytest.mark.parametrize(
+    ("in_zones", "expected"),
+    [
+        pytest.param(
+            ["zone.gone", "zone.work"],
+            Circle(latitude=40.72, longitude=-74.0, radius_m=500),
+            id="falls_to_next",
+        ),
+        pytest.param(
+            ["zone.empty", "zone.work"],
+            Circle(latitude=40.72, longitude=-74.0, radius_m=500),
+            id="skips_zone_without_position",
+        ),
+        pytest.param(
+            [None, "zone.work"],
+            Circle(latitude=40.72, longitude=-74.0, radius_m=500),
+            id="skips_malformed_entry",
+        ),
+        pytest.param(["zone.gone"], None, id="none_left"),
+        pytest.param([], None, id="not_home"),
+        pytest.param("zone.work", None, id="not_a_list"),
+    ],
+)
+async def test_tracker_placed_at_first_listed_zone(
+    hass: HomeAssistant, in_zones: Any, expected: Circle | None
+) -> None:
+    """Test listed zones that are gone, unplaced or malformed are skipped."""
+    _set_zone(hass, "zone.work", 40.72)
+    hass.states.async_set("zone.empty", "0", {})
+    hass.states.async_set("device_tracker.phone", "home", {IN_ZONES: in_zones})
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500})
+    assert subentry_circle(hass, subentry) == expected
+
+
+@pytest.mark.parametrize("state", [STATE_UNKNOWN, STATE_UNAVAILABLE])
+async def test_tracker_unknown_or_unavailable(hass: HomeAssistant, state: str) -> None:
+    """Test a tracker that is unknown or unavailable has no circle."""
+    _set_zone(hass, "zone.home", 40.7)
+    hass.states.async_set(
+        "device_tracker.phone",
+        state,
+        {
+            EntityStateAttribute.LATITUDE: 40.7,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            IN_ZONES: ["zone.home"],
+        },
+    )
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500})
+    assert subentry_circle(hass, subentry) is None
