@@ -6,15 +6,14 @@ from typing import Any
 from aiomobilitydatabase.feeds import Circle, GbfsVehicle
 import pytest
 
-from homeassistant.components.zone import ATTR_RADIUS
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_ZONE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 
@@ -59,10 +58,22 @@ async def test_location_area_circle(hass: HomeAssistant) -> None:
     assert area_circle(hass, subentry) == HOME
 
 
+async def test_location_area_without_a_radius(hass: HomeAssistant) -> None:
+    """Test a stored circle with no positive radius is no circle."""
+    subentry = _subentry({CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 0})
+    assert area_circle(hass, subentry) is None
+
+
 async def test_zone_area_circle(hass: HomeAssistant) -> None:
     """Test a zone area is the zone's current circle."""
     hass.states.async_set(
-        "zone.work", "0", {ATTR_LATITUDE: 40.7, ATTR_LONGITUDE: -74.0, ATTR_RADIUS: 500}
+        "zone.work",
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: 40.7,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 500,
+        },
     )
     assert area_circle(hass, _subentry({CONF_ZONE: "zone.work"})) == HOME
 
@@ -71,7 +82,29 @@ async def test_zone_area_circle(hass: HomeAssistant) -> None:
     "attributes",
     [
         pytest.param(None, id="zone_removed"),
-        pytest.param({ATTR_LATITUDE: 40.7, ATTR_LONGITUDE: -74.0}, id="no_radius"),
+        pytest.param(
+            {
+                EntityStateAttribute.LATITUDE: 40.7,
+                EntityStateAttribute.LONGITUDE: -74.0,
+            },
+            id="no_radius",
+        ),
+        pytest.param(
+            {
+                EntityStateAttribute.LATITUDE: 40.7,
+                EntityStateAttribute.LONGITUDE: -74.0,
+                ZoneEntityStateAttribute.RADIUS: None,
+            },
+            id="none_radius",
+        ),
+        pytest.param(
+            {
+                EntityStateAttribute.LATITUDE: 40.7,
+                EntityStateAttribute.LONGITUDE: -74.0,
+                ZoneEntityStateAttribute.RADIUS: 0,
+            },
+            id="zero_radius",
+        ),
     ],
 )
 async def test_zone_area_without_a_circle(
@@ -89,6 +122,8 @@ def test_vehicles_in_leaves_out_unrentable_docked_and_outside() -> None:
         _vehicle("free"),
         _vehicle("reserved", is_reserved=True),
         _vehicle("disabled", is_disabled=True),
+        _vehicle("reserved_unknown", is_reserved=None),
+        _vehicle("disabled_unknown", is_disabled=None),
         _vehicle("docked", station_id="hub"),
         _vehicle("far", latitude=40.72),
         _vehicle("unplaced", latitude=None, longitude=None),

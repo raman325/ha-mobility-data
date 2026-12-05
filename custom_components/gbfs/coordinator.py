@@ -30,12 +30,13 @@ class GbfsData:
 
     stations: dict[str, GbfsStation]
     vehicle_types: dict[str, GbfsVehicleType]
-    # Vehicles not in active rental; None while no area subentry needs them.
+    # Vehicles not in active rental; None while no area needs them, or when the
+    # last vehicle fetch failed.
     vehicles: tuple[GbfsVehicle, ...] | None
 
 
 class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
-    """Fetch every station and the vehicle types of one GBFS system."""
+    """Fetch the stations, vehicle types and, for areas, vehicles of a GBFS system."""
 
     config_entry: GbfsConfigEntry
 
@@ -56,20 +57,17 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
         )
         self.feed = feed
         self.system = system
+        self._vehicles_unavailable = False
 
     @override
     async def _async_update_data(self) -> GbfsData:
-        """Fetch stations, vehicle types and, for areas, vehicles."""
-        wants_vehicles = any(
-            subentry.subentry_type == SUBENTRY_TYPE_AREA
-            for subentry in self.config_entry.subentries.values()
-        )
+        """Fetch stations and vehicle types and, for areas, vehicles."""
         try:
             stations = await self.feed.get_stations()
             vehicle_types = await self.feed.get_vehicle_types()
-            vehicles = tuple(await self.feed.get_vehicles()) if wants_vehicles else None
         except MobilityFeedsError as err:
             raise UpdateFailed(f"Error fetching GBFS data: {err}") from err
+        vehicles = await self._async_fetch_vehicles()
         return GbfsData(
             stations={station.id: station for station in stations},
             vehicle_types={
@@ -77,3 +75,26 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
             },
             vehicles=vehicles,
         )
+
+    async def _async_fetch_vehicles(self) -> tuple[GbfsVehicle, ...] | None:
+        """Fetch the vehicles when an area needs them; None if not or on failure.
+
+        A failure leaves the stations updating, so it only gets logged, once
+        when the vehicles go away and once when they return.
+        """
+        if not any(
+            subentry.subentry_type == SUBENTRY_TYPE_AREA
+            for subentry in self.config_entry.subentries.values()
+        ):
+            return None
+        try:
+            vehicles = tuple(await self.feed.get_vehicles())
+        except MobilityFeedsError as err:
+            if not self._vehicles_unavailable:
+                self._vehicles_unavailable = True
+                _LOGGER.info("Vehicles of %s are unavailable: %s", self.name, err)
+            return None
+        if self._vehicles_unavailable:
+            self._vehicles_unavailable = False
+            _LOGGER.info("Vehicles of %s are available again", self.name)
+        return vehicles

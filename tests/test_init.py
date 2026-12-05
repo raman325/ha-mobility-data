@@ -8,8 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigSubentry,
+    ConfigSubentryDataWithId,
+)
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -20,7 +24,7 @@ from custom_components.gbfs.const import (
     SUBENTRY_TYPE_STATION,
 )
 
-from . import BASE_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
+from . import BASE_URL, STATION_SUBENTRY_ID, V2_URL, V3_URL, mock_feed
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -117,7 +121,7 @@ async def test_vehicles_fetched_only_for_areas(
     caplog: pytest.LogCaptureFixture,
     init_dockless: MockConfigEntry,
 ) -> None:
-    """Test vehicles are fetched once an area subentry exists, not before."""
+    """Test vehicles are fetched while an area subentry exists, not otherwise."""
     vehicle_url = f"{BASE_URL}/v3_dockless/vehicle_status.json"
 
     def vehicle_calls() -> int:
@@ -142,3 +146,71 @@ async def test_vehicles_fetched_only_for_areas(
     assert vehicle_calls() > 0
     assert init_dockless.runtime_data.data.vehicles
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+    (subentry_id,) = init_dockless.subentries
+    hass.config_entries.async_remove_subentry(init_dockless, subentry_id)
+    await hass.async_block_till_done()
+    assert init_dockless.state is ConfigEntryState.LOADED
+    assert init_dockless.runtime_data.data.vehicles is None
+    calls = vehicle_calls()
+    await init_dockless.runtime_data.async_refresh()
+    assert vehicle_calls() == calls
+
+
+async def test_vehicle_failure_keeps_stations(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing vehicle file doesn't fail the update, and is logged once."""
+    caplog.set_level(logging.INFO, logger="custom_components.gbfs.coordinator")
+    # Registered first, so it wins over the fixture mock of the same URL.
+    aioclient_mock.get(f"{BASE_URL}/v2/free_bike_status.json", status=500)
+    mock_feed(aioclient_mock, "v2")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Bikes",
+        unique_id="example_bikes_v2",
+        data={CONF_URL: V2_URL},
+        subentries_data=[
+            ConfigSubentryDataWithId(
+                data={CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 5000},
+                subentry_id="area_a",
+                subentry_type=SUBENTRY_TYPE_AREA,
+                title="Near home",
+                unique_id="area",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def messages(text: str) -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == logging.INFO and text in record.getMessage()
+        ]
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.data.vehicles is None
+    assert entry.runtime_data.data.stations
+    assert len(messages("are unavailable")) == 1
+
+    # No entity listens yet, so the coordinator doesn't poll on its own.
+    await entry.runtime_data.async_refresh()
+    assert len(messages("are unavailable")) == 1
+
+    aioclient_mock.clear_requests()
+    mock_feed(aioclient_mock, "v2")
+    await entry.runtime_data.async_refresh()
+    assert entry.runtime_data.data.vehicles
+    assert len(messages("are available again")) == 1
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{BASE_URL}/v2/free_bike_status.json", status=500)
+    mock_feed(aioclient_mock, "v2")
+    await entry.runtime_data.async_refresh()
+    assert entry.runtime_data.data.vehicles is None
+    assert len(messages("are unavailable")) == 2
