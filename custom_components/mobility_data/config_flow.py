@@ -1,9 +1,9 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
-import asyncio
 from collections import Counter
 from collections.abc import Collection
 import logging
+import re
 from typing import Any, override
 
 from aiomobilitydatabase.feeds import (
@@ -30,12 +30,11 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
-    CONF_NAME,
     CONF_RADIUS,
     CONF_URL,
 )
 from homeassistant.core import callback
-from homeassistant.helpers import discovery_flow
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
@@ -50,11 +49,14 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import DiscoveryInfoType
+from homeassistant.util.async_ import gather_with_limited_concurrency
 
 from .catalog import GbfsCandidate, async_find_gbfs_feeds
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
+    CONF_SYSTEM_ID,
+    CONF_TITLE,
     DEFAULT_SEARCH_RADIUS,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
@@ -66,6 +68,11 @@ from .gbfs.system import CannotAddSystem, async_read_system, system_title
 from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
+
+# How many picked systems are read at once.
+CHECK_CONCURRENCY = 4
+
+_MARKDOWN_SPECIAL = re.compile(r"([\\*_`\[\]<>])")
 
 URL_SCHEMA = probatio.Schema(
     {
@@ -99,6 +106,11 @@ def _candidate_labels(candidates: Collection[GbfsCandidate]) -> dict[str, str]:
         )
         for candidate in candidates
     }
+
+
+def _escape_markdown(text: str) -> str:
+    """Backslash-escape the characters Markdown could read as formatting."""
+    return _MARKDOWN_SPECIAL.sub(r"\\\1", text)
 
 
 class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -254,53 +266,69 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_discover(self, picks: list[GbfsCandidate]) -> ConfigFlowResult:
         """Check the picks, then offer each system that passed under Discovered.
 
-        A pick the user ignored before is un-ignored: they picked it explicitly,
-        and its discovery would otherwise abort without a word.
+        Only a system whose discovery flow started is counted; every other pick
+        is named with why it isn't offered.
         """
-        checked = await asyncio.gather(
-            *(self._async_check(candidate) for candidate in picks)
+        checked: list[GbfsSystemInfo | str] = await gather_with_limited_concurrency(
+            CHECK_CONCURRENCY, *(self._async_check(candidate) for candidate in picks)
         )
+        # A flow can't see the user's profile language, so the reasons are in
+        # the system language; keys missing from it fall back to English.
         strings = await async_get_translations(
             self.hass, self.hass.config.language, "config", [DOMAIN]
         )
-        labels = _candidate_labels(self._gbfs_candidates.values())
+
+        def reason_text(reason: str) -> str:
+            return strings.get(f"component.{DOMAIN}.config.abort.{reason}", reason)
+
+        labels = {
+            feed_id: _escape_markdown(label)
+            for feed_id, label in _candidate_labels(
+                self._gbfs_candidates.values()
+            ).items()
+        }
         skipped: list[str] = []
-        offered: set[str] = set()
-        for candidate, result in zip(picks, checked, strict=True):
-            if isinstance(result, str):
-                reason = strings.get(
-                    f"component.{DOMAIN}.config.abort.{result}", result
-                )
-                skipped.append(f"- {labels[candidate.feed_id]}: {reason}")
+        # The label of the pick that offered each system.
+        offered: dict[str, str] = {}
+        for candidate, checked_system in zip(picks, checked, strict=True):
+            label = labels[candidate.feed_id]
+            if isinstance(checked_system, str):
+                skipped.append(f"- {label}: {reason_text(checked_system)}")
                 continue
-            # Another catalog entry of the same system was already offered.
-            if result.system_id in offered:
+            if (other := offered.get(checked_system.system_id)) is not None:
+                same = reason_text("same_system").replace("{other}", other)
+                skipped.append(f"- {label}: {same}")
                 continue
-            offered.add(result.system_id)
-            for entry in self._async_current_entries(include_ignore=True):
-                if (
-                    entry.source == SOURCE_IGNORE
-                    and entry.unique_id == result.system_id
-                ):
-                    await self.hass.config_entries.async_remove(entry.entry_id)
-            discovery_flow.async_create_flow(
-                self.hass,
+            result = await self.hass.config_entries.flow.async_init(
                 DOMAIN,
-                {"source": SOURCE_INTEGRATION_DISCOVERY},
-                {
+                context={"source": SOURCE_INTEGRATION_DISCOVERY},
+                data={
                     CONF_FEED_TYPE: FeedType.GBFS,
                     CONF_URL: candidate.url,
-                    CONF_NAME: candidate.name,
+                    CONF_SYSTEM_ID: checked_system.system_id,
+                    CONF_TITLE: system_title(
+                        checked_system, candidate.url, candidate.name
+                    ),
                 },
             )
-        placeholders = {"count": str(len(offered)), "skipped": "\n".join(skipped)}
+            if result["type"] is FlowResultType.FORM:
+                offered[checked_system.system_id] = label
+            else:
+                skipped.append(f"- {label}: {reason_text(result['reason'])}")
+        count = str(len(offered))
+        lines = "\n".join(skipped)
         if not offered:
-            reason = "nothing_added"
-        elif skipped:
-            reason = "discovered_with_skips"
-        else:
-            reason = "discovered"
-        return self.async_abort(reason=reason, description_placeholders=placeholders)
+            return self.async_abort(
+                reason="nothing_added", description_placeholders={"skipped": lines}
+            )
+        if skipped:
+            return self.async_abort(
+                reason="discovered_with_skips",
+                description_placeholders={"count": count, "skipped": lines},
+            )
+        return self.async_abort(
+            reason="discovered", description_placeholders={"count": count}
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -312,21 +340,14 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
     ) -> ConfigFlowResult:
-        """Confirm a system the search step found."""
-        url: str = discovery_info[CONF_URL]
-        try:
-            system = await async_read_system(self.hass, url)
-        except CannotAddSystem as err:
-            return self.async_abort(reason=err.reason)
-        except Exception:
-            _LOGGER.exception("Unexpected exception reading a GBFS system")
-            return self.async_abort(reason="unknown")
-        await self.async_set_unique_id(system.system_id)
-        self._abort_if_unique_id_configured()
-        self._discovered_url = url
-        self._discovered_title = system_title(
-            system, url, discovery_info.get(CONF_NAME)
-        )
+        """Confirm a system the feeds step picked and checked."""
+        entry = await self.async_set_unique_id(discovery_info[CONF_SYSTEM_ID])
+        # Every discovery here was picked by the user, so a system they ignored
+        # is offered again, as Home Assistant lets the user step add it.
+        if entry is not None and entry.source != SOURCE_IGNORE:
+            return self.async_abort(reason="already_configured")
+        self._discovered_url = discovery_info[CONF_URL]
+        self._discovered_title = discovery_info[CONF_TITLE]
         self.context["title_placeholders"] = {"name": self._discovered_title}
         return await self.async_step_discovery_confirm()
 

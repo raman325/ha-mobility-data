@@ -22,6 +22,9 @@ UPDATE_INTERVAL = timedelta(seconds=60)
 
 CONF_FEED_TYPE = "feed_type"
 CONF_GBFS_FEEDS = "gbfs_feeds"
+# Discovery data: the system the feeds step checked, and its title.
+CONF_SYSTEM_ID = "system_id"
+CONF_TITLE = "title"
 
 
 class FeedType(StrEnum):

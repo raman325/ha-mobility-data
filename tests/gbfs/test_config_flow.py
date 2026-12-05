@@ -45,6 +45,8 @@ from homeassistant.data_entry_flow import FlowResultType
 from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_STATION_ID,
+    CONF_SYSTEM_ID,
+    CONF_TITLE,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
@@ -64,6 +66,13 @@ from . import (
 )
 
 STATION_INFORMATION_TTL = timedelta(seconds=300)
+# What the feeds step passes for the v3 system it checked.
+DISCOVERY_DATA = {
+    CONF_FEED_TYPE: FeedType.GBFS,
+    CONF_URL: V3_URL,
+    CONF_SYSTEM_ID: "example_bikes",
+    CONF_TITLE: "Example Bikes",
+}
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
@@ -433,7 +442,12 @@ async def test_reconfigure_other_system_with_pending_discovery(
     discovery = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V2_URL, CONF_NAME: "Old Bikes"},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V2_URL,
+            CONF_SYSTEM_ID: "old_bikes",
+            CONF_TITLE: "Old Bikes",
+        },
     )
     assert discovery["step_id"] == "discovery_confirm"
 
@@ -612,17 +626,11 @@ async def test_add_station_entry_not_loaded(
     assert result["reason"] == "entry_not_loaded"
 
 
-@pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_discovery(hass: HomeAssistant) -> None:
-    """Test a discovered system is confirmed, then added."""
+    """Test a picked system is confirmed, then added, without reading it again."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={
-            CONF_FEED_TYPE: FeedType.GBFS,
-            CONF_URL: V3_URL,
-            CONF_NAME: "Catalog Bikes",
-        },
+        DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data=DISCOVERY_DATA
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "discovery_confirm"
@@ -637,136 +645,59 @@ async def test_discovery(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "example_bikes"
 
 
-def _without_names(document: dict[str, Any]) -> None:
-    del document["data"]["name"]
-    del document["data"]["operator"]
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_discovery_title_falls_back_to_the_discovered_name(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test a system without a name or operator is titled as discovered."""
-    await serve_edited_feed(
-        hass, aioclient_mock, {"system_information": _without_names}
-    )
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={
-            CONF_FEED_TYPE: FeedType.GBFS,
-            CONF_URL: V3_URL,
-            CONF_NAME: "Catalog Bikes",
-        },
-    )
-    assert result["description_placeholders"] == {"name": "Catalog Bikes"}
-
-
-@pytest.mark.usefixtures("mock_v3_feed")
 async def test_discovery_already_configured(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a system that is already added isn't offered again."""
+    """Test a system added since it was picked isn't offered again."""
     mock_config_entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={
-            CONF_FEED_TYPE: FeedType.GBFS,
-            CONF_URL: V3_URL,
-            CONF_NAME: "Catalog Bikes",
-        },
+        DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data=DISCOVERY_DATA
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.parametrize(("url", "serve", "error"), URL_ERROR_CASES)
-async def test_discovery_errors(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    url: str,
-    serve: Callable[[AiohttpClientMocker], None],
-    error: str,
-) -> None:
-    """Test a discovered URL that can't be added aborts with the reason."""
-    serve(aioclient_mock)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url, CONF_NAME: "Catalog Bikes"},
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == error
-
-
-@pytest.mark.usefixtures("mock_v3_feed")
-async def test_discovery_unexpected_error(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Test an unexpected error aborts the discovery."""
-    with _unexpected_error():
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_INTEGRATION_DISCOVERY},
-            data={
-                CONF_FEED_TYPE: FeedType.GBFS,
-                CONF_URL: V3_URL,
-                CONF_NAME: "Catalog Bikes",
-            },
-        )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "unknown"
-    assert "Unexpected exception reading a GBFS system" in caplog.text
-
-
-@pytest.mark.usefixtures("mock_v3_feed")
 async def test_discovery_already_in_progress(hass: HomeAssistant) -> None:
     """Test a system is only offered once while its discovery is pending."""
     for expected in (FlowResultType.FORM, FlowResultType.ABORT):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_INTEGRATION_DISCOVERY},
-            data={
-                CONF_FEED_TYPE: FeedType.GBFS,
-                CONF_URL: V3_URL,
-                CONF_NAME: "Catalog Bikes",
-            },
+            data=DISCOVERY_DATA,
         )
         assert result["type"] is expected
     assert result["reason"] == "already_in_progress"
 
 
-@pytest.mark.usefixtures("mock_v3_feed")
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_discovery_ignored(hass: HomeAssistant) -> None:
-    """Test a system the user ignored isn't offered again."""
-    MockConfigEntry(
+    """Test a picked system the user ignored is offered; adding it replaces the ignore.
+
+    Every discovery comes from the user's own pick.
+    """
+    ignored = MockConfigEntry(
         domain=DOMAIN, source=SOURCE_IGNORE, unique_id="example_bikes"
-    ).add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={
-            CONF_FEED_TYPE: FeedType.GBFS,
-            CONF_URL: V3_URL,
-            CONF_NAME: "Catalog Bikes",
-        },
     )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    ignored.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data=DISCOVERY_DATA
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert hass.config_entries.async_get_entry(ignored.entry_id) is not None
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert hass.config_entries.async_get_entry(ignored.entry_id) is None
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    assert entry.unique_id == "example_bikes"
+    assert entry.source == SOURCE_INTEGRATION_DISCOVERY
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
 async def test_manual_add_replaces_pending_discovery(hass: HomeAssistant) -> None:
     """Test adding a system by hand dismisses its pending discovery."""
     discovery = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={
-            CONF_FEED_TYPE: FeedType.GBFS,
-            CONF_URL: V3_URL,
-            CONF_NAME: "Catalog Bikes",
-        },
+        DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data=DISCOVERY_DATA
     )
     assert discovery["step_id"] == "discovery_confirm"
 
