@@ -1,13 +1,15 @@
 {
   "domain": "gbfs",
   "name": "General Bikeshare Feed Specification (GBFS)",
+  "after_dependencies": ["zone"],
   "categories": ["vehicles_transport.bikes_scooters"],
   "codeowners": ["@raman325"],
   "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/gbfs",
+  "documentation": "https://github.com/raman325/ha-gbfs",
   "integration_type": "service",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/raman325/ha-gbfs/issues",
   "loggers": ["aiomobilitydatabase"],
-  "quality_scale": "bronze",
-  "requirements": ["aiomobilitydatabase==0.7.1"]
+  "requirements": ["aiomobilitydatabase==0.7.1"],
+  "version": "0.0.0"
 }

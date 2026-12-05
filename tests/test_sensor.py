@@ -14,16 +14,17 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.gbfs.const import (
+from homeassistant.config_entries import ConfigSubentryDataWithId
+from homeassistant.const import CONF_URL, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.gbfs.const import (
     CONF_STATION_ID,
     DOMAIN,
     SUBENTRY_TYPE_STATION,
     UPDATE_INTERVAL,
 )
-from homeassistant.config_entries import ConfigSubentryDataWithId
-from homeassistant.const import CONF_URL, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
 
 from . import MIXED_URL, V2_URL, V3_URL, mock_feed, serve_edited_v3_feed
 

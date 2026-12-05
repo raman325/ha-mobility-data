@@ -7,14 +7,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.gbfs.const import (
-    CONF_STATION_ID,
-    DOMAIN,
-    SUBENTRY_TYPE_STATION,
-)
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
+
+from custom_components.gbfs.const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
 
 from . import STATION_SUBENTRY_ID, V3_URL, mock_feed
 
@@ -37,7 +34,7 @@ def mock_v3_feed(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Skip entry setup in flow tests."""
     with patch(
-        "homeassistant.components.gbfs.async_setup_entry",
+        "custom_components.gbfs.async_setup_entry",
         new_callable=AsyncMock,
         return_value=None,
     ) as mock_setup_entry:

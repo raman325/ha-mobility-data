@@ -7,14 +7,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.gbfs.const import (
-    CONF_STATION_ID,
-    DOMAIN,
-    SUBENTRY_TYPE_STATION,
-)
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+
+from custom_components.gbfs.const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
 
 from . import BASE_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
 

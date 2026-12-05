@@ -10,8 +10,9 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.gbfs.const import DOMAIN
 from homeassistant.core import HomeAssistant
+
+from custom_components.gbfs.const import DOMAIN
 
 BASE_URL = "https://gbfs.example.com"
 V3_URL = f"{BASE_URL}/v3/gbfs.json"

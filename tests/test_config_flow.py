@@ -17,15 +17,12 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.gbfs.const import (
-    CONF_STATION_ID,
-    DOMAIN,
-    SUBENTRY_TYPE_STATION,
-)
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+
+from custom_components.gbfs.const import CONF_STATION_ID, DOMAIN, SUBENTRY_TYPE_STATION
 
 from . import (
     BASE_URL,
