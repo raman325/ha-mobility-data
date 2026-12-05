@@ -1,5 +1,6 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
+import asyncio
 from collections import Counter
 from collections.abc import Collection
 import logging
@@ -8,6 +9,7 @@ from typing import Any, override
 from aiomobilitydatabase.feeds import (
     Circle,
     FeedParseError,
+    GbfsSystemInfo,
     MobilityFeedsClient,
     PublicCatalog,
     SourceConnectionError,
@@ -15,6 +17,7 @@ from aiomobilitydatabase.feeds import (
 import probatio
 
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_RECONFIGURE,
     ConfigEntry,
@@ -45,6 +48,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import DiscoveryInfoType
 
 from .catalog import GbfsCandidate, async_find_gbfs_feeds
@@ -231,9 +235,54 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def _async_check(self, candidate: GbfsCandidate) -> GbfsSystemInfo | str:
+        """Read a picked system; why it can't be added if it can't."""
+        try:
+            system = await async_read_system(self.hass, candidate.url)
+        except CannotAddSystem as err:
+            return err.reason
+        except Exception:
+            _LOGGER.exception("Unexpected exception reading a GBFS system")
+            return "unknown"
+        if any(
+            entry.unique_id == system.system_id
+            for entry in self._async_current_entries(include_ignore=False)
+        ):
+            return "already_configured"
+        return system
+
     async def _async_discover(self, picks: list[GbfsCandidate]) -> ConfigFlowResult:
-        """Offer each pick under Discovered."""
-        for candidate in picks:
+        """Check the picks, then offer each system that passed under Discovered.
+
+        A pick the user ignored before is un-ignored: they picked it explicitly,
+        and its discovery would otherwise abort without a word.
+        """
+        checked = await asyncio.gather(
+            *(self._async_check(candidate) for candidate in picks)
+        )
+        strings = await async_get_translations(
+            self.hass, self.hass.config.language, "config", [DOMAIN]
+        )
+        labels = _candidate_labels(self._gbfs_candidates.values())
+        skipped: list[str] = []
+        offered: set[str] = set()
+        for candidate, result in zip(picks, checked, strict=True):
+            if isinstance(result, str):
+                reason = strings.get(
+                    f"component.{DOMAIN}.config.abort.{result}", result
+                )
+                skipped.append(f"- {labels[candidate.feed_id]}: {reason}")
+                continue
+            # Another catalog entry of the same system was already offered.
+            if result.system_id in offered:
+                continue
+            offered.add(result.system_id)
+            for entry in self._async_current_entries(include_ignore=True):
+                if (
+                    entry.source == SOURCE_IGNORE
+                    and entry.unique_id == result.system_id
+                ):
+                    await self.hass.config_entries.async_remove(entry.entry_id)
             discovery_flow.async_create_flow(
                 self.hass,
                 DOMAIN,
@@ -244,10 +293,14 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_NAME: candidate.name,
                 },
             )
-        return self.async_abort(
-            reason="discovered",
-            description_placeholders={"count": str(len(picks))},
-        )
+        placeholders = {"count": str(len(offered)), "skipped": "\n".join(skipped)}
+        if not offered:
+            reason = "nothing_added"
+        elif skipped:
+            reason = "discovered_with_skips"
+        else:
+            reason = "discovered"
+        return self.async_abort(reason=reason, description_placeholders=placeholders)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
