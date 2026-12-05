@@ -22,7 +22,13 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.typing import DiscoveryInfoType
 
-from .const import DOMAIN, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
+from .const import (
+    CONF_FEED_TYPE,
+    DOMAIN,
+    SUBENTRY_TYPE_AREA,
+    SUBENTRY_TYPE_STATION,
+    FeedType,
+)
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
 
@@ -100,7 +106,8 @@ class TransitConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask before adding a discovered system."""
         if user_input is not None:
             return self.async_create_entry(
-                title=self._discovered_title, data={CONF_URL: self._discovered_url}
+                title=self._discovered_title,
+                data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: self._discovered_url},
             )
         return self.async_show_form(
             step_id="discovery_confirm",
@@ -140,7 +147,7 @@ class TransitConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=system_title(system, url),
-                    data={CONF_URL: url},
+                    data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url},
                 )
         return self.async_show_form(
             step_id=step_id,

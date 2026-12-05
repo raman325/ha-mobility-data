@@ -9,9 +9,11 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 
 from custom_components.transit.const import (
+    CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,
     SUBENTRY_TYPE_STATION,
+    FeedType,
 )
 
 from . import DOCKLESS_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
@@ -31,7 +33,7 @@ def mock_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         title="Example Bikes",
         unique_id="example_bikes",
-        data={CONF_URL: V3_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
         subentries_data=[
             ConfigSubentryDataWithId(
                 data={CONF_STATION_ID: "s1"},
@@ -71,7 +73,7 @@ def dockless_entry() -> MockConfigEntry:
         domain=DOMAIN,
         title="Example Scooters",
         unique_id="example_scooters",
-        data={CONF_URL: DOCKLESS_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: DOCKLESS_URL},
     )
 
 

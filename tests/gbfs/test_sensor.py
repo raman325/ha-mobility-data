@@ -31,11 +31,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.transit.const import (
+    CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
     UPDATE_INTERVAL,
+    FeedType,
 )
 from custom_components.transit.gbfs.area import vehicles_in
 
@@ -105,7 +107,7 @@ async def test_station_variants(
         domain=DOMAIN,
         title="Variant Bikes",
         unique_id=system_id,
-        data={CONF_URL: url},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url},
         subentries_data=[_station(*station) for station in stations],
     )
     entry.add_to_hass(hass)
@@ -162,7 +164,7 @@ async def test_station_missing_from_status(
         domain=DOMAIN,
         title="Variant Bikes",
         unique_id="example_bikes",
-        data={CONF_URL: V3_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
         subentries_data=[_station("s2", "Park Ave & 2nd St")],
     )
     entry.add_to_hass(hass)
@@ -227,7 +229,7 @@ async def test_docks_sensor_for_station_without_status_at_setup(
         domain=DOMAIN,
         title="Variant Bikes",
         unique_id="example_bikes",
-        data={CONF_URL: V3_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
         subentries_data=[_station("s1", "Main St & 1st Ave")],
     )
     entry.add_to_hass(hass)
@@ -291,7 +293,7 @@ async def _setup(
         domain=DOMAIN,
         title="Area Bikes",
         unique_id=system_id,
-        data={CONF_URL: url},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url},
         subentries_data=subentries,
     )
     entry.add_to_hass(hass)

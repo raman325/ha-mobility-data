@@ -43,10 +43,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.transit.const import (
+    CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
+    FeedType,
 )
 
 from . import (
@@ -77,7 +79,7 @@ async def test_user_flow(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Example Bikes"
-    assert result["data"] == {CONF_URL: V3_URL}
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
     assert result["result"].unique_id == "example_bikes"
 
 
@@ -92,7 +94,7 @@ async def test_user_flow_dockless(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Example Scooters"
-    assert result["data"] == {CONF_URL: DOCKLESS_URL}
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: DOCKLESS_URL}
     assert result["result"].unique_id == "example_scooters"
 
 
@@ -109,7 +111,7 @@ async def test_user_flow_dockless_v2(
         result["flow_id"], {CONF_URL: V2_DOCKLESS_URL}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_URL: V2_DOCKLESS_URL}
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V2_DOCKLESS_URL}
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -326,7 +328,10 @@ async def test_reconfigure(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data == {CONF_URL: MIRROR_URL}
+    assert mock_config_entry.data == {
+        CONF_FEED_TYPE: FeedType.GBFS,
+        CONF_URL: MIRROR_URL,
+    }
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
@@ -353,7 +358,10 @@ async def test_reconfigure_retrying_entry(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data == {CONF_URL: MIRROR_URL}
+    assert mock_config_entry.data == {
+        CONF_FEED_TYPE: FeedType.GBFS,
+        CONF_URL: MIRROR_URL,
+    }
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
@@ -423,7 +431,7 @@ async def test_reconfigure_other_system(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
-    assert mock_config_entry.data == {CONF_URL: V3_URL}
+    assert mock_config_entry.data == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
@@ -438,7 +446,7 @@ async def test_reconfigure_other_system_with_pending_discovery(
     discovery = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: V2_URL, CONF_NAME: "Old Bikes"},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V2_URL, CONF_NAME: "Old Bikes"},
     )
     assert discovery["step_id"] == "discovery_confirm"
 
@@ -563,7 +571,7 @@ async def test_add_station_picker_without_subentries(
         domain=DOMAIN,
         title="Example Bikes",
         unique_id="example_bikes",
-        data={CONF_URL: V3_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -623,7 +631,11 @@ async def test_discovery(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL,
+            CONF_NAME: "Catalog Bikes",
+        },
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "discovery_confirm"
@@ -634,7 +646,7 @@ async def test_discovery(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Example Bikes"
-    assert result["data"] == {CONF_URL: V3_URL}
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
     assert result["result"].unique_id == "example_bikes"
 
 
@@ -654,7 +666,11 @@ async def test_discovery_title_falls_back_to_the_discovered_name(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL,
+            CONF_NAME: "Catalog Bikes",
+        },
     )
     assert result["description_placeholders"] == {"name": "Catalog Bikes"}
 
@@ -668,7 +684,11 @@ async def test_discovery_already_configured(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL,
+            CONF_NAME: "Catalog Bikes",
+        },
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
@@ -687,7 +707,7 @@ async def test_discovery_errors(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: url, CONF_NAME: "Catalog Bikes"},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url, CONF_NAME: "Catalog Bikes"},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == error
@@ -702,7 +722,11 @@ async def test_discovery_unexpected_error(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_INTEGRATION_DISCOVERY},
-            data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+            data={
+                CONF_FEED_TYPE: FeedType.GBFS,
+                CONF_URL: V3_URL,
+                CONF_NAME: "Catalog Bikes",
+            },
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown"
@@ -716,7 +740,11 @@ async def test_discovery_already_in_progress(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_INTEGRATION_DISCOVERY},
-            data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+            data={
+                CONF_FEED_TYPE: FeedType.GBFS,
+                CONF_URL: V3_URL,
+                CONF_NAME: "Catalog Bikes",
+            },
         )
         assert result["type"] is expected
     assert result["reason"] == "already_in_progress"
@@ -731,7 +759,11 @@ async def test_discovery_ignored(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL,
+            CONF_NAME: "Catalog Bikes",
+        },
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
@@ -743,7 +775,11 @@ async def test_manual_add_replaces_pending_discovery(hass: HomeAssistant) -> Non
     discovery = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={CONF_URL: V3_URL, CONF_NAME: "Catalog Bikes"},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL,
+            CONF_NAME: "Catalog Bikes",
+        },
     )
     assert discovery["step_id"] == "discovery_confirm"
 
@@ -924,7 +960,7 @@ async def _setup_dockless_with(
         domain=DOMAIN,
         title="Example Scooters",
         unique_id="example_scooters",
-        data={CONF_URL: DOCKLESS_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: DOCKLESS_URL},
         subentries_data=areas,
     )
     entry.add_to_hass(hass)

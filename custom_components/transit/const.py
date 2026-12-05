@@ -1,6 +1,7 @@
 """Constants for the Transit (GTFS & GBFS) integration."""
 
 from datetime import timedelta
+from enum import StrEnum
 
 DOMAIN = "transit"
 
@@ -18,3 +19,12 @@ STATION_FILE = "station_information"
 VEHICLE_FILES = frozenset({"vehicle_status", "free_bike_status"})
 
 UPDATE_INTERVAL = timedelta(seconds=60)
+
+CONF_FEED_TYPE = "feed_type"
+
+
+class FeedType(StrEnum):
+    """The kind of feed a config entry follows."""
+
+    GBFS = "gbfs"
+    GTFS = "gtfs"

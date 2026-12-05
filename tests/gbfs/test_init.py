@@ -18,10 +18,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.transit.const import (
+    CONF_FEED_TYPE,
     CONF_STATION_ID,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
+    FeedType,
 )
 
 from . import BASE_URL, STATION_SUBENTRY_ID, V2_URL, V3_URL, mock_feed
@@ -186,7 +188,7 @@ async def test_vehicle_failure_keeps_stations(
         domain=DOMAIN,
         title="Example Bikes",
         unique_id="example_bikes_v2",
-        data={CONF_URL: V2_URL},
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V2_URL},
         subentries_data=[
             ConfigSubentryDataWithId(
                 data={CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 5000},
