@@ -28,9 +28,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: GbfsConfigEntry) -> None
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: GbfsConfigEntry) -> None:
-    """Reload when a subentry is added or removed.
+    """Reload when the entry or its subentries change.
 
-    The reload also starts or stops vehicle polling, which only areas need.
+    That is a subentry added, removed or reconfigured (an area moved or given
+    another zone) and the system's URL reconfigured. The reload also starts or
+    stops vehicle polling, which only areas need.
     """
     await hass.config_entries.async_reload(entry.entry_id)
 

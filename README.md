@@ -51,8 +51,8 @@ Each area gets these sensors:
 
 To change an area, use **Change area**. A map area can be moved or renamed;
 a zone area can be pointed at another zone. If the zone is deleted or its
-entity ID is renamed, the area's sensors are unavailable until you pick a
-zone again.
+entity ID is renamed, the area's sensors are unavailable until a zone with
+that entity ID exists again or you pick another zone.
 
 ### What is counted
 

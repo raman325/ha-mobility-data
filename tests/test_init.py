@@ -119,9 +119,13 @@ async def test_vehicles_fetched_only_for_areas(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
     init_dockless: MockConfigEntry,
 ) -> None:
-    """Test vehicles are fetched while an area subentry exists, not otherwise."""
+    """Test vehicles are fetched while an area subentry exists, not otherwise.
+
+    Removing the area also removes its device and sensors.
+    """
     vehicle_url = f"{BASE_URL}/v3_dockless/vehicle_status.json"
 
     def vehicle_calls() -> int:
@@ -148,9 +152,20 @@ async def test_vehicles_fetched_only_for_areas(
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
     (subentry_id,) = init_dockless.subentries
+    area_device = (DOMAIN, f"example_scooters_area_{subentry_id}")
+    assert device_registry.async_get_device_by_identifier(
+        area_device, init_dockless.entry_id
+    )
     hass.config_entries.async_remove_subentry(init_dockless, subentry_id)
     await hass.async_block_till_done()
     assert init_dockless.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.near_home_vehicles_available") is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            area_device, init_dockless.entry_id
+        )
+        is None
+    )
     assert init_dockless.runtime_data.data.vehicles is None
     calls = vehicle_calls()
     await init_dockless.runtime_data.async_refresh()

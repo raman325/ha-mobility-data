@@ -108,7 +108,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '111.194926643902',
+    'state': '111.2',
   })
 # ---
 # name: test_area_sensors[sensor.near_home_scooters-entry]

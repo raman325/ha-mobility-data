@@ -133,6 +133,20 @@ AREA_VEHICLES_AVAILABLE = GbfsAreaSensorEntityDescription(
     value_fn=lambda _circle, inside, _types: len(inside),
 )
 
+
+def _nearest_vehicle(
+    circle: Circle,
+    inside: Sequence[GbfsVehicle],
+    _vehicle_types: Mapping[str, GbfsVehicleType],
+) -> float | None:
+    """Return the distance to the closest vehicle, to the decimeter.
+
+    Vehicle positions are accurate to meters at best, so further digits are noise.
+    """
+    distance = nearest_m(circle, inside)
+    return None if distance is None else round(distance, 1)
+
+
 NEAREST_VEHICLE = GbfsAreaSensorEntityDescription(
     key="nearest_vehicle",
     translation_key="nearest_vehicle",
@@ -140,7 +154,7 @@ NEAREST_VEHICLE = GbfsAreaSensorEntityDescription(
     state_class=SensorStateClass.MEASUREMENT,
     native_unit_of_measurement=UnitOfLength.METERS,
     suggested_display_precision=0,
-    value_fn=lambda circle, inside, _types: nearest_m(circle, inside),
+    value_fn=_nearest_vehicle,
 )
 
 

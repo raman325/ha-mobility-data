@@ -288,7 +288,7 @@ class StationSubentryFlowHandler(ConfigSubentryFlow):
         if entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
         coordinator = entry.runtime_data
-        # Without station subentries nothing listens, so the coordinator isn't polling.
+        # Without subentries nothing listens, so the coordinator isn't polling.
         await coordinator.async_refresh()
         if not coordinator.last_update_success:
             return self.async_abort(reason="cannot_connect")
