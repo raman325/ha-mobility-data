@@ -1,0 +1,7 @@
+aiomobilitydatabase==0.7.1
+homeassistant==2026.12.0
+mypy==2.4.1
+pre-commit>=4.0
+pytest-cov>=6.0
+pytest-homeassistant==2026.12.0
+ruff==0.17.6

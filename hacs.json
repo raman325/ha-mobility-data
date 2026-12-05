@@ -1,0 +1,7 @@
+{
+  "name": "General Bikeshare Feed Specification (GBFS)",
+  "zip_release": true,
+  "filename": "gbfs.zip",
+  "homeassistant": "2026.12.0",
+  "render_readme": true
+}
