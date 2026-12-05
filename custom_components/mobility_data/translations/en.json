@@ -48,7 +48,8 @@
         },
         "data_description": {
           "url": "The system's GBFS auto-discovery URL, usually ending in gbfs.json."
-        }
+        },
+        "title": "Add by GBFS URL"
       },
       "reconfigure": {
         "data": {
@@ -56,7 +57,9 @@
         },
         "data_description": {
           "url": "The system's GBFS auto-discovery URL, usually ending in gbfs.json."
-        }
+        },
+        "description": "Use this when the system moves its feed. The new URL must serve the same system.",
+        "title": "Change the GBFS URL"
       },
       "search": {
         "data": {
