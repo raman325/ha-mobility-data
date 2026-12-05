@@ -1,33 +1,22 @@
 """The Transit (GTFS & GBFS) integration."""
 
-from aiomobilitydatabase.feeds import MobilityFeedsClient, MobilityFeedsError
-
-from homeassistant.const import CONF_URL, Platform
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .coordinator import GbfsConfigEntry, GbfsCoordinator
+from .gbfs import async_setup_gbfs_entry
 
 PLATFORMS = [Platform.SENSOR]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: GbfsConfigEntry) -> None:
-    """Set up a GBFS system from a config entry."""
-    client = MobilityFeedsClient(session=async_get_clientsession(hass))
-    try:
-        feed = await client.get_gbfs_feed_from_url(entry.data[CONF_URL])
-        system = await feed.get_system_info()
-    except MobilityFeedsError as err:
-        raise ConfigEntryNotReady(f"Error reading GBFS system: {err}") from err
-    coordinator = GbfsCoordinator(hass, entry, feed, system)
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Set up a feed from a config entry."""
+    await async_setup_gbfs_entry(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: GbfsConfigEntry) -> None:
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Reload when the entry or its subentries change.
 
     That is a subentry added, removed or reconfigured (an area moved or given
@@ -37,6 +26,6 @@ async def _async_update_listener(hass: HomeAssistant, entry: GbfsConfigEntry) ->
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: GbfsConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

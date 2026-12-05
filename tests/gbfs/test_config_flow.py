@@ -173,7 +173,7 @@ def _serve_empty(aioclient_mock: AiohttpClientMocker) -> None:
     )
     aioclient_mock.get(
         f"{BASE_URL}/v3/system_information.json",
-        text=load_fixture("v3/system_information.json", DOMAIN),
+        text=load_fixture("gbfs/v3/system_information.json", DOMAIN),
     )
 
 
@@ -314,7 +314,7 @@ async def test_reconfigure(
     """Test moving a loaded system to a new discovery URL reloads it."""
     aioclient_mock.get(
         MIRROR_URL,
-        text=await async_load_fixture(hass, "v3/gbfs.json", DOMAIN),
+        text=await async_load_fixture(hass, "gbfs/v3/gbfs.json", DOMAIN),
     )
     result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -345,7 +345,7 @@ async def test_reconfigure_retrying_entry(
     aioclient_mock.clear_requests()
     mock_feed(aioclient_mock, "v3")
     aioclient_mock.get(
-        MIRROR_URL, text=await async_load_fixture(hass, "v3/gbfs.json", DOMAIN)
+        MIRROR_URL, text=await async_load_fixture(hass, "gbfs/v3/gbfs.json", DOMAIN)
     )
     result = await mock_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(

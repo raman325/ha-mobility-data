@@ -178,7 +178,7 @@ async def test_vehicle_failure_keeps_stations(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a failing vehicle file doesn't fail the update, and is logged once."""
-    caplog.set_level(logging.INFO, logger="custom_components.transit.coordinator")
+    caplog.set_level(logging.INFO, logger="custom_components.transit.gbfs.coordinator")
     # Registered first, so it wins over the fixture mock of the same URL.
     aioclient_mock.get(f"{BASE_URL}/v2/free_bike_status.json", status=500)
     mock_feed(aioclient_mock, "v2")

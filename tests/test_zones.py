@@ -1,9 +1,9 @@
-"""Tests for the GBFS area helpers."""
+"""Tests for the zone-or-map circle helpers."""
 
 from types import MappingProxyType
 from typing import Any
 
-from aiomobilitydatabase.feeds import Circle, GbfsVehicle
+from aiomobilitydatabase.feeds import Circle
 import pytest
 
 from homeassistant.components.zone import ZoneEntityStateAttribute
@@ -17,8 +17,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from custom_components.transit.area import area_circle, nearest_m, vehicles_in
 from custom_components.transit.const import SUBENTRY_TYPE_AREA
+from custom_components.transit.zones import (
+    location_data,
+    location_unique_id,
+    radius_is_valid,
+    subentry_circle,
+)
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
 
@@ -32,39 +37,19 @@ def _subentry(data: dict[str, Any]) -> ConfigSubentry:
     )
 
 
-def _vehicle(vehicle_id: str, **fields: Any) -> GbfsVehicle:
-    values: dict[str, Any] = {
-        "id": vehicle_id,
-        "latitude": 40.701,
-        "longitude": -74.0,
-        "is_reserved": False,
-        "is_disabled": False,
-        "vehicle_type_id": None,
-        "current_range_m": None,
-        "current_fuel_percent": None,
-        "last_reported": None,
-        "station_id": None,
-        "home_station_id": None,
-        "pricing_plan_id": None,
-        "rental_uris": None,
-    }
-    values.update(fields)
-    return GbfsVehicle(**values)
-
-
-async def test_location_area_circle(hass: HomeAssistant) -> None:
+async def test_location_subentry_circle(hass: HomeAssistant) -> None:
     """Test a location area is the circle it stores."""
     subentry = _subentry({CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500})
-    assert area_circle(hass, subentry) == HOME
+    assert subentry_circle(hass, subentry) == HOME
 
 
 async def test_location_area_without_a_radius(hass: HomeAssistant) -> None:
     """Test a stored circle with no positive radius is no circle."""
     subentry = _subentry({CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 0})
-    assert area_circle(hass, subentry) is None
+    assert subentry_circle(hass, subentry) is None
 
 
-async def test_zone_area_circle(hass: HomeAssistant) -> None:
+async def test_zone_subentry_circle(hass: HomeAssistant) -> None:
     """Test a zone area is the zone's current circle."""
     hass.states.async_set(
         "zone.work",
@@ -75,7 +60,7 @@ async def test_zone_area_circle(hass: HomeAssistant) -> None:
             ZoneEntityStateAttribute.RADIUS: 500,
         },
     )
-    assert area_circle(hass, _subentry({CONF_ZONE: "zone.work"})) == HOME
+    assert subentry_circle(hass, _subentry({CONF_ZONE: "zone.work"})) == HOME
 
 
 @pytest.mark.parametrize(
@@ -113,26 +98,34 @@ async def test_zone_area_without_a_circle(
     """Test a missing or incomplete zone has no circle."""
     if attributes is not None:
         hass.states.async_set("zone.work", "0", attributes)
-    assert area_circle(hass, _subentry({CONF_ZONE: "zone.work"})) is None
+    assert subentry_circle(hass, _subentry({CONF_ZONE: "zone.work"})) is None
 
 
-def test_vehicles_in_leaves_out_unrentable_docked_and_outside() -> None:
-    """Test only free-floating, rentable vehicles inside count."""
-    vehicles = [
-        _vehicle("free"),
-        _vehicle("reserved", is_reserved=True),
-        _vehicle("disabled", is_disabled=True),
-        _vehicle("reserved_unknown", is_reserved=None),
-        _vehicle("disabled_unknown", is_disabled=None),
-        _vehicle("docked", station_id="hub"),
-        _vehicle("far", latitude=40.72),
-        _vehicle("unplaced", latitude=None, longitude=None),
-    ]
-    assert [vehicle.id for vehicle in vehicles_in(HOME, vehicles)] == ["free"]
+def test_location_data_defaults_the_radius() -> None:
+    """Test a location without a radius gets the default one."""
+    assert location_data({CONF_LATITUDE: 1.0, CONF_LONGITUDE: 2.0}, 750) == {
+        CONF_LATITUDE: 1.0,
+        CONF_LONGITUDE: 2.0,
+        CONF_RADIUS: 750,
+    }
 
 
-def test_nearest_m() -> None:
-    """Test the distance to the closest vehicle, and none without vehicles."""
-    near, far = _vehicle("near"), _vehicle("far", latitude=40.703)
-    assert nearest_m(HOME, [far, near]) == pytest.approx(111.2, abs=0.1)
-    assert nearest_m(HOME, []) is None
+def test_location_unique_id_rounds() -> None:
+    """Test a map circle is identified by its rounded center and radius."""
+    data = {CONF_LATITUDE: 40.7000004, CONF_LONGITUDE: -74.0, CONF_RADIUS: 499.6}
+    assert location_unique_id(data) == "40.70000,-74.00000,500"
+
+
+@pytest.mark.parametrize(
+    ("radius", "valid"),
+    [
+        (1.0, True),
+        (0.0, False),
+        (-5.0, False),
+        (float("nan"), False),
+        (float("inf"), False),
+    ],
+)
+def test_radius_is_valid(radius: float, valid: bool) -> None:
+    """Test only a finite radius above 0 is valid."""
+    assert radius_is_valid(radius) is valid
