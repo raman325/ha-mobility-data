@@ -1,4 +1,4 @@
-# General Bikeshare Feed Specification (GBFS) for Home Assistant
+# MobilityData (GTFS & GBFS) for Home Assistant
 
 Shows how many shared bikes, e-bikes, scooters and other vehicles are
 available at docking stations and in areas you choose, for any system that
@@ -8,21 +8,33 @@ publishes a [GBFS](https://gbfs.org) feed.
 
 Until the integration is listed in the Home Assistant Marketplace, add this
 repository as a custom repository in HACS (category: Integration), install
-**General Bikeshare Feed Specification (GBFS)**, and restart Home Assistant.
-Home Assistant 2026.12 or newer is required.
+**MobilityData (GTFS & GBFS)**, and restart Home Assistant. Home Assistant
+2026.12 or newer is required.
 
-## Add a system
+## Add a feed
 
-Go to **Settings > Devices & services > Add integration > General Bikeshare
-Feed Specification (GBFS)** and enter the system's auto-discovery URL
-(usually ending in `gbfs.json`). The [Mobility Database](https://mobilitydatabase.org)
-lists these URLs, and its Home Assistant integration can offer systems for
-you to add. A pending offer doesn't stop you from adding a system by hand.
+Go to **Settings > Devices & services > Add integration > MobilityData (GTFS &
+GBFS)** and choose one of:
+
+- **Find feeds near a location.** Draw a circle on the map (it starts at
+  your home with a 5 km radius). The integration lists the systems in the
+  [Mobility Database](https://mobilitydatabase.org) catalog whose coverage
+  overlaps it. Systems that need credentials, and ones you already added,
+  aren't listed; when one provider runs several systems nearby, each is
+  shown with its catalog ID. Each system you pick is checked and then
+  offered under **Discovered** on the integrations page, where you add it.
+  The closing message names any pick that wasn't offered and why: it can't
+  be read, it's already added, it's already waiting under Discovered, or
+  you picked the same system twice. A system you once ignored is offered
+  again when you pick it, and stays ignored unless you add it.
+- **Enter a bike or scooter share's GBFS URL**: the system's auto-discovery
+  URL, usually ending in `gbfs.json`. A pending offer doesn't stop you from
+  adding a system this way.
 
 A system can be added if it lists docking stations or free-floating
 vehicles. A seasonal system with no stations right now is fine. Systems
 that refuse access (HTTP 401 or 403) can't be added, because the
-integration doesn't support credentials.
+integration doesn't support credentials for them.
 
 ## Stations
 
@@ -91,4 +103,8 @@ sensors become unavailable.
 
 ## Credits
 
-The icon is the Material Design Icons `bike` icon (Apache License 2.0).
+The icon and logo are MobilityData's, from
+[MobilityData/gtfs-validator](https://github.com/MobilityData/gtfs-validator)
+(Apache License 2.0). This integration isn't affiliated with or endorsed by
+MobilityData; it uses their public catalog, the
+[Mobility Database](https://mobilitydatabase.org).
