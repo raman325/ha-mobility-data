@@ -6,7 +6,6 @@ from aiomobilitydatabase.feeds import MobilityFeedsClient
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
@@ -15,8 +14,12 @@ DATA_CLIENT: HassKey[MobilityFeedsClient] = HassKey(f"{DOMAIN}_client")
 
 
 def cache_dir(hass: HomeAssistant) -> Path:
-    """Return the directory the schedules are indexed in."""
-    return Path(hass.config.path(STORAGE_DIR, DOMAIN))
+    """Return the directory the schedules are indexed in.
+
+    Home Assistant's cache, which backups leave out: an index is rebuilt
+    from the feed's download whenever it is missing.
+    """
+    return Path(hass.config.cache_path(DOMAIN))
 
 
 @callback

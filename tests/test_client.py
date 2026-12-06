@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.mobility_data.client import (
     async_create_client,
@@ -12,8 +13,8 @@ from custom_components.mobility_data.client import (
 
 
 async def test_cache_dir(hass: HomeAssistant) -> None:
-    """Test schedules are indexed in the integration's storage directory."""
-    assert cache_dir(hass) == Path(hass.config.config_dir, ".storage", "mobility_data")
+    """Test schedules are indexed in Home Assistant's cache, left out of backups."""
+    assert cache_dir(hass) == Path(hass.config.config_dir, ".cache", "mobility_data")
 
 
 async def test_create_client(hass: HomeAssistant) -> None:
@@ -21,6 +22,9 @@ async def test_create_client(hass: HomeAssistant) -> None:
     client = async_create_client(hass)
     assert client is not async_create_client(hass)
     assert client.cache_dir == cache_dir(hass)
+    # Closing a client leaves Home Assistant's session open.
+    await client.close()
+    assert not async_get_clientsession(hass).closed
 
 
 async def test_shared_client(hass: HomeAssistant) -> None:

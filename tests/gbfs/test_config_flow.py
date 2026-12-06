@@ -971,6 +971,7 @@ async def test_move_location_area_keeps_its_radius(hass: HomeAssistant) -> None:
         CONF_LONGITUDE: -74.0,
         CONF_RADIUS: OFFICE[CONF_RADIUS],
     }
+    assert entry.subentries["area_office"].unique_id == "40.72000,-74.00000,250"
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")

@@ -381,7 +381,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            # A circle sent without a radius keeps the one it was shown with.
+            # A circle sent without a radius keeps the one the step started with.
             data = location_data(
                 user_input[CONF_LOCATION], current[CONF_LOCATION][CONF_RADIUS]
             )
