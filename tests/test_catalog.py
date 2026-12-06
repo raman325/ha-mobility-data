@@ -376,7 +376,7 @@ async def test_find_gtfs_api_keys(
 ) -> None:
     """Test a feed needs an API key when a realtime feed of it takes one.
 
-    Its page is the first such feed's that names one. A realtime feed
+    Its page is the first such feed's that names a web page. A realtime feed
     that can't say where a key goes, or that the library never fetches
     (no entity type it knows, or no URL), needs none.
     """
@@ -399,6 +399,12 @@ async def test_find_gtfs_api_keys(
             _rt_row("keyed-rt", "keyed", **keyed),
             _rt_row(
                 "keyed-rt-2",
+                "keyed",
+                **keyed,
+                **{"urls.authentication_info": "javascript:alert(1)"},
+            ),
+            _rt_row(
+                "keyed-rt-3",
                 "keyed",
                 **keyed,
                 **{"urls.authentication_info": "https://keyed.example.com/keys"},

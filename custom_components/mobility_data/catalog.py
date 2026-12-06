@@ -16,6 +16,8 @@ from aiomobilitydatabase.feeds import (
 
 from homeassistant.util.location import distance
 
+from .client import is_http_url
+
 # Kilometers per degree of latitude, and of longitude at the equator.
 KM_PER_DEGREE = 111.32
 # The catalog's largest page of GTFS feeds, and of GTFS Realtime feeds.
@@ -269,6 +271,7 @@ async def async_find_gtfs_feeds(
                     url
                     for rt_feed in keyed.get(feed.id, ())
                     if (url := rt_feed.source_info.authentication_info_url)
+                    and is_http_url(url)
                 ),
                 None,
             ),

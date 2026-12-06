@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from aiomobilitydatabase.feeds import MobilityFeedsClient
+from yarl import URL
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -20,6 +21,14 @@ def cache_dir(hass: HomeAssistant) -> Path:
     from the feed's download whenever it is missing.
     """
     return Path(hass.config.cache_path(DOMAIN))
+
+
+def is_http_url(url: str) -> bool:
+    """Return whether the URL is an http or https URL with a host."""
+    try:
+        return (parsed := URL(url)).scheme in ("http", "https") and bool(parsed.host)
+    except ValueError:
+        return False
 
 
 @callback

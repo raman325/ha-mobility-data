@@ -3,6 +3,7 @@
 import asyncio
 import gc
 from http import HTTPStatus
+from itertools import pairwise
 import threading
 from typing import Any
 from unittest.mock import patch
@@ -32,7 +33,14 @@ from custom_components.mobility_data.gtfs.const import (
 )
 from tests import serve_catalog
 
-from . import LATEST_URL, StreamedResponse, gtfs_zip, start_discovery
+from . import (
+    ALERTS_URL,
+    LATEST_URL,
+    StreamedResponse,
+    alerts_message,
+    gtfs_zip,
+    start_discovery,
+)
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -73,7 +81,11 @@ async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
 
     assert "index" in phases
     assert fractions
-    assert all(0 <= event.data["progress"] <= 1 for event in fractions)
+    sent = [event.data["progress"] for event in fractions]
+    assert all(0 <= fraction <= 1 for fraction in sent)
+    # Rounded to a hundredth, and sent only when it moved.
+    assert all(fraction == round(fraction, 2) for fraction in sent)
+    assert all(a != b for a, b in pairwise(sent))
     [entry] = hass.config_entries.async_entries(DOMAIN)
     assert entry.title == "Example Transit – Buses"
     assert entry.unique_id == "mdb-1"
@@ -171,10 +183,10 @@ async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
     built: list[StaticIndex] = []
     build = StaticIndex.build
 
-    def held_build(*args: Any) -> StaticIndex:
+    def held_build(*args: Any, **kwargs: Any) -> StaticIndex:
         indexing.set()
-        resume.wait()
-        built.append(index := build(*args))
+        resume.wait(10)
+        built.append(index := build(*args, **kwargs))
         finished.set()
         return index
 
@@ -182,11 +194,13 @@ async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
     flow_id = result["flow_id"]
     with patch.object(StaticIndex, "build", held_build):
         await hass.config_entries.flow.async_configure(flow_id, {})
-        await hass.async_add_executor_job(indexing.wait)
-        hass.config_entries.flow.async_abort(flow_id)
-        updates = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE)
-        resume.set()
-        await hass.async_add_executor_job(finished.wait)
+        try:
+            assert await hass.async_add_executor_job(indexing.wait, 10)
+            hass.config_entries.flow.async_abort(flow_id)
+            updates = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE)
+        finally:
+            resume.set()
+        assert await hass.async_add_executor_job(finished.wait, 10)
         await hass.async_block_till_done()
     assert not updates
     # The library drops an index finished after its build was cancelled.
@@ -229,11 +243,15 @@ async def test_discovery_ignored_feed_is_offered(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_catalog_feed")
-async def test_discovery_asks_for_the_api_key(hass: HomeAssistant) -> None:
+async def test_discovery_asks_for_the_api_key(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test a feed whose realtime feeds take a key asks for it before the build.
 
-    The form links the producer's page; surrounding whitespace is dropped.
+    The form links the producer's page; surrounding whitespace is dropped,
+    and the build checks the producer takes the key.
     """
+    aioclient_mock.get(f"{ALERTS_URL}?key=secret", content=alerts_message("Detour"))
     result = await start_discovery(
         hass,
         **{
@@ -267,8 +285,36 @@ async def test_api_key_page_falls_back_to_the_catalog(hass: HomeAssistant) -> No
     result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["description_placeholders"]["url"] == (
-        "https://mobilitydatabase.org/feeds/mdb-1"
+        "https://mobilitydatabase.org/feeds/gtfs/mdb-1"
     )
+
+
+@pytest.mark.usefixtures("mock_catalog_feed")
+async def test_refused_api_key_is_asked_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a key the producer refuses is asked for again before the entry."""
+    aioclient_mock.get(f"{ALERTS_URL}?key=wrong", status=HTTPStatus.UNAUTHORIZED)
+    aioclient_mock.get(f"{ALERTS_URL}?key=right", content=alerts_message("Detour"))
+    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
+    flow_id = result["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+
+    for api_key in ("wrong", "right"):
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {CONF_API_KEY: api_key}
+        )
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["progress_action"] == "download"
+        await hass.async_block_till_done()
+        result = await hass.config_entries.flow.async_configure(flow_id)
+        if api_key == "wrong":
+            assert result["type"] is FlowResultType.FORM
+            assert result["step_id"] == "api_key"
+            assert result["errors"] == {"base": "invalid_auth"}
+            assert not hass.config_entries.async_entries(DOMAIN)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_API_KEY] == "right"
 
 
 @pytest.mark.parametrize("api_key", ["   ", "sécret", "sec\tret"])

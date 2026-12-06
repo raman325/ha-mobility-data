@@ -8,10 +8,12 @@ from typing import Any, override
 
 from aiomobilitydatabase import MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
+    ArrivalsQuery,
     Circle,
     FeedParseError,
     GbfsSystemInfo,
     PublicCatalog,
+    SourceAuthenticationError,
     SourceConnectionError,
     StaticBuildPhase,
     StaticBuildProgress,
@@ -109,8 +111,22 @@ def _api_key_valid(api_key: str) -> bool:
 
 
 def _catalog_page(feed_id: str) -> str:
-    """Return a feed's page in the Mobility Database."""
-    return f"https://mobilitydatabase.org/feeds/{feed_id}"
+    """Return a GTFS feed's page in the Mobility Database."""
+    return f"https://mobilitydatabase.org/feeds/gtfs/{feed_id}"
+
+
+async def _async_check_realtime(handle: TransitFeedHandle) -> None:
+    """Read each realtime feed once, raising if the producer refuses the key.
+
+    A departures query for any stop reads every layer; a realtime feed that
+    fails otherwise is skipped. A feed without stops isn't checked.
+    """
+    if stop_ids := [stop.id for stop in handle.stops[:1]]:
+        await handle.get_arrivals(
+            [ArrivalsQuery(stop_ids=stop_ids, limit=1)],
+            with_vehicles=True,
+            with_alerts=True,
+        )
 
 
 def _escape_markdown(text: str) -> str:
@@ -407,6 +423,11 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._gtfs_data[CONF_API_KEY] = api_key
                 return await self.async_step_build()
             errors[CONF_API_KEY] = "invalid_api_key"
+        return self._async_show_api_key_form(errors)
+
+    @callback
+    def _async_show_api_key_form(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """Show the API key form."""
         return self.async_show_form(
             step_id="api_key",
             data_schema=API_KEY_SCHEMA,
@@ -424,9 +445,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Download and index the GTFS feed's schedule, showing how far it got."""
         if self._build_task is None:
-            self._build_task = self.hass.async_create_task(
-                async_open_feed(self.hass, self._gtfs_data, self._async_build_progress)
-            )
+            self._build_task = self.hass.async_create_task(self._async_build())
         if not self._build_task.done():
             return self.async_show_progress(
                 step_id="build",
@@ -434,6 +453,19 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 progress_task=self._build_task,
             )
         return self.async_show_progress_done(next_step_id="build_done")
+
+    async def _async_build(self) -> TransitFeedHandle:
+        """Open the feed, checking the producer takes the API key if one was given."""
+        handle = await async_open_feed(
+            self.hass, self._gtfs_data, self._async_build_progress
+        )
+        if CONF_API_KEY in self._gtfs_data:
+            try:
+                await _async_check_realtime(handle)
+            except BaseException:
+                handle.close()
+                raise
+        return handle
 
     @callback
     def _async_build_progress(self, progress: StaticBuildProgress) -> None:
@@ -463,6 +495,11 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         assert task is not None
         try:
             handle = task.result()
+        except SourceAuthenticationError:
+            # Ask again; the next build reopens the index this one left.
+            self._build_phase = StaticBuildPhase.DOWNLOAD
+            self._build_fraction = None
+            return self._async_show_api_key_form({"base": "invalid_auth"})
         # A disk or index error (a full disk, say) is a failed build too.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
             return self.async_abort(
