@@ -333,7 +333,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         Only GBFS entries can be reconfigured.
         """
         entry = self._get_reconfigure_entry()
-        if entry.data[CONF_FEED_TYPE] != FeedType.GBFS:
+        if entry.data.get(CONF_FEED_TYPE) != FeedType.GBFS:
             return self.async_abort(reason="reconfigure_not_supported")
         current_url: str = entry.data[CONF_URL]
         return await self._async_step_gbfs_url("reconfigure", user_input, current_url)

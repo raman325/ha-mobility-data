@@ -595,14 +595,28 @@ async def test_subentry_types_by_feed_type(
     )
 
 
-async def test_reconfigure_gtfs_entry_aborts(hass: HomeAssistant) -> None:
-    """Test a GTFS entry can't be reconfigured."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Example Transit – Buses",
-        unique_id="mdb-1",
-        data={CONF_FEED_TYPE: FeedType.GTFS, "feed_id": "mdb-1"},
-    )
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param(
+            MockConfigEntry(
+                domain=DOMAIN,
+                title="Example Transit – Buses",
+                unique_id="mdb-1",
+                data={CONF_FEED_TYPE: FeedType.GTFS, "feed_id": "mdb-1"},
+            ),
+            id="gtfs",
+        ),
+        pytest.param(
+            MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, unique_id="mdb-1"),
+            id="ignored",
+        ),
+    ],
+)
+async def test_reconfigure_non_gbfs_entry_aborts(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Test only a GBFS entry can be reconfigured."""
     entry.add_to_hass(hass)
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.ABORT
