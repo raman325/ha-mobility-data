@@ -1,7 +1,5 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
-from collections import Counter
-from collections.abc import Collection
 import logging
 import re
 from typing import Any, override
@@ -49,7 +47,7 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.async_ import gather_with_limited_concurrency
 
-from .catalog import GbfsCandidate, async_find_gbfs_feeds
+from .catalog import GbfsCandidate, async_find_gbfs_feeds, candidate_labels
 from .client import async_create_client
 from .const import (
     CONF_FEED_TYPE,
@@ -86,23 +84,6 @@ SEARCH_SCHEMA = probatio.Schema(
         )
     }
 )
-
-
-def _candidate_labels(candidates: Collection[GbfsCandidate]) -> dict[str, str]:
-    """Label each candidate by name, adding the feed id where names repeat.
-
-    The catalog names GBFS systems by provider, and a provider can run several
-    systems close together.
-    """
-    counts = Counter(candidate.name for candidate in candidates)
-    return {
-        candidate.feed_id: (
-            candidate.name
-            if counts[candidate.name] == 1
-            else f"{candidate.name} ({candidate.feed_id})"
-        )
-        for candidate in candidates
-    }
 
 
 def _escape_markdown(text: str) -> str:
@@ -234,7 +215,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                         SelectSelectorConfig(
                             options=[
                                 SelectOptionDict(value=feed_id, label=label)
-                                for feed_id, label in _candidate_labels(
+                                for feed_id, label in candidate_labels(
                                     self._gbfs_candidates.values()
                                 ).items()
                             ],
@@ -278,7 +259,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
         labels = {
             feed_id: _escape_markdown(label)
-            for feed_id, label in _candidate_labels(
+            for feed_id, label in candidate_labels(
                 self._gbfs_candidates.values()
             ).items()
         }

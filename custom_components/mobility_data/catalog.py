@@ -1,6 +1,7 @@
 """Feeds in the Mobility Database's public catalog around a circle."""
 
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 import math
 
@@ -51,6 +52,23 @@ class GbfsCandidate:
     feed_id: str
     name: str
     url: str
+
+
+def candidate_labels(candidates: Collection[GbfsCandidate]) -> dict[str, str]:
+    """Label each candidate by name, adding the feed id where names repeat.
+
+    The catalog names GBFS systems by provider, and a provider can run several
+    systems close together.
+    """
+    counts = Counter(candidate.name for candidate in candidates)
+    return {
+        candidate.feed_id: (
+            candidate.name
+            if counts[candidate.name] == 1
+            else f"{candidate.name} ({candidate.feed_id})"
+        )
+        for candidate in candidates
+    }
 
 
 async def async_feeds_in_circle[F: PublicGbfsFeed | PublicGtfsFeed](

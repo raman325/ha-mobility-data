@@ -23,6 +23,7 @@ from custom_components.mobility_data.catalog import (
     Box,
     GbfsCandidate,
     async_find_gbfs_feeds,
+    candidate_labels,
     circle_boxes,
 )
 from custom_components.mobility_data.const import DOMAIN
@@ -232,3 +233,18 @@ async def test_find_filters() -> None:
             feed_id="b", name="B Bikes", url="https://bikes.example.com/gbfs.json"
         ),
     ]
+
+
+def test_candidate_labels() -> None:
+    """Test candidates are labelled by name, with the feed id where names repeat."""
+    url = "https://bikes.example.com/gbfs.json"
+    candidates = [
+        GbfsCandidate(feed_id="a", name="A Bikes", url=url),
+        GbfsCandidate(feed_id="s1", name="Scooters", url=url),
+        GbfsCandidate(feed_id="s2", name="Scooters", url=url),
+    ]
+    assert candidate_labels(candidates) == {
+        "a": "A Bikes",
+        "s1": "Scooters (s1)",
+        "s2": "Scooters (s2)",
+    }
