@@ -593,3 +593,17 @@ async def test_subentry_types_by_feed_type(
         set(MobilityDataConfigFlow.async_get_supported_subentry_types(entry))
         == subentry_types
     )
+
+
+async def test_reconfigure_gtfs_entry_aborts(hass: HomeAssistant) -> None:
+    """Test a GTFS entry can't be reconfigured."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={CONF_FEED_TYPE: FeedType.GTFS, "feed_id": "mdb-1"},
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_not_supported"

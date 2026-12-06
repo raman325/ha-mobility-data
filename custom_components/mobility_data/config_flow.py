@@ -328,8 +328,14 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Move the system to a new auto-discovery URL."""
-        current_url: str = self._get_reconfigure_entry().data[CONF_URL]
+        """Move a GBFS system to a new auto-discovery URL.
+
+        Only GBFS entries can be reconfigured.
+        """
+        entry = self._get_reconfigure_entry()
+        if entry.data[CONF_FEED_TYPE] != FeedType.GBFS:
+            return self.async_abort(reason="reconfigure_not_supported")
+        current_url: str = entry.data[CONF_URL]
         return await self._async_step_gbfs_url("reconfigure", user_input, current_url)
 
     async def async_step_integration_discovery(
