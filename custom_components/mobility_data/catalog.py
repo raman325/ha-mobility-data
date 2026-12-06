@@ -160,7 +160,12 @@ def _gtfs_name(feed: PublicGtfsFeed) -> str:
 
 
 def _is_large_region(box: BoundingBox | None) -> bool:
-    """Return whether a box has a diagonal longer than LARGE_REGION_M."""
+    """Return whether a box has a diagonal longer than LARGE_REGION_M.
+
+    A box spanning more than half the globe's longitudes (one across the
+    antimeridian, read as the catalog's filter reads it) is large, as is
+    one whose diagonal can't be measured.
+    """
     return (
         box is not None
         and box.minimum_latitude is not None
@@ -168,34 +173,40 @@ def _is_large_region(box: BoundingBox | None) -> bool:
         and box.maximum_latitude is not None
         and box.maximum_longitude is not None
         and (
-            diagonal := distance(
-                box.minimum_latitude,
-                box.minimum_longitude,
-                box.maximum_latitude,
-                box.maximum_longitude,
+            box.maximum_longitude - box.minimum_longitude > 180
+            or (
+                diagonal := distance(
+                    box.minimum_latitude,
+                    box.minimum_longitude,
+                    box.maximum_latitude,
+                    box.maximum_longitude,
+                )
             )
+            is None
+            or diagonal > LARGE_REGION_M
         )
-        is not None
-        and diagonal > LARGE_REGION_M
     )
 
 
 def _takes_api_key(feed: PublicGtfsRtFeed) -> bool:
-    """Return whether a realtime feed takes an API key, and says where it goes."""
+    """Return whether the library sends an API key to a realtime feed.
+
+    It fetches a feed only for an entity type it knows and only from its
+    URL, and sends the key only where the feed says it goes.
+    """
     source_info = feed.source_info
-    return source_info.authentication_type in API_KEY_AUTHENTICATION_TYPES and bool(
-        source_info.api_key_parameter_name
+    return (
+        bool(feed.entity_types)
+        and bool(source_info.producer_url)
+        and source_info.authentication_type in API_KEY_AUTHENTICATION_TYPES
+        and bool(source_info.api_key_parameter_name)
     )
 
 
 async def _async_keyed_rt_feeds(
     catalog: PublicCatalog,
 ) -> dict[str, list[PublicGtfsRtFeed]]:
-    """Return the realtime feeds taking an API key, by the GTFS feeds they serve.
-
-    Only the realtime feeds the catalog lists with entity types: a feed
-    without any is never fetched.
-    """
+    """Return the realtime feeds taking an API key, by the GTFS feeds they serve."""
     keyed: dict[str, list[PublicGtfsRtFeed]] = {}
     offset = 0
     while True:

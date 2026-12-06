@@ -68,10 +68,15 @@ async def async_open_feed(
         await client.close()
 
 
-def _clear_frames(err: BaseException | None) -> None:
-    """Drop the local variables of an error's frames, its chain included."""
+def _clear_frames(err: BaseException) -> None:
+    """Drop the local variables of an error's frames, and of the errors it holds."""
+    stack: list[BaseException | None] = [err]
     seen: set[int] = set()
-    while err is not None and id(err) not in seen:
-        seen.add(id(err))
-        traceback.clear_frames(err.__traceback__)
-        err = err.__cause__ or err.__context__
+    while stack:
+        if (current := stack.pop()) is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        traceback.clear_frames(current.__traceback__)
+        stack += (current.__cause__, current.__context__)
+        if isinstance(current, BaseExceptionGroup):
+            stack += current.exceptions

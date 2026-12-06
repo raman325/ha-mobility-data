@@ -361,12 +361,14 @@ async def test_find_gtfs_large_regions(
             # About 150 km corner to corner.
             _gtfs_row("region", ((40.2, 41.2), (-74.6, -73.4))),
             _gtfs_row("city"),
+            # Across the antimeridian, read as a box spanning the globe.
+            _gtfs_row("islands", ((40.0, 41.0), (-179.9, 179.9))),
         ],
     )
     assert {
         candidate.feed_id: candidate.large_region
         for candidate in await async_find_gtfs_feeds(catalog, HOME_CIRCLE)
-    } == {"state": True, "region": False, "city": False}
+    } == {"state": True, "region": False, "city": False, "islands": True}
 
 
 async def test_find_gtfs_api_keys(
@@ -375,8 +377,8 @@ async def test_find_gtfs_api_keys(
     """Test a feed needs an API key when a realtime feed of it takes one.
 
     Its page is the first such feed's that names one. A realtime feed
-    that can't say where a key goes, or that the catalog lists without
-    entity types (never fetched), needs none.
+    that can't say where a key goes, or that the library never fetches
+    (no entity type it knows, or no URL), needs none.
     """
     keyed = {
         "urls.authentication_type": "1",
@@ -391,6 +393,8 @@ async def test_find_gtfs_api_keys(
             _gtfs_row("header"),
             _gtfs_row("nameless"),
             _gtfs_row("typeless"),
+            _gtfs_row("unknown"),
+            _gtfs_row("urlless"),
             _rt_row("free-rt", "free"),
             _rt_row("keyed-rt", "keyed", **keyed),
             _rt_row(
@@ -409,6 +413,8 @@ async def test_find_gtfs_api_keys(
             ),
             _rt_row("nameless-rt", "nameless", **{"urls.authentication_type": "1"}),
             _rt_row("typeless-rt", "typeless", **keyed, entity_type=""),
+            _rt_row("unknown-rt", "unknown", **keyed, entity_type="xx"),
+            _rt_row("urlless-rt", "urlless", **keyed, **{"urls.direct_download": ""}),
         ],
     )
     assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
@@ -419,6 +425,8 @@ async def test_find_gtfs_api_keys(
         ),
         _gtfs("nameless"),
         _gtfs("typeless"),
+        _gtfs("unknown"),
+        _gtfs("urlless"),
     ]
 
 

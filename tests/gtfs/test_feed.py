@@ -10,6 +10,7 @@ from aiomobilitydatabase.feeds import (
     StaticBuildProgress,
 )
 from aiomobilitydatabase.feeds._catalog_csv import CatalogRows
+import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
@@ -24,7 +25,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_TRIP_UPDATES_URL,
     CONF_VEHICLE_POSITIONS_URL,
 )
-from custom_components.mobility_data.gtfs.feed import async_open_feed
+from custom_components.mobility_data.gtfs.feed import _clear_frames, async_open_feed
 from tests import serve_catalog
 
 from . import ALERTS_URL, LATEST_URL, STATIC_URL, alerts_message, serve_schedule
@@ -119,12 +120,10 @@ async def test_failed_open_keeps_no_catalog(
     serve_catalog(aioclient_mock)
     aioclient_mock.head(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
     aioclient_mock.get(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
-    try:
+    with pytest.raises(SourceConnectionError) as kept:
         await async_open_feed(hass, CATALOG_DATA)
-    except SourceConnectionError as err:
-        kept = err
     gc.collect()
-    assert kept is not None
+    assert kept.value
     assert not [obj for obj in gc.get_objects() if isinstance(obj, CatalogRows)]
 
 
@@ -171,3 +170,35 @@ async def test_realtime_calls_share_a_download(
     assert [url for _, url, _, _ in aioclient_mock.mock_calls].count(
         URL(ALERTS_URL)
     ) == 1
+
+
+def test_clear_frames_follows_every_held_error() -> None:
+    """Test the causes, contexts and grouped errors of an error are cleared too."""
+    kept: list[object] = []
+
+    def fail(name: str) -> None:
+        held = object()
+        kept.append(held)
+        raise ValueError(name)
+
+    def frame_locals(err: BaseException) -> dict[str, object]:
+        assert err.__traceback__
+        tb = err.__traceback__
+        while tb.tb_next:
+            tb = tb.tb_next
+        return tb.tb_frame.f_locals
+
+    errors: list[BaseException] = []
+    for name in ("cause", "context", "grouped"):
+        try:
+            fail(name)
+        except ValueError as err:
+            errors.append(err)
+    cause, context, grouped = errors
+    top = BaseExceptionGroup("top", [grouped])
+    top.__cause__ = cause
+    top.__context__ = context
+    assert all("held" in frame_locals(err) for err in errors)
+
+    _clear_frames(top)
+    assert not any("held" in frame_locals(err) for err in errors)

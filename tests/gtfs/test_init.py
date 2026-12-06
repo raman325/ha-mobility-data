@@ -183,7 +183,8 @@ async def test_unload_while_the_schedule_downloads(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert catalog_entry.state is ConfigEntryState.NOT_LOADED
     assert coordinator.data_or_none is None
-    assert not (cache_dir(hass) / "mdb-1" / "static.db").exists()
+    index = cache_dir(hass) / "mdb-1"
+    assert not index.exists() or not any(index.iterdir())
 
 
 async def test_disk_error_is_an_update_failure(
