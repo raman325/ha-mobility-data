@@ -763,7 +763,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            url: str = user_input[CONF_URL]
+            # Without surrounding whitespace, as gtfs_urls reads its URLs.
+            url: str = user_input[CONF_URL].strip()
             try:
                 system = await async_read_system(self.hass, url)
             except CannotAddSystem as err:

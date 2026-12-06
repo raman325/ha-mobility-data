@@ -94,6 +94,17 @@ async def test_user_flow(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "example_bikes"
 
 
+@pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
+async def test_user_flow_strips_whitespace(hass: HomeAssistant) -> None:
+    """Test a discovery URL is read and kept without surrounding whitespace."""
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: f" {V3_URL}\n"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
+
+
 @pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
 async def test_user_flow_dockless(hass: HomeAssistant) -> None:
     """Test a system with only free-floating vehicles can be added."""
@@ -312,7 +323,10 @@ async def test_reconfigure(
     aioclient_mock: AiohttpClientMocker,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test moving a loaded system to a new discovery URL reloads it."""
+    """Test moving a loaded system to a new discovery URL reloads it.
+
+    The URL is read and kept without surrounding whitespace.
+    """
     aioclient_mock.get(
         MIRROR_URL,
         text=await async_load_fixture(hass, "gbfs/v3/gbfs.json", DOMAIN),
@@ -323,7 +337,7 @@ async def test_reconfigure(
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_URL) == V3_URL
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: MIRROR_URL}
+        result["flow_id"], {CONF_URL: f" {MIRROR_URL} "}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
