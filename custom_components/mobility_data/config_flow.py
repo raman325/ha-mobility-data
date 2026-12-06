@@ -584,7 +584,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Ask for a new API key: the realtime feeds refused the entry's."""
+        """Ask for a new API key for a catalog feed's realtime feeds."""
         # A feed added by its URLs (or a GBFS system) is never given a key.
         if CONF_FEED_ID not in entry_data:
             return self.async_abort(reason="reauth_not_supported")
@@ -649,7 +649,11 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Download and index the GTFS feed's schedule, showing how far it got."""
         if self._build_task is None:
-            self._build_task = self.hass.async_create_task(self._async_build())
+            # Not started eagerly: a build that failed at once would be done
+            # before the flow shows its progress.
+            self._build_task = self.hass.async_create_task(
+                self._async_build(), eager_start=False
+            )
         if not self._build_task.done():
             return self.async_show_progress(
                 step_id="build",

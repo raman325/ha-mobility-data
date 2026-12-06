@@ -1,6 +1,5 @@
 """Tests for replacing the API key of a GTFS feed."""
 
-import asyncio
 import gc
 from http import HTTPStatus
 from unittest.mock import patch
@@ -202,16 +201,11 @@ async def test_reauth_unexpected_error(
 ) -> None:
     """Test an unexpected error checking the key is logged and says so."""
 
-    async def open_feed(*args: object) -> None:
-        # Fail once the build is under way, as a real one would.
-        await asyncio.sleep(0)
-        raise RuntimeError
-
     catalog_entry.add_to_hass(hass)
     result = await catalog_entry.start_reauth_flow(hass)
     with patch(
         "custom_components.mobility_data.config_flow.async_open_feed",
-        side_effect=open_feed,
+        side_effect=RuntimeError,
     ):
         result = await _submit(hass, result, "new")
     assert result["type"] is FlowResultType.FORM

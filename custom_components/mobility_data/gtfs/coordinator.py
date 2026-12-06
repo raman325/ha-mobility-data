@@ -52,9 +52,8 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         # full disk, say) fails this try like a download error, instead of
         # logging a traceback every time; the flow's build fails on the same.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
-            raise UpdateFailed(
-                f"Error updating the GTFS schedule of {self.config_entry.title}: {err}"
-            ) from err
+            # The coordinator's log line names the feed (its entry title).
+            raise UpdateFailed(f"Error updating the GTFS schedule: {err}") from err
         return handle
 
     @override

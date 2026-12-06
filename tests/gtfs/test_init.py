@@ -207,8 +207,6 @@ async def test_disk_error_is_an_update_failure(
     coordinator = catalog_entry.runtime_data
     assert catalog_entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
-    # The failure names the feed.
-    assert "Example Transit – Buses" in str(coordinator.last_exception)
     assert "Unexpected error" not in caplog.text
 
 
@@ -224,7 +222,7 @@ async def test_feed_the_library_refuses_is_an_update_failure(
     serve_catalog(aioclient_mock)
     entry = MockConfigEntry(
         domain=DOMAIN,
-        title="Example Transit – Buses",
+        title="Example Bikes",
         unique_id="gbfs-example",
         data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "gbfs-example"},
     )
@@ -235,7 +233,7 @@ async def test_feed_the_library_refuses_is_an_update_failure(
     assert entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert "is GBFS" in str(coordinator.last_exception)
-    assert "Example Transit – Buses" in str(coordinator.last_exception)
+    assert "Error fetching Example Bikes data" in caplog.text
     assert "Unexpected error" not in caplog.text
 
 
