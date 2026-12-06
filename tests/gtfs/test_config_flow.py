@@ -1,15 +1,20 @@
 """Tests for adding GTFS feeds."""
 
 import asyncio
+import gc
 from http import HTTPStatus
+import threading
 from typing import Any
 from unittest.mock import patch
+import warnings
 
+from aiomobilitydatabase.feeds.static_index import StaticIndex
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from yarl import URL
 
-from homeassistant.config_entries import SOURCE_IGNORE
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlowResult
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import (
     EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE,
@@ -22,7 +27,7 @@ from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedTy
 from custom_components.mobility_data.gtfs.const import CONF_FEED_ID
 from tests import serve_catalog
 
-from . import LATEST_URL, start_discovery
+from . import LATEST_URL, StreamedResponse, gtfs_zip, start_discovery
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -71,7 +76,8 @@ async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
     assert (cache_dir(hass) / "mdb-1").is_dir()
 
 
-async def _confirm_and_build(hass: HomeAssistant) -> Any:
+async def _confirm_and_build(hass: HomeAssistant) -> ConfigFlowResult:
+    """Confirm the discovered feed and read the flow once its build ended."""
     result = await start_discovery(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.SHOW_PROGRESS
@@ -91,6 +97,95 @@ async def test_discovery_build_failed(
     assert result["reason"] == "build_failed"
     assert "404" in result["description_placeholders"]["error"]
     assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.usefixtures("mock_catalog_feed")
+async def test_discovery_build_disk_error(hass: HomeAssistant) -> None:
+    """Test a schedule that can't be written aborts, saying why."""
+    # A file where the cache directory goes: the index can't be written.
+    cache = cache_dir(hass)
+    await hass.async_add_executor_job(cache.parent.mkdir)
+    await hass.async_add_executor_job(cache.write_bytes, b"")
+    result = await _confirm_and_build(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "build_failed"
+
+
+@pytest.mark.usefixtures("mock_catalog_feed")
+async def test_flow_removed_after_the_build(hass: HomeAssistant) -> None:
+    """Test a built schedule is closed when its flow goes without adding it."""
+    result = await start_discovery(hass)
+    flow_id = result["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        hass.config_entries.flow.async_abort(flow_id)
+        await hass.async_block_till_done()
+        gc.collect()
+    assert not hass.config_entries.async_entries(DOMAIN)
+    # An index dropped without being closed warns of its open database.
+    assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+async def test_flow_removed_during_the_build(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test removing the flow mid-download stops the build and adds nothing."""
+    serve_catalog(aioclient_mock)
+    downloading = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def respond(method: str, url: URL, _: Any) -> StreamedResponse:
+        downloading.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+        return StreamedResponse(method, url, gtfs_zip(), None)  # pragma: no cover
+
+    aioclient_mock.head(LATEST_URL)
+    aioclient_mock.get(LATEST_URL, side_effect=respond)
+    result = await start_discovery(hass)
+    flow_id = result["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, {})
+    await downloading.wait()
+    hass.config_entries.flow.async_abort(flow_id)
+    await hass.async_block_till_done()
+    assert stopped.is_set()
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.usefixtures("mock_catalog_feed")
+async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
+    """Test indexing that goes on in its thread after the flow went reports nothing."""
+    indexing = threading.Event()
+    resume = threading.Event()
+    finished = threading.Event()
+    built: list[StaticIndex] = []
+    build = StaticIndex.build
+
+    def held_build(*args: Any) -> StaticIndex:
+        indexing.set()
+        resume.wait()
+        built.append(index := build(*args))
+        finished.set()
+        return index
+
+    result = await start_discovery(hass)
+    flow_id = result["flow_id"]
+    with patch.object(StaticIndex, "build", held_build):
+        await hass.config_entries.flow.async_configure(flow_id, {})
+        await hass.async_add_executor_job(indexing.wait)
+        hass.config_entries.flow.async_abort(flow_id)
+        updates = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE)
+        resume.set()
+        await hass.async_add_executor_job(finished.wait)
+        await hass.async_block_till_done()
+    assert not updates
+    # The library drops an index finished after its build was cancelled.
+    built[0].close()
 
 
 async def test_discovery_build_unexpected_error(hass: HomeAssistant) -> None:

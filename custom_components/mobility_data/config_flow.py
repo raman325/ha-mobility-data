@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import sqlite3
 from typing import Any, override
 
 from aiomobilitydatabase import MobilityDatabaseError
@@ -111,6 +112,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self._gtfs_data: dict[str, Any] = {}
         self._build_task: asyncio.Task[TransitFeedHandle] | None = None
         self._build_phase = StaticBuildPhase.DOWNLOAD
+        self._build_fraction: float | None = None
+        self._removed = False
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
         # The flow's own: its cache holds the parsed export (megabytes) until
         # the catalog is dropped, so it goes with the flow.
@@ -390,22 +393,34 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_build_progress(self, progress: StaticBuildProgress) -> None:
-        """Show the build's phase, and how far it got when the size is known."""
+        """Show the build's phase, and how far it got when the size is known.
+
+        Nothing once the flow is gone: indexing goes on in its thread after a
+        cancel. A fraction is sent when it moved by a hundredth.
+        """
+        if self._removed:
+            return
         if progress.phase is not self._build_phase:
             self._build_phase = progress.phase
+            self._build_fraction = None
             # The frontend reads the flow again, which shows the new phase.
             self.async_notify_flow_changed()
-        if (fraction := progress.fraction) is not None:
+        if (fraction := progress.fraction) is not None and (
+            fraction := round(fraction, 2)
+        ) != self._build_fraction:
+            self._build_fraction = fraction
             self.async_update_progress(fraction)
 
     async def async_step_build_done(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add the GTFS feed whose schedule was built, or say why it wasn't."""
-        assert self._build_task is not None
+        task, self._build_task = self._build_task, None
+        assert task is not None
         try:
-            handle = self._build_task.result()
-        except (MobilityDatabaseError, ValueError) as err:
+            handle = task.result()
+        # A disk or index error (a full disk, say) is a failed build too.
+        except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
             return self.async_abort(
                 reason="build_failed", description_placeholders={"error": str(err)}
             )
@@ -417,6 +432,15 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=self._discovery_info[CONF_TITLE], data=self._gtfs_data
         )
+
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Close the schedule a build made for this flow, which didn't add it."""
+        self._removed = True
+        if (task := self._build_task) is not None:
+            self._build_task = None
+            task.add_done_callback(_close_built_feed)
 
     async def _async_step_gbfs_url(
         self, step_id: str, user_input: dict[str, Any] | None, current_url: str | None
@@ -460,3 +484,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+
+def _close_built_feed(task: asyncio.Task[TransitFeedHandle]) -> None:
+    """Close the handle a finished build made; a failure needs nothing closed."""
+    if not task.cancelled() and task.exception() is None:
+        task.result().close()
