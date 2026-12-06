@@ -130,11 +130,16 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """Return subentries supported by this integration."""
-        return {
-            SUBENTRY_TYPE_STATION: StationSubentryFlowHandler,
-            SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler,
-        }
+        """Return the subentries of the entry's feed type.
+
+        Home Assistant asks for ignored entries too, whose data is empty.
+        """
+        if config_entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS:
+            return {
+                SUBENTRY_TYPE_STATION: StationSubentryFlowHandler,
+                SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler,
+            }
+        return {}
 
     @override
     async def async_step_user(
@@ -180,7 +185,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     configured = {
                         entry.data[CONF_URL]
                         for entry in self._async_current_entries(include_ignore=False)
-                        if entry.data[CONF_FEED_TYPE] == FeedType.GBFS
+                        if entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS
                     }
                     self._gbfs_candidates = {
                         candidate.feed_id: candidate

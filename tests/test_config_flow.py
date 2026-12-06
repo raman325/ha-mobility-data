@@ -28,6 +28,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.mobility_data.config_flow import MobilityDataConfigFlow
 from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -557,3 +558,38 @@ async def test_feeds_check_unexpected_error(
     )
     assert "Unexpected exception reading a GBFS system" in caplog.text
     assert _discovery_flows(hass) == []
+
+
+@pytest.mark.parametrize(
+    ("entry", "subentry_types"),
+    [
+        pytest.param(
+            MockConfigEntry(
+                domain=DOMAIN, data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
+            ),
+            {"station", "area"},
+            id="gbfs",
+        ),
+        pytest.param(
+            MockConfigEntry(
+                domain=DOMAIN, data={CONF_FEED_TYPE: FeedType.GTFS, "feed_id": "mdb-1"}
+            ),
+            set(),
+            id="gtfs",
+        ),
+        pytest.param(
+            MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, unique_id="mdb-1"),
+            set(),
+            id="ignored",
+        ),
+    ],
+)
+async def test_subentry_types_by_feed_type(
+    hass: HomeAssistant, entry: MockConfigEntry, subentry_types: set[str]
+) -> None:
+    """Test an entry offers the subentries of its feed type; an ignored one none."""
+    entry.add_to_hass(hass)
+    assert (
+        set(MobilityDataConfigFlow.async_get_supported_subentry_types(entry))
+        == subentry_types
+    )
