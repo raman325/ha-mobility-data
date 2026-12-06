@@ -52,7 +52,7 @@
         "title": "API key"
       },
       "build": {
-        "title": "Adding the transit feed"
+        "title": "Getting the transit feed"
       },
       "discovery_confirm": {
         "description": "Do you want to add {name}?"
@@ -101,7 +101,7 @@
         "data_description": {
           "api_key": "The key the producer gave you for its realtime updates."
         },
-        "description": "The realtime updates of {name} refused the API key. Enter a new one. The feed's page lists its realtime feeds and how to get a key: {url}",
+        "description": "The realtime updates of {name} need a new API key. Enter it below. The feed's page lists its realtime feeds and how to get a key: {url}",
         "title": "New API key"
       },
       "reconfigure": {
