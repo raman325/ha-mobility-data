@@ -10,7 +10,6 @@ from aiomobilitydatabase.feeds import (
     Circle,
     FeedParseError,
     GbfsSystemInfo,
-    MobilityFeedsClient,
     PublicCatalog,
     SourceConnectionError,
 )
@@ -35,7 +34,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
     LocationSelectorConfig,
@@ -52,6 +50,7 @@ from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.async_ import gather_with_limited_concurrency
 
 from .catalog import GbfsCandidate, async_find_gbfs_feeds
+from .client import async_create_client
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -167,9 +166,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     radius_m=location[CONF_RADIUS],
                 )
                 if self._catalog is None:
-                    self._catalog = MobilityFeedsClient(
-                        session=async_get_clientsession(self.hass)
-                    ).public_catalog
+                    self._catalog = async_create_client(self.hass).public_catalog
                 try:
                     candidates = await async_find_gbfs_feeds(self._catalog, circle)
                 except SourceConnectionError:
