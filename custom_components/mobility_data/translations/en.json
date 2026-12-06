@@ -92,6 +92,16 @@
         "description": "For a feed that isn't in the Mobility Database catalog. A feed whose realtime updates need an API key can't be added this way. Adding a feed downloads its whole schedule.",
         "title": "Add by GTFS URLs"
       },
+      "reauth_api_key": {
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "The key the producer gave you for its realtime updates."
+        },
+        "description": "The realtime updates of {name} refused the API key. Enter a new one. The feed's page lists its realtime feeds and how to get a key: {url}",
+        "title": "New API key"
+      },
       "reconfigure": {
         "data": {
           "url": "URL"

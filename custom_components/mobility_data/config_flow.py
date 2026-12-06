@@ -1,7 +1,7 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import logging
 import re
 import sqlite3
@@ -578,6 +578,70 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 or _catalog_page(self._discovery_info[CONF_FEED_ID]),
             },
         )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Ask for a new API key: the realtime feeds refused the entry's."""
+        return await self.async_step_reauth_api_key()
+
+    async def async_step_reauth_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace the GTFS feed's API key, once the producer takes the new one."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api_key: str = user_input[CONF_API_KEY].strip()
+            if not _api_key_valid(api_key):
+                errors[CONF_API_KEY] = "invalid_api_key"
+            elif error := await self._async_check_api_key(entry, api_key):
+                errors["base"] = error
+            # The update listener, which reloads, only exists once setup
+            # succeeded.
+            elif entry.state is ConfigEntryState.LOADED:
+                return self.async_update_and_abort(
+                    entry, data_updates={CONF_API_KEY: api_key}
+                )
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_API_KEY: api_key}
+                )
+        return self.async_show_form(
+            step_id="reauth_api_key",
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "name": entry.title,
+                # The catalog's page of the feed lists its realtime feeds.
+                "url": _catalog_page(entry.data[CONF_FEED_ID]),
+            },
+        )
+
+    async def _async_check_api_key(
+        self, entry: ConfigEntry, api_key: str
+    ) -> str | None:
+        """Check the producer takes a new API key; the error to show if not.
+
+        Opening the feed reopens the index the entry's setup left.
+        """
+        try:
+            handle = await async_open_feed(
+                self.hass, {**entry.data, CONF_API_KEY: api_key}
+            )
+            try:
+                await _async_check_realtime(handle)
+            finally:
+                handle.close()
+        except SourceAuthenticationError:
+            return "invalid_auth"
+        # A disk or index error (a full disk, say) can't open the feed either.
+        except MobilityDatabaseError, ValueError, OSError, sqlite3.Error:
+            return "cannot_connect"
+        except Exception:
+            _LOGGER.exception("Unexpected exception checking a GTFS API key")
+            return "unknown"
+        return None
 
     async def async_step_build(
         self, user_input: dict[str, Any] | None = None
