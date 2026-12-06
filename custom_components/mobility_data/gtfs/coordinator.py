@@ -48,10 +48,13 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
                 self.update_interval = STATIC_UPDATE_INTERVAL
             else:
                 await handle.refresh_static()
-        # A disk or index error (a full disk, say) fails this try like a
-        # download error, instead of logging a traceback every time.
-        except (MobilityDatabaseError, OSError, sqlite3.Error) as err:
-            raise UpdateFailed(f"Error updating the GTFS schedule: {err}") from err
+        # A feed the library refuses (ValueError) or a disk or index error (a
+        # full disk, say) fails this try like a download error, instead of
+        # logging a traceback every time; the flow's build fails on the same.
+        except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
+            raise UpdateFailed(
+                f"Error updating the GTFS schedule of {self.config_entry.title}: {err}"
+            ) from err
         return handle
 
     @override

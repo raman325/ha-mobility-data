@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.mobility_data.client import cache_dir
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gtfs.const import (
+    CONF_FEED_ID,
     CONF_STATIC_FEED_ID,
     CONF_STATIC_URL,
 )
@@ -206,6 +207,35 @@ async def test_disk_error_is_an_update_failure(
     coordinator = catalog_entry.runtime_data
     assert catalog_entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
+    # The failure names the feed.
+    assert "Example Transit – Buses" in str(coordinator.last_exception)
+    assert "Unexpected error" not in caplog.text
+
+
+async def test_feed_the_library_refuses_is_an_update_failure(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a feed the library refuses to open is a failed update, not a crash.
+
+    The catalog now lists the feed's id as a GBFS system.
+    """
+    serve_catalog(aioclient_mock)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="gbfs-example",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "gbfs-example"},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data
+    assert entry.state is ConfigEntryState.LOADED
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert "is GBFS" in str(coordinator.last_exception)
+    assert "Example Transit – Buses" in str(coordinator.last_exception)
     assert "Unexpected error" not in caplog.text
 
 
