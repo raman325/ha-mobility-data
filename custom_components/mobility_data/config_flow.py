@@ -117,8 +117,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the flow."""
-        self._discovered_url = ""
-        self._discovered_title = ""
+        # What the feeds step sent the discovery flow.
+        self._discovery_info: DiscoveryInfoType = {}
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
         # The flow's own: its cache holds the parsed export (megabytes) until
         # the catalog is dropped, so it goes with the flow.
@@ -348,23 +348,25 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         if entry is not None and entry.source != SOURCE_IGNORE:
             # Aborts, reloading an entry in setup retry: the system answered.
             self._abort_if_unique_id_configured()
-        self._discovered_url = discovery_info[CONF_URL]
-        self._discovered_title = discovery_info[CONF_TITLE]
-        self.context["title_placeholders"] = {"name": self._discovered_title}
+        self._discovery_info = discovery_info
+        self.context["title_placeholders"] = {"name": discovery_info[CONF_TITLE]}
         return await self.async_step_discovery_confirm()
 
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask before adding a discovered system."""
+        title: str = self._discovery_info[CONF_TITLE]
         if user_input is not None:
             return self.async_create_entry(
-                title=self._discovered_title,
-                data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: self._discovered_url},
+                title=title,
+                data={
+                    CONF_FEED_TYPE: FeedType.GBFS,
+                    CONF_URL: self._discovery_info[CONF_URL],
+                },
             )
         return self.async_show_form(
-            step_id="discovery_confirm",
-            description_placeholders={"name": self._discovered_title},
+            step_id="discovery_confirm", description_placeholders={"name": title}
         )
 
     async def _async_step_gbfs_url(
