@@ -35,6 +35,7 @@
     },
     "progress": {
       "download": "Downloading the transit schedule. A large one can take a few minutes.",
+      "check": "Checking the API key with the producer.",
       "index": "Indexing the transit schedule. A large one can take a few minutes."
     },
     "step": {

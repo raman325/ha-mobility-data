@@ -83,6 +83,9 @@ from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
 
+# The build's progress action while it checks the API key with the producer.
+BUILD_CHECK = "check"
+
 # How many picked systems are read at once.
 CHECK_CONCURRENCY = 4
 
@@ -154,7 +157,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         # The data of the GTFS entry being added, and the build of its schedule.
         self._gtfs_data: dict[str, Any] = {}
         self._build_task: asyncio.Task[TransitFeedHandle] | None = None
-        self._build_phase = StaticBuildPhase.DOWNLOAD
+        # A StaticBuildPhase, or BUILD_CHECK.
+        self._build_phase: str = StaticBuildPhase.DOWNLOAD
         self._build_fraction: float | None = None
         self._removed = False
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
@@ -536,6 +540,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass, self._gtfs_data, self._async_build_progress
         )
         if CONF_API_KEY in self._gtfs_data:
+            self._build_phase = BUILD_CHECK
+            self.async_notify_flow_changed()
             try:
                 await _async_check_realtime(handle)
             except BaseException:

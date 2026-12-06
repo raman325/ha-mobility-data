@@ -12,7 +12,10 @@ import warnings
 from aiomobilitydatabase.feeds.static_index import StaticIndex
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from yarl import URL
 
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlowResult
@@ -294,20 +297,49 @@ async def test_refused_api_key_is_asked_again(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a key the producer refuses is asked for again before the entry."""
-    aioclient_mock.get(f"{ALERTS_URL}?key=wrong", status=HTTPStatus.UNAUTHORIZED)
-    aioclient_mock.get(f"{ALERTS_URL}?key=right", content=alerts_message("Detour"))
+    # The producer answers once the dialog shows the check.
+    checking = asyncio.Event()
+
+    async def respond(method: str, url: URL, _: Any) -> AiohttpClientMockResponse:
+        await checking.wait()
+        if url.query["key"] == "wrong":
+            return AiohttpClientMockResponse(
+                method, url, status=HTTPStatus.UNAUTHORIZED
+            )
+        return AiohttpClientMockResponse(method, url, response=alerts_message("Detour"))
+
+    aioclient_mock.get(ALERTS_URL, side_effect=respond)
     result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
     flow_id = result["flow_id"]
     result = await hass.config_entries.flow.async_configure(flow_id, {})
+    # Read the flow again when it says it changed, as the frontend does.
+    reads: list[ConfigFlowResult] = []
+
+    async def async_read_flow() -> None:
+        reads.append(result := await hass.config_entries.flow.async_configure(flow_id))
+        if result.get("progress_action") == "check":
+            checking.set()
+
+    @callback
+    def async_flow_changed(event: Event[dict[str, Any]]) -> None:
+        if event.data["flow_id"] == flow_id and event.data.get("refresh"):
+            hass.async_create_task(async_read_flow())
+
+    hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESSED, async_flow_changed)
 
     for api_key in ("wrong", "right"):
+        checking.clear()
         result = await hass.config_entries.flow.async_configure(
             flow_id, {CONF_API_KEY: api_key}
         )
         assert result["type"] is FlowResultType.SHOW_PROGRESS
         assert result["progress_action"] == "download"
         await hass.async_block_till_done()
-        result = await hass.config_entries.flow.async_configure(flow_id)
+        # The dialog said it checked the key with the producer, and a read
+        # after the check got the flow's next result.
+        assert [read.get("progress_action") for read in reads[:-1]][-1] == "check"
+        result = reads[-1]
+        reads.clear()
         if api_key == "wrong":
             assert result["type"] is FlowResultType.FORM
             assert result["step_id"] == "api_key"
