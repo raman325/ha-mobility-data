@@ -1,6 +1,7 @@
 """Circles a subentry covers: a zone or tracker it follows, or a spot on the map."""
 
 from collections.abc import Mapping
+from enum import StrEnum
 import math
 from typing import Any
 
@@ -79,6 +80,28 @@ TRACKER_SCHEMA = probatio.Schema(
 )
 
 
+class CircleKind(StrEnum):
+    """How a subentry places its circle."""
+
+    ZONE = "zone"
+    TRACKER = "tracker"
+    LOCATION = "location"
+
+
+def circle_kind(subentry: ConfigSubentry) -> CircleKind:
+    """Return how a subentry places its circle, from the keys its data has.
+
+    A zone circle stores the zone, a tracker circle the tracker and its
+    radius, and a map circle its center and radius.
+    """
+    data = subentry.data
+    if CONF_ZONE in data:
+        return CircleKind.ZONE
+    if CONF_ENTITY_ID in data:
+        return CircleKind.TRACKER
+    return CircleKind.LOCATION
+
+
 def subentry_circle(hass: HomeAssistant, subentry: ConfigSubentry) -> Circle | None:
     """Return the subentry's circle now.
 
@@ -86,26 +109,32 @@ def subentry_circle(hass: HomeAssistant, subentry: ConfigSubentry) -> Circle | N
     radius isn't positive.
     """
     data = subentry.data
-    if (entity_id := followed_entity_id(subentry)) is None:
-        circle: Circle | None = Circle(
-            latitude=data[CONF_LATITUDE],
-            longitude=data[CONF_LONGITUDE],
-            radius_m=data[CONF_RADIUS],
-        )
-    elif CONF_ZONE in data:
-        circle = _zone_circle(hass, entity_id)
-    else:
-        circle = _tracker_circle(hass, entity_id, data[CONF_RADIUS])
+    circle: Circle | None
+    match circle_kind(subentry):
+        case CircleKind.ZONE:
+            circle = _zone_circle(hass, data[CONF_ZONE])
+        case CircleKind.TRACKER:
+            circle = _tracker_circle(hass, data[CONF_ENTITY_ID], data[CONF_RADIUS])
+        case CircleKind.LOCATION:
+            circle = Circle(
+                latitude=data[CONF_LATITUDE],
+                longitude=data[CONF_LONGITUDE],
+                radius_m=data[CONF_RADIUS],
+            )
     return circle if circle is not None and circle.radius_m > 0 else None
 
 
 def followed_entity_id(subentry: ConfigSubentry) -> str | None:
     """Return the zone or tracker whose state moves the subentry's circle."""
-    data = subentry.data
-    entity_id: str | None = data.get(CONF_ZONE)
-    if entity_id is None:
-        entity_id = data.get(CONF_ENTITY_ID)
-    return entity_id
+    match circle_kind(subentry):
+        case CircleKind.ZONE:
+            zone_id: str = subentry.data[CONF_ZONE]
+            return zone_id
+        case CircleKind.TRACKER:
+            entity_id: str = subentry.data[CONF_ENTITY_ID]
+            return entity_id
+        case CircleKind.LOCATION:
+            return None
 
 
 def _position(state: State) -> tuple[float, float] | None:

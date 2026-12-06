@@ -34,6 +34,8 @@ from custom_components.mobility_data.zones import (
     LOCATION_SCHEMA,
     TRACKER_SCHEMA,
     ZONE_SCHEMA,
+    CircleKind,
+    circle_kind,
     location_data,
     location_unique_id,
     radius_is_valid,
@@ -298,12 +300,13 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Move a map-picked area, or point a zone or tracker area elsewhere."""
-        data = self._get_reconfigure_subentry().data
-        if CONF_ZONE in data:
-            return await self.async_step_change_zone()
-        if CONF_ENTITY_ID in data:
-            return await self.async_step_change_tracker()
-        return await self.async_step_move()
+        match circle_kind(self._get_reconfigure_subentry()):
+            case CircleKind.ZONE:
+                return await self.async_step_change_zone()
+            case CircleKind.TRACKER:
+                return await self.async_step_change_tracker()
+            case CircleKind.LOCATION:
+                return await self.async_step_move()
 
     async def async_step_move(
         self, user_input: dict[str, Any] | None = None

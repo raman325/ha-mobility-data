@@ -21,7 +21,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import CONF_ZONE, UnitOfLength
+from homeassistant.const import UnitOfLength
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -29,7 +29,12 @@ from homeassistant.helpers.event import TrackStates, async_track_state_change_fi
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import followed_entity_id, subentry_circle
+from custom_components.mobility_data.zones import (
+    CircleKind,
+    circle_kind,
+    followed_entity_id,
+    subentry_circle,
+)
 
 from .area import nearest_m, vehicles_in
 from .const import CONF_STATION_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
@@ -309,7 +314,9 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
             return
         # A tracker that lists only the zones it's in is placed at one of them,
         # so a tracker area also follows every zone.
-        domains = set() if CONF_ZONE in self._subentry.data else {ZONE_DOMAIN}
+        domains = (
+            set() if circle_kind(self._subentry) is CircleKind.ZONE else {ZONE_DOMAIN}
+        )
         tracked = async_track_state_change_filtered(
             self.hass,
             TrackStates(False, {entity_id}, domains),

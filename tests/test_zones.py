@@ -23,6 +23,8 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
 from custom_components.mobility_data.zones import (
+    CircleKind,
+    circle_kind,
     followed_entity_id,
     location_data,
     location_unique_id,
@@ -304,3 +306,29 @@ async def test_legacy_scanner_at_home_without_home_zone(hass: HomeAssistant) -> 
     hass.states.async_set("device_tracker.old", "home", {})
     subentry = _subentry({CONF_ENTITY_ID: "device_tracker.old", CONF_RADIUS: 500})
     assert subentry_circle(hass, subentry) is None
+
+
+@pytest.mark.parametrize(
+    ("data", "kind"),
+    [
+        pytest.param({CONF_ZONE: "zone.work"}, CircleKind.ZONE, id="zone"),
+        pytest.param(
+            {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500.0},
+            CircleKind.TRACKER,
+            id="tracker",
+        ),
+        pytest.param(
+            {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500},
+            CircleKind.LOCATION,
+            id="location",
+        ),
+        pytest.param(
+            {CONF_ZONE: "zone.work", "stop_ids": ["S1"]},
+            CircleKind.ZONE,
+            id="zone_with_more_data",
+        ),
+    ],
+)
+def test_circle_kind(data: dict[str, Any], kind: CircleKind) -> None:
+    """Test how a subentry places its circle is told by the keys its data has."""
+    assert circle_kind(_subentry(data)) is kind
