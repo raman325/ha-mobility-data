@@ -208,6 +208,12 @@ def check_translations() -> Generator[None]:
         pytest.fail("\n".join(dict.fromkeys(checker.errors)), pytrace=False)
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Use a temporary config directory: GTFS schedules are indexed there."""
+    return hass_tmp_config_dir
+
+
 @pytest.fixture(autouse=True)
 def home_location(hass: HomeAssistant) -> None:
     """Put home at the Main St & 1st Ave station."""

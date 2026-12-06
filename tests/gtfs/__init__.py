@@ -1,0 +1,80 @@
+"""Tests for GTFS feeds."""
+
+from collections.abc import Mapping
+import io
+from typing import Any
+import zipfile
+
+from pytest_homeassistant.common import get_fixture_path
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+    mock_stream,
+)
+from yarl import URL
+
+from custom_components.mobility_data.const import DOMAIN
+
+# The catalog's hosted copy of mdb-1's latest dataset (feeds_v2.csv).
+LATEST_URL = "https://files.mobilitydatabase.org/mdb-1/latest.zip"
+# A schedule added by its URL.
+STATIC_URL = "https://transit.example.com/gtfs.zip"
+
+
+def gtfs_zip() -> bytes:
+    """Return the GTFS-Flex fixture feed as a zip, the same bytes every time."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(get_fixture_path("gtfs/flex", DOMAIN).iterdir()):
+            info = zipfile.ZipInfo(path.name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, path.read_bytes())
+    return buffer.getvalue()
+
+
+class StreamedResponse(AiohttpClientMockResponse):
+    """A mocked download read in chunks, as the library reads a schedule.
+
+    The mocker's own response makes a new stream on every read of
+    ``content``, so a chunked read would never end, and it has no
+    ``content_length``.
+    """
+
+    def __init__(
+        self, method: str, url: URL, body: bytes, headers: Mapping[str, str] | None
+    ) -> None:
+        """Keep one stream of the body."""
+        super().__init__(method, url, response=body, headers=headers)
+        self._stream = mock_stream(body)
+
+    @property
+    def content(self) -> Any:
+        """Return the stream of the body."""
+        return self._stream
+
+    @property
+    def content_length(self) -> int:
+        """Return the length of the body."""
+        return len(self.response)
+
+
+def serve_schedule(
+    aioclient_mock: AiohttpClientMocker,
+    url: str,
+    body: bytes | None = None,
+    *,
+    etag: str | None = None,
+) -> None:
+    """Serve a schedule zip, the fixture feed unless given, and its HEAD.
+
+    The library asks HEAD for a strong ETag naming the dataset before it
+    downloads one.
+    """
+    data = gtfs_zip() if body is None else body
+    headers = {"ETag": etag} if etag else None
+
+    async def respond(method: str, request_url: URL, _: Any) -> StreamedResponse:
+        return StreamedResponse(method, request_url, data, headers)
+
+    aioclient_mock.head(url, headers=headers)
+    aioclient_mock.get(url, side_effect=respond)
