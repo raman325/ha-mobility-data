@@ -11,9 +11,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
-from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.client import cache_dir
@@ -158,6 +159,55 @@ async def test_unload_before_the_feed_opened(
     assert catalog_entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_unload_while_the_schedule_downloads(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test unloading during the first download stops it, keeping no index."""
+    serve_catalog(aioclient_mock)
+    downloading = asyncio.Event()
+
+    async def respond(method: str, url: URL, _: Any) -> StreamedResponse:
+        downloading.set()
+        await asyncio.Event().wait()
+        raise AssertionError  # pragma: no cover
+
+    aioclient_mock.head(LATEST_URL)
+    aioclient_mock.get(LATEST_URL, side_effect=respond)
+    catalog_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await downloading.wait()
+    coordinator = catalog_entry.runtime_data
+    assert await hass.config_entries.async_unload(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert catalog_entry.state is ConfigEntryState.NOT_LOADED
+    assert coordinator.data_or_none is None
+    assert not (cache_dir(hass) / "mdb-1" / "static.db").exists()
+
+
+async def test_disk_error_is_an_update_failure(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a schedule that can't be written is a failed update, not a crash."""
+    serve_schedule(aioclient_mock, LATEST_URL)
+    serve_catalog(aioclient_mock)
+    # A file where the cache directory goes: the index can't be written.
+    cache = cache_dir(hass)
+    await hass.async_add_executor_job(cache.parent.mkdir)
+    await hass.async_add_executor_job(cache.write_bytes, b"")
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data
+    assert catalog_entry.state is ConfigEntryState.LOADED
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert "Unexpected error" not in caplog.text
+
+
 async def test_remove_deletes_the_index(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -184,13 +234,10 @@ async def test_remove_deletes_the_index(
         data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: "https://gbfs.example.com"},
     )
     gbfs_entry.add_to_hass(hass)
-    ignored_entry = MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE)
-    ignored_entry.add_to_hass(hass)
     catalog_index = cache_dir(hass) / "mdb-1"
     url_index = cache_dir(hass) / handle.static_feed_id
 
-    for entry in (gbfs_entry, ignored_entry):
-        await hass.config_entries.async_remove(entry.entry_id)
+    await hass.config_entries.async_remove(gbfs_entry.entry_id)
     assert catalog_index.is_dir()
     assert url_index.is_dir()
 

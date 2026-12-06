@@ -47,10 +47,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the schedule index of a removed GTFS feed.
-
-    An ignored entry has no data, and a GBFS system has no index.
-    """
+    """Delete the schedule index of a removed GTFS feed; a GBFS system has none."""
     if entry.data.get(CONF_FEED_TYPE) != FeedType.GTFS:
         return
     # A catalog feed's index is named by its id, a URL feed's by the id the

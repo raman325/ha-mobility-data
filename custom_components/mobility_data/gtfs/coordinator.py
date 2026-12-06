@@ -1,6 +1,7 @@
 """Coordinator keeping a GTFS feed's schedule."""
 
 import logging
+import sqlite3
 from typing import override
 
 from aiomobilitydatabase import MobilityDatabaseError
@@ -47,7 +48,9 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
                 self.update_interval = STATIC_UPDATE_INTERVAL
             else:
                 await handle.refresh_static()
-        except MobilityDatabaseError as err:
+        # A disk or index error (a full disk, say) fails this try like a
+        # download error, instead of logging a traceback every time.
+        except (MobilityDatabaseError, OSError, sqlite3.Error) as err:
             raise UpdateFailed(f"Error updating the GTFS schedule: {err}") from err
         return handle
 
