@@ -34,8 +34,8 @@
       "unknown": "Unexpected error"
     },
     "progress": {
-      "download": "Downloading the transit schedule. A large one can take a few minutes.",
       "check": "Checking the API key with the producer.",
+      "download": "Downloading the transit schedule. A large one can take a few minutes.",
       "index": "Indexing the transit schedule. A large one can take a few minutes."
     },
     "step": {

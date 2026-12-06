@@ -229,9 +229,15 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         """Add a GTFS feed by the URLs of its schedule and realtime feeds."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            # Without surrounding whitespace, which a URL can't have but an
+            # http check lets through; a cleared field is left out.
             urls: dict[str, str] = {
-                CONF_STATIC_URL: user_input[CONF_STATIC_URL],
-                **{key: url for key in RT_URL_KEYS if (url := user_input.get(key))},
+                CONF_STATIC_URL: user_input[CONF_STATIC_URL].strip(),
+                **{
+                    key: url
+                    for key in RT_URL_KEYS
+                    if (url := (user_input.get(key) or "").strip())
+                },
             }
             errors = {
                 key: "invalid_url" for key, url in urls.items() if not is_http_url(url)

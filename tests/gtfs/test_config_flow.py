@@ -311,7 +311,8 @@ async def test_refused_api_key_is_asked_again(
     checking = asyncio.Event()
 
     async def respond(method: str, url: URL, _: Any) -> AiohttpClientMockResponse:
-        await checking.wait()
+        async with asyncio.timeout(5):
+            await checking.wait()
         if url.query["key"] == "wrong":
             return AiohttpClientMockResponse(
                 method, url, status=HTTPStatus.UNAUTHORIZED
@@ -347,8 +348,8 @@ async def test_refused_api_key_is_asked_again(
         await hass.async_block_till_done()
         # The dialog said it checked the key with the producer, and a read
         # after the check got the flow's next result.
-        assert [read.get("progress_action") for read in reads[:-1]][-1] == "check"
-        result = reads[-1]
+        *progress, result = reads
+        assert progress[-1].get("progress_action") == "check"
         reads.clear()
         if api_key == "wrong":
             assert result["type"] is FlowResultType.FORM
@@ -391,7 +392,8 @@ async def test_gtfs_urls_adds_the_feed(
 ) -> None:
     """Test a feed added by URL is built and titled by its agency.
 
-    The entry keeps the URLs given and the id of the schedule's index.
+    The entry keeps the URLs given, without surrounding whitespace, and the
+    id of the schedule's index; a cleared field is left out.
     """
     serve_schedule(aioclient_mock, STATIC_URL)
     result = await _start_gtfs_urls(hass)
@@ -399,7 +401,11 @@ async def test_gtfs_urls_adds_the_feed(
     assert result["step_id"] == "gtfs_urls"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_STATIC_URL: STATIC_URL, CONF_SERVICE_ALERTS_URL: ALERTS_URL},
+        {
+            CONF_STATIC_URL: f" {STATIC_URL}\n",
+            CONF_TRIP_UPDATES_URL: "",
+            CONF_SERVICE_ALERTS_URL: f"{ALERTS_URL} ",
+        },
     )
     result = await _build(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -458,7 +464,9 @@ async def test_gtfs_urls_invalid(hass: HomeAssistant) -> None:
         assert get_schema_suggested_value(schema, key) == value
 
 
-async def test_gtfs_urls_already_configured(hass: HomeAssistant) -> None:
+async def test_gtfs_urls_already_configured(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test a schedule URL already added aborts before downloading anything."""
     MockConfigEntry(
         domain=DOMAIN,
@@ -467,7 +475,24 @@ async def test_gtfs_urls_already_configured(hass: HomeAssistant) -> None:
     ).add_to_hass(hass)
     result = await _start_gtfs_urls(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_STATIC_URL: STATIC_URL}
+        result["flow_id"], {CONF_STATIC_URL: f" {STATIC_URL}"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    assert aioclient_mock.call_count == 0
+
+
+async def test_gtfs_urls_build_failed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a schedule URL that can't be downloaded aborts, saying why."""
+    aioclient_mock.head(STATIC_URL, status=HTTPStatus.NOT_FOUND)
+    aioclient_mock.get(STATIC_URL, status=HTTPStatus.NOT_FOUND)
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATIC_URL: STATIC_URL}
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "build_failed"
+    assert not hass.config_entries.async_entries(DOMAIN)
