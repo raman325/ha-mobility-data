@@ -486,8 +486,15 @@ async def test_gtfs_urls_build_failed(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a schedule URL that can't be downloaded aborts, saying why."""
-    aioclient_mock.head(STATIC_URL, status=HTTPStatus.NOT_FOUND)
-    aioclient_mock.get(STATIC_URL, status=HTTPStatus.NOT_FOUND)
+
+    async def not_found(method: str, url: URL, _: Any) -> AiohttpClientMockResponse:
+        # Suspend as a real request does: without a catalog export to parse
+        # first, an immediate 404 would end the build before the flow shows it.
+        await asyncio.sleep(0)
+        return AiohttpClientMockResponse(method, url, status=HTTPStatus.NOT_FOUND)
+
+    aioclient_mock.head(STATIC_URL, side_effect=not_found)
+    aioclient_mock.get(STATIC_URL, side_effect=not_found)
     result = await _start_gtfs_urls(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_STATIC_URL: STATIC_URL}
@@ -495,4 +502,5 @@ async def test_gtfs_urls_build_failed(
     result = await _build(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
+    assert "404" in result["description_placeholders"]["error"]
     assert not hass.config_entries.async_entries(DOMAIN)
