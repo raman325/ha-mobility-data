@@ -246,7 +246,7 @@ async def test_remove_deletes_the_index(
 ) -> None:
     """Test removing a GTFS feed deletes its index and no other.
 
-    Removing a GBFS system or an ignored entry deletes none.
+    Removing a GBFS system deletes none.
     """
     serve_schedule(aioclient_mock, STATIC_URL)
     url_data = {CONF_FEED_TYPE: FeedType.GTFS, CONF_STATIC_URL: STATIC_URL}
