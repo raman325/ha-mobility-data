@@ -246,6 +246,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     """
 
     # The radius a new map circle or tracker circle starts with, in meters.
+    # Every handler sets it.
     default_radius: float
 
     async def async_circle_placed(
@@ -324,8 +325,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             # tracker without a position now is accepted: it may get one later.
             if (state := self.hass.states.get(entity_id)) is None:
                 errors[CONF_ENTITY_ID] = "entity_not_found"
-            if not errors:
-                assert state is not None
+            elif not errors:
                 data = {CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
                 # The radius tells apart circles that follow the same tracker.
                 return await self.async_circle_placed(
@@ -381,7 +381,10 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = location_data(user_input[CONF_LOCATION], self.default_radius)
+            # A circle sent without a radius keeps the one it was shown with.
+            data = location_data(
+                user_input[CONF_LOCATION], current[CONF_LOCATION][CONF_RADIUS]
+            )
             if not radius_is_valid(data[CONF_RADIUS]):
                 errors[CONF_LOCATION] = "invalid_radius"
             else:

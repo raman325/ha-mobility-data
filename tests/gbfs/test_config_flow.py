@@ -951,6 +951,29 @@ async def test_move_location_area(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
+async def test_move_location_area_keeps_its_radius(hass: HomeAssistant) -> None:
+    """Test a spot moved without a radius keeps the area's radius."""
+    entry = await _setup_dockless_with(
+        hass, [_area("area_office", "Office", OFFICE, "40.71000,-74.01000,250")]
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_office")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Office",
+            CONF_LOCATION: {CONF_LATITUDE: 40.72, CONF_LONGITUDE: -74.0},
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert dict(entry.subentries["area_office"].data) == {
+        CONF_LATITUDE: 40.72,
+        CONF_LONGITUDE: -74.0,
+        CONF_RADIUS: OFFICE[CONF_RADIUS],
+    }
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
 @pytest.mark.parametrize("radius", [0, -5, "nan", "inf"])
 async def test_move_location_area_to_bad_radius(
     hass: HomeAssistant, radius: float | str
