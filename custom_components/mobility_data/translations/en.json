@@ -22,6 +22,7 @@
       "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
       "cannot_connect": "Failed to connect",
       "catalog_unreadable": "The Mobility Database catalog couldn't be read. Try again later.",
+      "invalid_api_key": "Enter the key as the producer gave it: letters, digits and symbols, no other characters.",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_radius": "The radius must be greater than 0.",
       "invalid_url": "Enter an http or https URL.",
@@ -35,6 +36,16 @@
       "index": "Indexing the transit schedule. A large one can take a few minutes."
     },
     "step": {
+      "api_key": {
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "The key the producer gave you for its realtime updates."
+        },
+        "description": "The realtime updates of {name} need an API key. How to get one: {url}",
+        "title": "API key"
+      },
       "build": {
         "title": "Adding the transit feed"
       },

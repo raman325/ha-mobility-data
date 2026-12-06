@@ -30,6 +30,7 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
 )
 from homeassistant.const import (
+    CONF_API_KEY,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
@@ -66,7 +67,7 @@ from .const import (
 from .gbfs.const import CONF_SYSTEM_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
-from .gtfs.const import CONF_FEED_ID
+from .gtfs.const import CONF_API_KEY_URL, CONF_FEED_ID, CONF_NEEDS_API_KEY
 from .gtfs.feed import async_open_feed
 from .zones import location_data, radius_is_valid
 
@@ -85,6 +86,14 @@ URL_SCHEMA = probatio.Schema(
     }
 )
 
+API_KEY_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_API_KEY): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        )
+    }
+)
+
 SEARCH_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_LOCATION): LocationSelector(
@@ -92,6 +101,16 @@ SEARCH_SCHEMA = probatio.Schema(
         )
     }
 )
+
+
+def _api_key_valid(api_key: str) -> bool:
+    """Return whether an API key can be sent: printable ASCII, not empty."""
+    return bool(api_key) and api_key.isascii() and api_key.isprintable()
+
+
+def _catalog_page(feed_id: str) -> str:
+    """Return a feed's page in the Mobility Database."""
+    return f"https://mobilitydatabase.org/feeds/{feed_id}"
 
 
 def _escape_markdown(text: str) -> str:
@@ -370,9 +389,34 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_FEED_TYPE: FeedType.GTFS,
                 CONF_FEED_ID: self._discovery_info[CONF_FEED_ID],
             }
+            if self._discovery_info[CONF_NEEDS_API_KEY]:
+                return await self.async_step_api_key()
             return await self.async_step_build()
         return self.async_show_form(
             step_id="discovery_confirm", description_placeholders={"name": title}
+        )
+
+    async def async_step_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the API key the GTFS feed's realtime feeds take."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api_key: str = user_input[CONF_API_KEY].strip()
+            if _api_key_valid(api_key):
+                self._gtfs_data[CONF_API_KEY] = api_key
+                return await self.async_step_build()
+            errors[CONF_API_KEY] = "invalid_api_key"
+        return self.async_show_form(
+            step_id="api_key",
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "name": self._discovery_info[CONF_TITLE],
+                # The catalog's page of the feed lists its realtime feeds.
+                "url": self._discovery_info[CONF_API_KEY_URL]
+                or _catalog_page(self._discovery_info[CONF_FEED_ID]),
+            },
         )
 
     async def async_step_build(

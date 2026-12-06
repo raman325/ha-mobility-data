@@ -15,6 +15,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlowResult
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import (
     EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE,
@@ -24,7 +25,11 @@ from homeassistant.data_entry_flow import (
 
 from custom_components.mobility_data.client import cache_dir
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
-from custom_components.mobility_data.gtfs.const import CONF_FEED_ID
+from custom_components.mobility_data.gtfs.const import (
+    CONF_API_KEY_URL,
+    CONF_FEED_ID,
+    CONF_NEEDS_API_KEY,
+)
 from tests import serve_catalog
 
 from . import LATEST_URL, StreamedResponse, gtfs_zip, start_discovery
@@ -221,3 +226,58 @@ async def test_discovery_ignored_feed_is_offered(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     [entry] = hass.config_entries.async_entries(DOMAIN)
     assert entry.source != SOURCE_IGNORE
+
+
+@pytest.mark.usefixtures("mock_catalog_feed")
+async def test_discovery_asks_for_the_api_key(hass: HomeAssistant) -> None:
+    """Test a feed whose realtime feeds take a key asks for it before the build.
+
+    The form links the producer's page; surrounding whitespace is dropped.
+    """
+    result = await start_discovery(
+        hass,
+        **{
+            CONF_NEEDS_API_KEY: True,
+            CONF_API_KEY_URL: "https://transit.example.com/developers",
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "api_key"
+    assert result["description_placeholders"] == {
+        "name": "Example Transit – Buses",
+        "url": "https://transit.example.com/developers",
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: " secret\n"}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_FEED_TYPE: FeedType.GTFS,
+        CONF_FEED_ID: "mdb-1",
+        CONF_API_KEY: "secret",
+    }
+
+
+async def test_api_key_page_falls_back_to_the_catalog(hass: HomeAssistant) -> None:
+    """Test the form links the feed's catalog page when the producer names none."""
+    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["description_placeholders"]["url"] == (
+        "https://mobilitydatabase.org/feeds/mdb-1"
+    )
+
+
+@pytest.mark.parametrize("api_key", ["   ", "sécret", "sec\tret"])
+async def test_invalid_api_key(hass: HomeAssistant, api_key: str) -> None:
+    """Test a key that is empty or not printable ASCII is refused."""
+    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: api_key}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_API_KEY: "invalid_api_key"}
