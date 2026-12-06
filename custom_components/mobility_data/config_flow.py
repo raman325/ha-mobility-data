@@ -1,15 +1,20 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
+import asyncio
 import logging
 import re
 from typing import Any, override
 
+from aiomobilitydatabase import MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
     Circle,
     FeedParseError,
     GbfsSystemInfo,
     PublicCatalog,
     SourceConnectionError,
+    StaticBuildPhase,
+    StaticBuildProgress,
+    TransitFeedHandle,
 )
 import probatio
 
@@ -60,6 +65,8 @@ from .const import (
 from .gbfs.const import CONF_SYSTEM_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
+from .gtfs.const import CONF_FEED_ID
+from .gtfs.feed import async_open_feed
 from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,6 +107,10 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize the flow."""
         # What the feeds step sent the discovery flow.
         self._discovery_info: DiscoveryInfoType = {}
+        # The data of the GTFS entry being added, and the build of its schedule.
+        self._gtfs_data: dict[str, Any] = {}
+        self._build_task: asyncio.Task[TransitFeedHandle] | None = None
+        self._build_phase = StaticBuildPhase.DOWNLOAD
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
         # The flow's own: its cache holds the parsed export (megabytes) until
         # the catalog is dropped, so it goes with the flow.
@@ -322,12 +333,17 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
     ) -> ConfigFlowResult:
-        """Confirm a system the feeds step picked and checked."""
-        entry = await self.async_set_unique_id(discovery_info[CONF_SYSTEM_ID])
-        # Every discovery here was picked by the user, so a system they ignored
+        """Confirm a feed the feeds step picked (and checked, for GBFS)."""
+        entry = await self.async_set_unique_id(
+            discovery_info[CONF_SYSTEM_ID]
+            if discovery_info[CONF_FEED_TYPE] == FeedType.GBFS
+            else discovery_info[CONF_FEED_ID]
+        )
+        # Every discovery here was picked by the user, so a feed they ignored
         # is offered again, as Home Assistant lets the user step add it.
         if entry is not None and entry.source != SOURCE_IGNORE:
-            # Aborts, reloading an entry in setup retry: the system answered.
+            # Aborts, reloading an entry in setup retry: the GBFS system
+            # answered.
             self._abort_if_unique_id_configured()
         self._discovery_info = discovery_info
         self.context["title_placeholders"] = {"name": discovery_info[CONF_TITLE]}
@@ -336,18 +352,70 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask before adding a discovered system."""
+        """Ask before adding a discovered feed."""
         title: str = self._discovery_info[CONF_TITLE]
         if user_input is not None:
-            return self.async_create_entry(
-                title=title,
-                data={
-                    CONF_FEED_TYPE: FeedType.GBFS,
-                    CONF_URL: self._discovery_info[CONF_URL],
-                },
-            )
+            if self._discovery_info[CONF_FEED_TYPE] == FeedType.GBFS:
+                return self.async_create_entry(
+                    title=title,
+                    data={
+                        CONF_FEED_TYPE: FeedType.GBFS,
+                        CONF_URL: self._discovery_info[CONF_URL],
+                    },
+                )
+            self._gtfs_data = {
+                CONF_FEED_TYPE: FeedType.GTFS,
+                CONF_FEED_ID: self._discovery_info[CONF_FEED_ID],
+            }
+            return await self.async_step_build()
         return self.async_show_form(
             step_id="discovery_confirm", description_placeholders={"name": title}
+        )
+
+    async def async_step_build(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Download and index the GTFS feed's schedule, showing how far it got."""
+        if self._build_task is None:
+            self._build_task = self.hass.async_create_task(
+                async_open_feed(self.hass, self._gtfs_data, self._async_build_progress)
+            )
+        if not self._build_task.done():
+            return self.async_show_progress(
+                step_id="build",
+                progress_action=self._build_phase,
+                progress_task=self._build_task,
+            )
+        return self.async_show_progress_done(next_step_id="build_done")
+
+    @callback
+    def _async_build_progress(self, progress: StaticBuildProgress) -> None:
+        """Show the build's phase, and how far it got when the size is known."""
+        if progress.phase is not self._build_phase:
+            self._build_phase = progress.phase
+            # The frontend reads the flow again, which shows the new phase.
+            self.async_notify_flow_changed()
+        if (fraction := progress.fraction) is not None:
+            self.async_update_progress(fraction)
+
+    async def async_step_build_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add the GTFS feed whose schedule was built, or say why it wasn't."""
+        assert self._build_task is not None
+        try:
+            handle = self._build_task.result()
+        except (MobilityDatabaseError, ValueError) as err:
+            return self.async_abort(
+                reason="build_failed", description_placeholders={"error": str(err)}
+            )
+        except Exception:
+            _LOGGER.exception("Unexpected exception building a GTFS schedule")
+            return self.async_abort(reason="unknown")
+        # Setup opens the index the build left in the cache directory.
+        handle.close()
+        return self.async_create_entry(
+            title=self._discovery_info[CONF_TITLE], data=self._gtfs_data
         )
 
     async def _async_step_gbfs_url(

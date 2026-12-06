@@ -14,7 +14,20 @@ from pytest_homeassistant.test_util.aiohttp import (
 )
 from yarl import URL
 
-from custom_components.mobility_data.const import DOMAIN
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigFlowResult
+from homeassistant.core import HomeAssistant
+
+from custom_components.mobility_data.const import (
+    CONF_FEED_TYPE,
+    CONF_TITLE,
+    DOMAIN,
+    FeedType,
+)
+from custom_components.mobility_data.gtfs.const import (
+    CONF_API_KEY_URL,
+    CONF_FEED_ID,
+    CONF_NEEDS_API_KEY,
+)
 
 # The catalog's hosted copy of mdb-1's latest dataset (feeds_v2.csv).
 LATEST_URL = "https://files.mobilitydatabase.org/mdb-1/latest.zip"
@@ -102,3 +115,19 @@ def serve_schedule(
 
     aioclient_mock.head(url, headers=headers)
     aioclient_mock.get(url, side_effect=respond)
+
+
+async def start_discovery(hass: HomeAssistant, **data: Any) -> ConfigFlowResult:
+    """Start the discovery flow the feeds step starts for mdb-1."""
+    return await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data={
+            CONF_FEED_TYPE: FeedType.GTFS,
+            CONF_FEED_ID: "mdb-1",
+            CONF_TITLE: "Example Transit – Buses",
+            CONF_NEEDS_API_KEY: False,
+            CONF_API_KEY_URL: None,
+            **data,
+        },
+    )

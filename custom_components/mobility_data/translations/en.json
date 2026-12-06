@@ -5,6 +5,7 @@
       "already_configured": "This feed is already added.",
       "already_in_progress": "It's already waiting under **Discovered**, or being added.",
       "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
+      "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
       "cannot_connect": "Failed to connect",
       "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
       "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
@@ -29,7 +30,14 @@
       "nothing_selected": "Pick at least one feed.",
       "unknown": "Unexpected error"
     },
+    "progress": {
+      "download": "Downloading the transit schedule. A large one can take a few minutes.",
+      "index": "Indexing the transit schedule. A large one can take a few minutes."
+    },
     "step": {
+      "build": {
+        "title": "Adding the transit feed"
+      },
       "discovery_confirm": {
         "description": "Do you want to add {name}?"
       },
