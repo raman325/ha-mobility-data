@@ -5,6 +5,7 @@ import io
 from typing import Any
 import zipfile
 
+from google.transit import gtfs_realtime_pb2
 from pytest_homeassistant.common import get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
@@ -19,6 +20,9 @@ from custom_components.mobility_data.const import DOMAIN
 LATEST_URL = "https://files.mobilitydatabase.org/mdb-1/latest.zip"
 # A schedule added by its URL.
 STATIC_URL = "https://transit.example.com/gtfs.zip"
+# The service alerts of mdb-1 (mdb-2 in feeds_v2.csv), which take an API key
+# as the query parameter "key"; also a service alerts URL added by hand.
+ALERTS_URL = "https://transit.example.com/alerts.pb"
 
 
 def gtfs_zip() -> bytes:
@@ -34,6 +38,16 @@ def gtfs_zip() -> bytes:
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, path.read_bytes())
     return buffer.getvalue()
+
+
+def alerts_message(*headers: str) -> bytes:
+    """Return a GTFS Realtime message with an alert of each header."""
+    message = gtfs_realtime_pb2.FeedMessage()
+    message.header.gtfs_realtime_version = "2.0"
+    for index, header in enumerate(headers):
+        entity = message.entity.add(id=f"alert-{index}")
+        entity.alert.header_text.translation.add(text=header)
+    return message.SerializeToString()
 
 
 class StreamedResponse(AiohttpClientMockResponse):
