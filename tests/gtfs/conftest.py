@@ -1,0 +1,45 @@
+"""Fixtures for the GTFS tests."""
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
+from custom_components.mobility_data.gtfs.const import CONF_FEED_ID
+from tests import serve_catalog
+
+from . import LATEST_URL, serve_schedule
+
+
+@pytest.fixture
+def catalog_entry() -> MockConfigEntry:
+    """Return the catalog's mdb-1 feed."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-1"},
+    )
+
+
+@pytest.fixture
+def mock_catalog_feed(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
+    """Serve the catalog and mdb-1's latest dataset, the fixture feed."""
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    return aioclient_mock
+
+
+@pytest.fixture
+async def init_catalog_entry(
+    hass: HomeAssistant,
+    catalog_entry: MockConfigEntry,
+    mock_catalog_feed: AiohttpClientMocker,
+) -> MockConfigEntry:
+    """Set up mdb-1 and wait until its feed opened."""
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return catalog_entry

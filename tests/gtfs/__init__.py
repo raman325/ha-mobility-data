@@ -25,8 +25,11 @@ STATIC_URL = "https://transit.example.com/gtfs.zip"
 ALERTS_URL = "https://transit.example.com/alerts.pb"
 
 
-def gtfs_zip() -> bytes:
-    """Return the GTFS-Flex fixture feed as a zip, the same bytes every run."""
+def gtfs_zip(replace: Mapping[str, str] | None = None) -> bytes:
+    """Return the GTFS-Flex fixture feed as a zip, the same bytes every run.
+
+    ``replace`` maps file names to the contents they get instead.
+    """
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(
@@ -36,7 +39,10 @@ def gtfs_zip() -> bytes:
         ):
             info = zipfile.ZipInfo(path.name, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(info, path.read_bytes())
+            content = (replace or {}).get(path.name)
+            archive.writestr(
+                info, path.read_bytes() if content is None else content.encode()
+            )
     return buffer.getvalue()
 
 

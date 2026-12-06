@@ -4,28 +4,57 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
+from .client import async_create_client
+from .const import CONF_FEED_TYPE, FeedType
 from .gbfs import async_setup_gbfs_entry
+from .gtfs import async_setup_gtfs_entry
+from .gtfs.const import CONF_FEED_ID, CONF_STATIC_FEED_ID
 
-PLATFORMS = [Platform.SENSOR]
+# The platforms with entities of each feed type.
+PLATFORMS: dict[FeedType, list[Platform]] = {
+    FeedType.GBFS: [Platform.SENSOR],
+    FeedType.GTFS: [],
+}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a feed from a config entry."""
-    await async_setup_gbfs_entry(hass, entry)
+    feed_type = FeedType(entry.data[CONF_FEED_TYPE])
+    if feed_type is FeedType.GBFS:
+        await async_setup_gbfs_entry(hass, entry)
+    else:
+        await async_setup_gtfs_entry(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS[feed_type])
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Reload when the entry or its subentries change.
 
     That is a subentry added, removed or reconfigured (an area moved or given
-    another zone) and the system's URL reconfigured. The reload also starts or
-    stops vehicle polling, which only areas need.
+    another zone), a GBFS system's URL reconfigured and a GTFS feed's API key
+    replaced. The reload also starts or stops vehicle polling, which only
+    areas need.
     """
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(
+        entry, PLATFORMS[FeedType(entry.data[CONF_FEED_TYPE])]
+    )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the schedule index of a removed GTFS feed.
+
+    An ignored entry has no data, and a GBFS system has no index.
+    """
+    if entry.data.get(CONF_FEED_TYPE) != FeedType.GTFS:
+        return
+    # A catalog feed's index is named by its id, a URL feed's by the id the
+    # library made from its URL.
+    await async_create_client(hass).purge_cache(
+        entry.data.get(CONF_FEED_ID) or entry.data[CONF_STATIC_FEED_ID]
+    )
