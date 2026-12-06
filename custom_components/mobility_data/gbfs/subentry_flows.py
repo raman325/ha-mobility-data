@@ -30,12 +30,6 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.location import distance
 
-from custom_components.mobility_data.const import (
-    CONF_STATION_ID,
-    DEFAULT_AREA_RADIUS,
-    SUBENTRY_TYPE_STATION,
-    VEHICLE_FILES,
-)
 from custom_components.mobility_data.zones import (
     LOCATION_SCHEMA,
     TRACKER_SCHEMA,
@@ -46,6 +40,12 @@ from custom_components.mobility_data.zones import (
     tracker_unique_id,
 )
 
+from .const import (
+    CONF_STATION_ID,
+    DEFAULT_AREA_RADIUS,
+    SUBENTRY_TYPE_STATION,
+    VEHICLE_FILES,
+)
 from .coordinator import GbfsConfigEntry
 
 

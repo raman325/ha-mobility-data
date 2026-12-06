@@ -21,7 +21,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from custom_components.mobility_data.const import SUBENTRY_TYPE_AREA
+from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
 from custom_components.mobility_data.zones import (
     followed_entity_id,
     location_data,

@@ -45,13 +45,15 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
-    CONF_STATION_ID,
-    CONF_SYSTEM_ID,
     CONF_TITLE,
     DOMAIN,
+    FeedType,
+)
+from custom_components.mobility_data.gbfs.const import (
+    CONF_STATION_ID,
+    CONF_SYSTEM_ID,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
-    FeedType,
 )
 
 from . import (

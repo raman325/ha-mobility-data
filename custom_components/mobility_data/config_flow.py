@@ -55,14 +55,12 @@ from .catalog import GbfsCandidate, async_find_gbfs_feeds
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
-    CONF_SYSTEM_ID,
     CONF_TITLE,
     DEFAULT_SEARCH_RADIUS,
     DOMAIN,
-    SUBENTRY_TYPE_AREA,
-    SUBENTRY_TYPE_STATION,
     FeedType,
 )
+from .gbfs.const import CONF_SYSTEM_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
 from .zones import location_data, radius_is_valid

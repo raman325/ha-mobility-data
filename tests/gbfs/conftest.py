@@ -8,12 +8,10 @@ from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 
-from custom_components.mobility_data.const import (
-    CONF_FEED_TYPE,
+from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
+from custom_components.mobility_data.gbfs.const import (
     CONF_STATION_ID,
-    DOMAIN,
     SUBENTRY_TYPE_STATION,
-    FeedType,
 )
 
 from . import DOCKLESS_URL, STATION_SUBENTRY_ID, V3_URL, mock_feed
