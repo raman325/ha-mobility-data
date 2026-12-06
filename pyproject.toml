@@ -261,5 +261,7 @@ testpaths = ["tests"]
 source = ["custom_components/mobility_data"]
 
 [tool.coverage.report]
+# Home Assistant core's exclusions (.coveragerc).
+exclude_also = ["raise NotImplementedError"]
 fail_under = 100
 show_missing = true

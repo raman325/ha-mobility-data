@@ -7,20 +7,12 @@ from aiomobilitydatabase.feeds import GbfsStation
 import probatio
 
 from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
     ConfigEntryState,
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import (
-    CONF_ENTITY_ID,
-    CONF_LATITUDE,
-    CONF_LOCATION,
-    CONF_LONGITUDE,
-    CONF_NAME,
-    CONF_RADIUS,
-    CONF_ZONE,
-    UnitOfLength,
-)
+from homeassistant.const import UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -31,15 +23,9 @@ from homeassistant.helpers.selector import (
 from homeassistant.util.location import distance
 
 from custom_components.mobility_data.zones import (
-    LOCATION_SCHEMA,
-    TRACKER_SCHEMA,
-    ZONE_SCHEMA,
     CircleKind,
+    CircleSubentryFlow,
     circle_kind,
-    location_data,
-    location_unique_id,
-    radius_is_valid,
-    tracker_unique_id,
 )
 
 from .const import (
@@ -140,8 +126,10 @@ class StationSubentryFlowHandler(ConfigSubentryFlow):
         )
 
 
-class AreaSubentryFlowHandler(ConfigSubentryFlow):
+class AreaSubentryFlowHandler(CircleSubentryFlow):
     """Handle adding an area whose free-floating vehicles are counted."""
+
+    default_radius = DEFAULT_AREA_RADIUS
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -157,145 +145,6 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
             step_id="user", menu_options=["zone", "tracker", "location"]
         )
 
-    async def async_step_zone(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Pick a zone for the area to follow."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            zone_id: str = user_input[CONF_ZONE]
-            # The selector checks the id's form, not that the zone exists.
-            if (state := self.hass.states.get(zone_id)) is None:
-                errors[CONF_ZONE] = "zone_not_found"
-            else:
-                return self.async_create_entry(
-                    title=state.name, data={CONF_ZONE: zone_id}, unique_id=zone_id
-                )
-        return self.async_show_form(
-            step_id="zone", data_schema=ZONE_SCHEMA, errors=errors
-        )
-
-    async def async_step_change_zone(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Point a zone area at another zone, such as after its zone was renamed."""
-        subentry = self._get_reconfigure_subentry()
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            zone_id: str = user_input[CONF_ZONE]
-            if (state := self.hass.states.get(zone_id)) is None:
-                errors[CONF_ZONE] = "zone_not_found"
-            else:
-                # Another area on the zone aborts as already_configured.
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    subentry,
-                    title=state.name,
-                    data={CONF_ZONE: zone_id},
-                    unique_id=zone_id,
-                )
-        return self.async_show_form(
-            step_id="change_zone",
-            data_schema=self.add_suggested_values_to_schema(
-                ZONE_SCHEMA, user_input or subentry.data
-            ),
-            errors=errors,
-        )
-
-    def _tracker_area(
-        self, user_input: dict[str, Any], errors: dict[str, str]
-    ) -> tuple[str, dict[str, Any]] | None:
-        """Return a tracker area's title and data, or None after adding errors."""
-        radius: float = user_input[CONF_RADIUS]
-        if not radius_is_valid(radius):
-            errors[CONF_RADIUS] = "invalid_radius"
-        entity_id: str = user_input[CONF_ENTITY_ID]
-        # The selector checks the id's form, not that the entity exists.
-        if (state := self.hass.states.get(entity_id)) is None:
-            errors[CONF_ENTITY_ID] = "entity_not_found"
-            return None
-        if errors:
-            return None
-        # The radius tells apart areas that follow the same tracker.
-        return (
-            f"{state.name} ({round(radius)} m)",
-            {CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius},
-        )
-
-    async def async_step_tracker(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Pick a person or device tracker for the area to follow, and a radius."""
-        errors: dict[str, str] = {}
-        if user_input is not None and (area := self._tracker_area(user_input, errors)):
-            title, data = area
-            return self.async_create_entry(
-                title=title, data=data, unique_id=tracker_unique_id(data)
-            )
-        return self.async_show_form(
-            step_id="tracker",
-            data_schema=self.add_suggested_values_to_schema(
-                TRACKER_SCHEMA, user_input or {CONF_RADIUS: DEFAULT_AREA_RADIUS}
-            ),
-            errors=errors,
-        )
-
-    async def async_step_change_tracker(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Point a tracker area at another tracker, or change its radius."""
-        subentry = self._get_reconfigure_subentry()
-        errors: dict[str, str] = {}
-        if user_input is not None and (area := self._tracker_area(user_input, errors)):
-            title, data = area
-            # Another area on the same tracker and radius aborts as
-            # already_configured.
-            return self.async_update_and_abort(
-                self._get_entry(),
-                subentry,
-                title=title,
-                data=data,
-                unique_id=tracker_unique_id(data),
-            )
-        return self.async_show_form(
-            step_id="change_tracker",
-            data_schema=self.add_suggested_values_to_schema(
-                TRACKER_SCHEMA, user_input or subentry.data
-            ),
-            errors=errors,
-        )
-
-    async def async_step_location(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Pick a spot on the map and a radius, starting at home."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            data = location_data(user_input[CONF_LOCATION], DEFAULT_AREA_RADIUS)
-            if not radius_is_valid(data[CONF_RADIUS]):
-                errors[CONF_LOCATION] = "invalid_radius"
-            else:
-                return self.async_create_entry(
-                    title=user_input[CONF_NAME],
-                    data=data,
-                    unique_id=location_unique_id(data),
-                )
-        return self.async_show_form(
-            step_id="location",
-            data_schema=self.add_suggested_values_to_schema(
-                LOCATION_SCHEMA,
-                user_input
-                or {
-                    CONF_LOCATION: {
-                        CONF_LATITUDE: self.hass.config.latitude,
-                        CONF_LONGITUDE: self.hass.config.longitude,
-                        CONF_RADIUS: DEFAULT_AREA_RADIUS,
-                    }
-                },
-            ),
-            errors=errors,
-        )
-
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -308,31 +157,20 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow):
             case CircleKind.LOCATION:
                 return await self.async_step_move()
 
-    async def async_step_move(
-        self, user_input: dict[str, Any] | None = None
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
     ) -> SubentryFlowResult:
-        """Ask for the area's new name, spot and radius."""
-        subentry = self._get_reconfigure_subentry()
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            data = location_data(user_input[CONF_LOCATION], DEFAULT_AREA_RADIUS)
-            if not radius_is_valid(data[CONF_RADIUS]):
-                errors[CONF_LOCATION] = "invalid_radius"
-            else:
-                # Moving onto another area aborts as already_configured.
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    subentry,
-                    title=user_input[CONF_NAME],
-                    data=data,
-                    unique_id=location_unique_id(data),
-                )
-        return self.async_show_form(
-            step_id="move",
-            data_schema=self.add_suggested_values_to_schema(
-                LOCATION_SCHEMA,
-                user_input
-                or {CONF_NAME: subentry.title, CONF_LOCATION: dict(subentry.data)},
-            ),
-            errors=errors,
-        )
+        """Add the area, or update the one being reconfigured.
+
+        Moving onto another area's zone, tracker and radius, or circle, aborts
+        as already_configured.
+        """
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                title=title,
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(title=title, data=data, unique_id=unique_id)

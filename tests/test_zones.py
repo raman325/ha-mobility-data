@@ -5,14 +5,23 @@ from typing import Any
 
 from aiomobilitydatabase.feeds import Circle
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
 from homeassistant.components.zone import ZoneEntityStateAttribute
-from homeassistant.config_entries import ConfigSubentry
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    SOURCE_USER,
+    ConfigSubentry,
+    ConfigSubentryDataWithId,
+    SubentryFlowResult,
+)
 from homeassistant.const import (
     CONF_ENTITY_ID,
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
+    CONF_NAME,
     CONF_RADIUS,
     CONF_ZONE,
     STATE_UNAVAILABLE,
@@ -20,10 +29,13 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
 from custom_components.mobility_data.zones import (
     CircleKind,
+    CircleSubentryFlow,
     circle_kind,
     followed_entity_id,
     location_data,
@@ -332,3 +344,140 @@ async def test_legacy_scanner_at_home_without_home_zone(hass: HomeAssistant) -> 
 def test_circle_kind(data: dict[str, Any], kind: CircleKind) -> None:
     """Test how a subentry places its circle is told by the keys its data has."""
     assert circle_kind(_subentry(data)) is kind
+
+
+class _BoardFlow(CircleSubentryFlow):
+    """Places a circle, then goes on to pick a stop in it, as a board's flow does."""
+
+    default_radius = 1000
+
+    def __init__(self) -> None:
+        """Record each placed circle."""
+        self.placed: list[tuple[str, dict[str, Any], str]] = []
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """Record the circle and ask for the next step."""
+        self.placed.append((title, data, unique_id))
+        return self.async_show_form(step_id="stop")
+
+
+def _board_flow(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    subentry_id: str | None = None,
+) -> _BoardFlow:
+    """Return the flow as the subentry flow manager would start it."""
+    flow = _BoardFlow()
+    flow.hass = hass
+    flow.handler = (entry.entry_id, "board")
+    flow.flow_id = "board_flow"
+    flow.context = (
+        {"source": SOURCE_USER}
+        if subentry_id is None
+        else {"source": SOURCE_RECONFIGURE, "subentry_id": subentry_id}
+    )
+    return flow
+
+
+def _entry(hass: HomeAssistant, data: dict[str, Any] | None = None) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        subentries_data=[]
+        if data is None
+        else [
+            ConfigSubentryDataWithId(
+                data=data,
+                subentry_id="board_a",
+                subentry_type="board",
+                title="Board",
+                unique_id="board",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_circle_steps_start_at_the_handlers_radius(hass: HomeAssistant) -> None:
+    """Test a new map or tracker circle starts at the handler's own radius."""
+    flow = _board_flow(hass, _entry(hass))
+    result = await flow.async_step_location()
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == {
+        CONF_LATITUDE: 40.7,
+        CONF_LONGITUDE: -74.0,
+        CONF_RADIUS: 1000,
+    }
+    result = await flow.async_step_tracker()
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_RADIUS) == 1000
+
+
+async def test_placed_circle_continues_to_the_handlers_next_step(
+    hass: HomeAssistant,
+) -> None:
+    """Test each step hands its circle to the handler, which goes on.
+
+    A map circle submitted without a radius gets the handler's.
+    """
+    hass.states.async_set(
+        "zone.work",
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: 40.7,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 500,
+        },
+    )
+    hass.states.async_set("person.alex", "not_home", {})
+    flow = _board_flow(hass, _entry(hass))
+    for result in (
+        await flow.async_step_zone({CONF_ZONE: "zone.work"}),
+        await flow.async_step_tracker(
+            {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
+        ),
+        await flow.async_step_location(
+            {
+                CONF_NAME: "Office",
+                CONF_LOCATION: {CONF_LATITUDE: 40.71, CONF_LONGITUDE: -74.01},
+            }
+        ),
+    ):
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "stop"
+    assert flow.placed == [
+        ("work", {CONF_ZONE: "zone.work"}, "zone.work"),
+        (
+            "alex (300 m)",
+            {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300},
+            "person.alex,300",
+        ),
+        (
+            "Office",
+            {CONF_LATITUDE: 40.71, CONF_LONGITUDE: -74.01, CONF_RADIUS: 1000},
+            "40.71000,-74.01000,1000",
+        ),
+    ]
+
+
+async def test_move_starts_from_the_circle_alone(hass: HomeAssistant) -> None:
+    """Test moving a map circle suggests its spot, not the rest of its data."""
+    entry = _entry(
+        hass,
+        {
+            CONF_LATITUDE: 40.71,
+            CONF_LONGITUDE: -74.01,
+            CONF_RADIUS: 250,
+            "stop_ids": ["S1"],
+        },
+    )
+    flow = _board_flow(hass, entry, "board_a")
+    result = await flow.async_step_move()
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_NAME) == (
+        "Board"
+    )
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == {
+        CONF_LATITUDE: 40.71,
+        CONF_LONGITUDE: -74.01,
+        CONF_RADIUS: 250,
+    }
