@@ -11,6 +11,7 @@
       "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL isn't an http or https URL.",
+      "large_region": "{label} (large region)",
       "no_data": "This system publishes neither stations nor vehicles.",
       "nothing_added": "No picked feed was added to **Discovered**:\n{skipped}",
       "reconfigure_not_supported": "Only bike & scooter share systems can be reconfigured. To change a transit feed, remove it and add it again.",
@@ -55,10 +56,12 @@
       },
       "feeds": {
         "data": {
-          "gbfs_feeds": "Bike & scooter share (GBFS)"
+          "gbfs_feeds": "Bike & scooter share (GBFS)",
+          "gtfs_feeds": "Transit schedules (GTFS)"
         },
         "data_description": {
-          "gbfs_feeds": "Systems renting out bikes, scooters, mopeds or cars."
+          "gbfs_feeds": "Systems renting out bikes, scooters, mopeds or cars.",
+          "gtfs_feeds": "Buses, trains, ferries and other public transport. Adding one downloads its whole schedule, which for a large region can take a few minutes."
         },
         "description": "Each feed you pick is offered under **Discovered** on the integrations page, where you add it.",
         "title": "Pick feeds"

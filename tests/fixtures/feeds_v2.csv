@@ -10,5 +10,6 @@ gbfs-unnamed,gbfs,,US,New York,New York,,,,,,,https://gbfs.example.com/v2/gbfs.j
 gbfs-far,gbfs,,GB,England,London,Faraway Bikes,,,,,,https://gbfs.example.com/far/gbfs.json,0,,,,,51.4,51.6,-0.2,0.1,2026-11-29 02:49:12+00:00,active,,,
 mdb-1,gtfs,,US,New York,New York,Example Transit,True,Buses,,,,https://transit.example.com/gtfs.zip,0,,,https://files.mobilitydatabase.org/mdb-1/latest.zip,,40.6,40.8,-74.1,-73.9,2026-11-19 01:51:44+00:00,active,,,
 mdb-2,gtfs_rt,sa,US,New York,New York,Example Transit,True,Alerts,,,mdb-1,https://transit.example.com/alerts.pb,1,https://transit.example.com/developers,key,,,,,,,,active,,,
+mdb-3,gtfs,,US,New Jersey,,Example Transit,True,Statewide Rail,,,,https://rail.example.com/gtfs.zip,0,,,https://files.mobilitydatabase.org/mdb-3/latest.zip,,39.0,40.75,-75.5,-73.5,2026-11-19 01:51:44+00:00,active,,,
 gbfs-markdown,gbfs,,JP,Tokyo,Tokyo,Bike_Share *Tokyo*,,,,,,https://gbfs.example.com/tokyo/gbfs.json,0,,,,,35.6,35.8,139.6,139.8,2026-11-29 02:49:12+00:00,active,,,
 gbfs-superseded,gbfs,,US,New York,New York,Superseded Bikes,,,,,,https://gbfs.example.com/superseded/gbfs.json,0,,,,,40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,gbfs-example,Replaced by gbfs-example

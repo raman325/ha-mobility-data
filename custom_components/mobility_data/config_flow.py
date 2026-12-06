@@ -1,6 +1,7 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
 import asyncio
+from collections.abc import Callable
 import logging
 import re
 import sqlite3
@@ -56,11 +57,18 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.async_ import gather_with_limited_concurrency
 
-from .catalog import GbfsCandidate, async_find_gbfs_feeds, candidate_labels
+from .catalog import (
+    GbfsCandidate,
+    GtfsCandidate,
+    async_find_gbfs_feeds,
+    async_find_gtfs_feeds,
+    candidate_labels,
+)
 from .client import async_create_client
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
+    CONF_GTFS_FEEDS,
     CONF_TITLE,
     DEFAULT_SEARCH_RADIUS,
     DOMAIN,
@@ -150,6 +158,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self._build_fraction: float | None = None
         self._removed = False
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
+        self._gtfs_candidates: dict[str, GtfsCandidate] = {}
         # The flow's own: its cache holds the parsed export (megabytes) until
         # the catalog is dropped, so it goes with the flow.
         self._catalog: PublicCatalog | None = None
@@ -203,7 +212,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 if self._catalog is None:
                     self._catalog = async_create_client(self.hass).public_catalog
                 try:
-                    candidates = await async_find_gbfs_feeds(self._catalog, circle)
+                    gbfs_candidates = await async_find_gbfs_feeds(self._catalog, circle)
+                    gtfs_candidates = await async_find_gtfs_feeds(self._catalog, circle)
                 except SourceConnectionError:
                     errors["base"] = "cannot_connect"
                 except FeedParseError:
@@ -212,17 +222,28 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     _LOGGER.exception("Unexpected exception searching the catalog")
                     errors["base"] = "unknown"
                 else:
-                    configured = {
+                    entries = self._async_current_entries(include_ignore=False)
+                    configured_urls = {
                         entry.data[CONF_URL]
-                        for entry in self._async_current_entries(include_ignore=False)
+                        for entry in entries
                         if entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS
+                    }
+                    configured_ids = {
+                        entry.unique_id
+                        for entry in entries
+                        if entry.data.get(CONF_FEED_TYPE) == FeedType.GTFS
                     }
                     self._gbfs_candidates = {
                         candidate.feed_id: candidate
-                        for candidate in candidates
-                        if candidate.url not in configured
+                        for candidate in gbfs_candidates
+                        if candidate.url not in configured_urls
                     }
-                    if self._gbfs_candidates:
+                    self._gtfs_candidates = {
+                        candidate.feed_id: candidate
+                        for candidate in gtfs_candidates
+                        if candidate.feed_id not in configured_ids
+                    }
+                    if self._gbfs_candidates or self._gtfs_candidates:
                         return await self.async_step_feeds()
                     errors["base"] = "no_feeds"
         return self.async_show_form(
@@ -248,34 +269,71 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         """Pick the feeds to add."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            # The selector only accepts listed options.
-            picks = [
+            # The selectors only accept listed options.
+            gbfs_picks = [
                 self._gbfs_candidates[feed_id]
                 for feed_id in user_input.get(CONF_GBFS_FEEDS, [])
             ]
-            if picks:
-                return await self._async_discover(picks)
+            gtfs_picks = [
+                self._gtfs_candidates[feed_id]
+                for feed_id in user_input.get(CONF_GTFS_FEEDS, [])
+            ]
+            if gbfs_picks or gtfs_picks:
+                return await self._async_discover(gbfs_picks, gtfs_picks)
             errors["base"] = "nothing_selected"
+        fields = {
+            CONF_GBFS_FEEDS: candidate_labels(self._gbfs_candidates.values()),
+            CONF_GTFS_FEEDS: self._gtfs_labels(await self._async_texts()),
+        }
         return self.async_show_form(
             step_id="feeds",
             data_schema=probatio.Schema(
                 {
-                    probatio.Optional(CONF_GBFS_FEEDS): SelectSelector(
+                    probatio.Optional(field): SelectSelector(
                         SelectSelectorConfig(
                             options=[
                                 SelectOptionDict(value=feed_id, label=label)
-                                for feed_id, label in candidate_labels(
-                                    self._gbfs_candidates.values()
-                                ).items()
+                                for feed_id, label in labels.items()
                             ],
                             multiple=True,
                             mode=SelectSelectorMode.LIST,
                         )
                     )
+                    for field, labels in fields.items()
+                    # A field without options isn't shown.
+                    if labels
                 }
             ),
             errors=errors,
         )
+
+    async def _async_texts(self) -> Callable[[str], str]:
+        """Return a lookup of the flow's abort texts, in the system language.
+
+        A flow can't see the user's profile language; keys missing from the
+        system language fall back to English.
+        """
+        strings = await async_get_translations(
+            self.hass, self.hass.config.language, "config", [DOMAIN]
+        )
+
+        def text(key: str) -> str:
+            return strings.get(f"component.{DOMAIN}.config.abort.{key}", key)
+
+        return text
+
+    def _gtfs_labels(self, text: Callable[[str], str]) -> dict[str, str]:
+        """Label the GTFS candidates, saying which cover a large region."""
+        return {
+            feed_id: (
+                text("large_region").replace("{label}", label)
+                if self._gtfs_candidates[feed_id].large_region
+                else label
+            )
+            for feed_id, label in candidate_labels(
+                self._gtfs_candidates.values()
+            ).items()
+        }
 
     async def _async_check(self, candidate: GbfsCandidate) -> GbfsSystemInfo | str:
         """Read a picked system; why it can't be added if it can't."""
@@ -288,40 +346,40 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             return "unknown"
         return system
 
-    async def _async_discover(self, picks: list[GbfsCandidate]) -> ConfigFlowResult:
-        """Check the picks, then offer each system that passed under Discovered.
+    async def _async_discover(
+        self, gbfs_picks: list[GbfsCandidate], gtfs_picks: list[GtfsCandidate]
+    ) -> ConfigFlowResult:
+        """Check the GBFS picks, then offer each feed that passed under Discovered.
 
-        Only a system whose discovery flow started is counted; every other pick
-        is named with why it isn't offered.
+        GTFS picks aren't checked: that means downloading the schedule. Only a
+        feed whose discovery flow started is counted; every other pick is
+        named with why it isn't offered.
         """
         checked: list[GbfsSystemInfo | str] = await gather_with_limited_concurrency(
-            CHECK_CONCURRENCY, *(self._async_check(candidate) for candidate in picks)
+            CHECK_CONCURRENCY,
+            *(self._async_check(candidate) for candidate in gbfs_picks),
         )
-        # A flow can't see the user's profile language, so the reasons are in
-        # the system language; keys missing from it fall back to English.
-        strings = await async_get_translations(
-            self.hass, self.hass.config.language, "config", [DOMAIN]
-        )
-
-        def reason_text(reason: str) -> str:
-            return strings.get(f"component.{DOMAIN}.config.abort.{reason}", reason)
-
-        labels = {
+        text = await self._async_texts()
+        gbfs_labels = {
             feed_id: _escape_markdown(label)
             for feed_id, label in candidate_labels(
                 self._gbfs_candidates.values()
             ).items()
         }
+        gtfs_labels = {
+            feed_id: _escape_markdown(label)
+            for feed_id, label in self._gtfs_labels(text).items()
+        }
         skipped: list[str] = []
-        # The label of the pick that offered each system.
+        # The label of the pick that offered each GBFS system.
         offered: dict[str, str] = {}
-        for candidate, checked_system in zip(picks, checked, strict=True):
-            label = labels[candidate.feed_id]
+        for candidate, checked_system in zip(gbfs_picks, checked, strict=True):
+            label = gbfs_labels[candidate.feed_id]
             if isinstance(checked_system, str):
-                skipped.append(f"- {label}: {reason_text(checked_system)}")
+                skipped.append(f"- {label}: {text(checked_system)}")
                 continue
             if (other := offered.get(checked_system.system_id)) is not None:
-                same = reason_text("same_system").replace("{other}", other)
+                same = text("same_system").replace("{other}", other)
                 skipped.append(f"- {label}: {same}")
                 continue
             result = await self.hass.config_entries.flow.async_init(
@@ -339,20 +397,38 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             if result["type"] is FlowResultType.FORM:
                 offered[checked_system.system_id] = label
             else:
-                skipped.append(f"- {label}: {reason_text(result['reason'])}")
-        count = str(len(offered))
+                skipped.append(f"- {label}: {text(result['reason'])}")
+        gtfs_offered = 0
+        for gtfs_candidate in gtfs_picks:
+            result = await self.hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": SOURCE_INTEGRATION_DISCOVERY},
+                data={
+                    CONF_FEED_TYPE: FeedType.GTFS,
+                    CONF_FEED_ID: gtfs_candidate.feed_id,
+                    CONF_TITLE: gtfs_candidate.name,
+                    CONF_NEEDS_API_KEY: gtfs_candidate.needs_api_key,
+                    CONF_API_KEY_URL: gtfs_candidate.api_key_url,
+                },
+            )
+            if result["type"] is FlowResultType.FORM:
+                gtfs_offered += 1
+            else:
+                label = gtfs_labels[gtfs_candidate.feed_id]
+                skipped.append(f"- {label}: {text(result['reason'])}")
+        count = len(offered) + gtfs_offered
         lines = "\n".join(skipped)
-        if not offered:
+        if not count:
             return self.async_abort(
                 reason="nothing_added", description_placeholders={"skipped": lines}
             )
         if skipped:
             return self.async_abort(
                 reason="discovered_with_skips",
-                description_placeholders={"count": count, "skipped": lines},
+                description_placeholders={"count": str(count), "skipped": lines},
             )
         return self.async_abort(
-            reason="discovered", description_placeholders={"count": count}
+            reason="discovered", description_placeholders={"count": str(count)}
         )
 
     async def async_step_reconfigure(

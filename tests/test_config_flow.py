@@ -32,9 +32,11 @@ from custom_components.mobility_data.config_flow import MobilityDataConfigFlow
 from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
+    CONF_GTFS_FEEDS,
     DOMAIN,
     FeedType,
 )
+from custom_components.mobility_data.gtfs.const import CONF_FEED_ID
 
 from . import CATALOG_URL, serve_catalog
 from .gbfs import MIRROR_URL, MIXED_URL, V3_URL, mock_feed, serve_edited_feed
@@ -78,13 +80,15 @@ def _shown_location(result: Any) -> Any:
     return get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION)
 
 
-def _gbfs_options(result: Any) -> list[tuple[str, str]]:
+def _options(result: Any, field: str) -> list[tuple[str, str]]:
     selector = next(
-        value
-        for key, value in result["data_schema"].schema.items()
-        if key == CONF_GBFS_FEEDS
+        value for key, value in result["data_schema"].schema.items() if key == field
     )
     return [(option["value"], option["label"]) for option in selector.config["options"]]
+
+
+def _gbfs_options(result: Any) -> list[tuple[str, str]]:
+    return _options(result, CONF_GBFS_FEEDS)
 
 
 def _assert_feeds(result: Any) -> None:
@@ -621,3 +625,108 @@ async def test_reconfigure_non_gbfs_entry_aborts(
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_not_supported"
+
+
+ALL_GTFS_NEAR_HOME = [
+    ("mdb-1", "Example Transit – Buses"),
+    ("mdb-3", "Example Transit – Statewide Rail (large region)"),
+]
+# Inside mdb-3's region only.
+SOUTH_JERSEY = {CONF_LATITUDE: 39.5, CONF_LONGITUDE: -75.0, CONF_RADIUS: 5000}
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_search_lists_gtfs_feeds(hass: HomeAssistant) -> None:
+    """Test transit feeds near home are listed, noting those of a large region."""
+    result = await _search(hass)
+    _assert_feeds(result)
+    assert _options(result, CONF_GTFS_FEEDS) == ALL_GTFS_NEAR_HOME
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_search_shows_only_fields_with_feeds(hass: HomeAssistant) -> None:
+    """Test a kind of feed the search found none of has no field."""
+    result = await _search(hass, SOUTH_JERSEY)
+    _assert_feeds(result)
+    assert list(result["data_schema"].schema) == [CONF_GTFS_FEEDS]
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_search_leaves_out_configured_gtfs_feeds(hass: HomeAssistant) -> None:
+    """Test a transit feed already added isn't listed; an ignored one is."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="mdb-1",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-1"},
+    ).add_to_hass(hass)
+    MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, unique_id="mdb-3").add_to_hass(
+        hass
+    )
+    result = await _search(hass)
+    assert _options(result, CONF_GTFS_FEEDS) == ALL_GTFS_NEAR_HOME[1:]
+
+
+async def _pick_gtfs(hass: HomeAssistant, *feed_ids: str) -> Any:
+    result = await _search(hass)
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_GTFS_FEEDS: list(feed_ids)}
+    )
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_feeds_gtfs_picks_start_discovery_flows(hass: HomeAssistant) -> None:
+    """Test each transit pick is offered under Discovered without a download.
+
+    Confirming one whose realtime feed takes a key asks for it, linking
+    the producer's page.
+    """
+    result = await _pick_gtfs(hass, "mdb-1", "mdb-3")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "discovered"
+    assert result["description_placeholders"] == {"count": "2"}
+    assert _discovery_flows(hass) == [
+        "Example Transit – Buses",
+        "Example Transit – Statewide Rail",
+    ]
+    [flow] = [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["context"]["unique_id"] == "mdb-1"
+    ]
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert result["step_id"] == "api_key"
+    assert result["description_placeholders"]["url"] == (
+        "https://transit.example.com/developers"
+    )
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_feeds_gbfs_and_gtfs_picks(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test bike share and transit picks are offered together."""
+    mock_feed(aioclient_mock, "v3")
+    result = await _search(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_GBFS_FEEDS: ["gbfs-example"], CONF_GTFS_FEEDS: ["mdb-3"]},
+    )
+    assert result["reason"] == "discovered"
+    assert result["description_placeholders"] == {"count": "2"}
+    assert _discovery_flows(hass) == [
+        "Example Bikes",
+        "Example Transit – Statewide Rail",
+    ]
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_feeds_skip_gtfs_feed_already_offered(hass: HomeAssistant) -> None:
+    """Test a transit feed already waiting under Discovered is named as skipped."""
+    await _pick_gtfs(hass, "mdb-3")
+    result = await _pick_gtfs(hass, "mdb-3")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "nothing_added"
+    assert result["description_placeholders"] == {
+        "skipped": "- Example Transit – Statewide Rail (large region): "
+        + ALREADY_IN_PROGRESS
+    }
