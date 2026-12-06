@@ -1,6 +1,7 @@
 """Opening a GTFS feed: its schedule index and its realtime feeds."""
 
 from collections.abc import Callable, Mapping
+import traceback
 from typing import Any
 
 from aiomobilitydatabase.feeds import StaticBuildProgress, TransitFeedHandle
@@ -58,5 +59,19 @@ async def async_open_feed(
             rt_min_interval=RT_MIN_INTERVAL,
             skip_failed_realtime=True,
         )
+    except BaseException as err:
+        # The frames of a failed open hold the parsed export; a caller that
+        # keeps the error (a coordinator's last_exception) mustn't keep it.
+        _clear_frames(err)
+        raise
     finally:
         await client.close()
+
+
+def _clear_frames(err: BaseException | None) -> None:
+    """Drop the local variables of an error's frames, its chain included."""
+    seen: set[int] = set()
+    while err is not None and id(err) not in seen:
+        seen.add(id(err))
+        traceback.clear_frames(err.__traceback__)
+        err = err.__cause__ or err.__context__

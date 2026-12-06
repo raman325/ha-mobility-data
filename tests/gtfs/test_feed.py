@@ -1,5 +1,6 @@
 """Tests for opening GTFS feeds."""
 
+import gc
 from http import HTTPStatus
 
 from aiomobilitydatabase import EntityType
@@ -8,6 +9,7 @@ from aiomobilitydatabase.feeds import (
     StaticBuildPhase,
     StaticBuildProgress,
 )
+from aiomobilitydatabase.feeds._catalog_csv import CatalogRows
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
@@ -19,6 +21,8 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_FEED_ID,
     CONF_SERVICE_ALERTS_URL,
     CONF_STATIC_URL,
+    CONF_TRIP_UPDATES_URL,
+    CONF_VEHICLE_POSITIONS_URL,
 )
 from custom_components.mobility_data.gtfs.feed import async_open_feed
 from tests import serve_catalog
@@ -79,6 +83,51 @@ async def test_open_url_feed(
         handle.close()
 
 
+async def test_open_url_feed_realtime_kinds(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test each realtime URL is opened as the kind of feed the data names."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    trip_updates = "https://transit.example.com/trip-updates.pb"
+    vehicles = "https://transit.example.com/vehicles.pb"
+    handle = await async_open_feed(
+        hass,
+        {
+            CONF_FEED_TYPE: FeedType.GTFS,
+            CONF_STATIC_URL: STATIC_URL,
+            CONF_TRIP_UPDATES_URL: trip_updates,
+            CONF_VEHICLE_POSITIONS_URL: vehicles,
+        },
+    )
+    try:
+        assert {
+            feed.source_info.producer_url: feed.entity_types
+            for feed in handle.rt_feeds
+            if feed.source_info
+        } == {
+            trip_updates: (EntityType.TRIP_UPDATES,),
+            vehicles: (EntityType.VEHICLE_POSITIONS,),
+        }
+    finally:
+        handle.close()
+
+
+async def test_failed_open_keeps_no_catalog(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test an error kept after a failed open doesn't keep the parsed catalog."""
+    serve_catalog(aioclient_mock)
+    aioclient_mock.head(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    aioclient_mock.get(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    try:
+        await async_open_feed(hass, CATALOG_DATA)
+    except SourceConnectionError as err:
+        kept = err
+    gc.collect()
+    assert kept is not None
+    assert not [obj for obj in gc.get_objects() if isinstance(obj, CatalogRows)]
+
+
 async def test_open_reports_progress(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -87,7 +136,7 @@ async def test_open_reports_progress(
     progress: list[StaticBuildProgress] = []
     handle = await async_open_feed(hass, URL_DATA, progress.append)
     handle.close()
-    assert [update.phase for update in progress][0] is StaticBuildPhase.DOWNLOAD
+    assert progress[0].phase is StaticBuildPhase.DOWNLOAD
     assert progress[-1].phase is StaticBuildPhase.INDEX
 
 
@@ -110,7 +159,7 @@ async def test_failed_realtime_feed_is_skipped(
 async def test_realtime_calls_share_a_download(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test realtime calls within 30 seconds of a download share it."""
+    """Test realtime calls soon after a download share it."""
     serve_schedule(aioclient_mock, STATIC_URL)
     aioclient_mock.get(ALERTS_URL, content=alerts_message("Detour"))
     handle = await async_open_feed(hass, URL_DATA)
