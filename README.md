@@ -4,8 +4,9 @@ Shows how many shared bikes, e-bikes, scooters and other vehicles are
 available at docking stations and in areas you choose, for any system that
 publishes a [GBFS](https://gbfs.org) feed.
 
-Only GBFS (shared bikes, scooters, mopeds and cars) works today. Support
-for GTFS (transit schedules) is coming.
+Transit feeds (GTFS) can be added too: the integration downloads and
+indexes their schedules. Their stops, departures, alerts and vehicles come
+in a later release; until then a transit feed has no entities.
 
 ## Install
 
@@ -38,11 +39,28 @@ GBFS)** and choose one of:
 - **Enter a bike or scooter share's GBFS URL**: the system's auto-discovery
   URL, usually ending in `gbfs.json`. A pending offer doesn't stop you from
   adding a system this way.
+- **Enter a transit feed's GTFS URLs**: the schedule (a zip file) and,
+  optionally, its GTFS Realtime trip updates, vehicle positions and service
+  alerts. Use this for a feed that isn't in the catalog. Realtime feeds
+  that need an API key can't be added this way.
 
 A system can be added if it lists docking stations or free-floating
 vehicles. A seasonal system with no stations right now is fine. Systems
 that refuse access (HTTP 401 or 403) can't be added, because the
 integration doesn't support credentials for them.
+
+The search lists transit feeds too, under **Transit schedules (GTFS)**.
+Feeds the catalog marks as inactive, deprecated or replaced, feeds whose
+schedule needs credentials, and ones you already added aren't listed; a
+feed whose bounding box is more than 200 km corner to corner is marked
+"(large region)". Transit picks are offered under **Discovered** without a
+check. When you add one whose realtime feeds need an API key, you're asked
+for it, with a link to the producer's instructions or, when the catalog
+has none, to the feed's catalog page. The key is checked with the producer
+before the feed is added; if the producer refuses it, you're asked again.
+Adding a transit feed downloads and indexes its whole schedule, which for a
+large region can take a few minutes; the dialog shows the progress. If it
+fails, the dialog says why and nothing is added.
 
 ## Change a system's URL
 
@@ -54,6 +72,8 @@ you added are kept, and the system reloads with the new URL.
 
 If the URL starts serving a different system, the entry fails to set up
 and says so. Reconfigure it with the URL its system moved to, or remove it.
+
+Transit feeds can't be reconfigured: remove the feed and add it again.
 
 ## Stations
 
@@ -119,6 +139,12 @@ lifetime lapses, whichever is shorter, so a file that updates less often
 than every minute is fetched less often. Vehicles are fetched only while
 the system has an area. If the vehicles can't be fetched, only the area
 sensors become unavailable.
+
+Transit schedules are kept in `.cache/mobility_data` in your
+configuration directory, which backups leave out. Each is checked for a new
+version once a day and rebuilt only when it changed; removing the feed
+deletes it. If a schedule can't be downloaded when Home Assistant starts,
+the integration tries again every 15 minutes.
 
 ## Credits
 
