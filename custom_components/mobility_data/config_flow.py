@@ -148,7 +148,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add a GBFS system by its auto-discovery URL."""
-        return await self._async_step_url("gbfs_url", user_input, None)
+        return await self._async_step_gbfs_url("gbfs_url", user_input, None)
 
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
@@ -328,7 +328,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Move the system to a new auto-discovery URL."""
         current_url: str = self._get_reconfigure_entry().data[CONF_URL]
-        return await self._async_step_url("reconfigure", user_input, current_url)
+        return await self._async_step_gbfs_url("reconfigure", user_input, current_url)
 
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
@@ -359,7 +359,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"name": self._discovered_title},
         )
 
-    async def _async_step_url(
+    async def _async_step_gbfs_url(
         self, step_id: str, user_input: dict[str, Any] | None, current_url: str | None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
