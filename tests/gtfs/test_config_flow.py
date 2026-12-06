@@ -22,7 +22,12 @@ from pytest_homeassistant.test_util.aiohttp import (
 )
 from yarl import URL
 
-from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_IGNORE,
+    SOURCE_USER,
+    ConfigEntryState,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import (
@@ -55,10 +60,8 @@ from . import (
     start_discovery,
 )
 
-pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
-
-@pytest.mark.usefixtures("mock_catalog_feed")
+@pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
 async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
     """Test a picked feed is confirmed, then its schedule built, then added.
 
@@ -113,6 +116,38 @@ async def _confirm_and_build(hass: HomeAssistant) -> ConfigFlowResult:
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     return await hass.config_entries.flow.async_configure(result["flow_id"])
+
+
+@pytest.mark.usefixtures("mock_catalog_feed")
+async def test_setup_reopens_the_built_schedule(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup opens the schedule the flow built, without downloading it again.
+
+    The dataset's ETag is the same, so the schedule is downloaded once
+    across the flow and the setup.
+    """
+    result = await _confirm_and_build(hass)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    handle = entry.runtime_data.data_or_none
+    assert handle is not None
+    assert [agency.name for agency in handle.agencies] == ["Flex Transit"]
+    downloads = [
+        url
+        for method, url, *_ in aioclient_mock.mock_calls
+        if method.upper() == "GET" and str(url) == LATEST_URL
+    ]
+    assert len(downloads) == 1
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        gc.collect()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    # An index dropped without being closed warns of its open database.
+    assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
 
 
 async def test_discovery_build_failed(
@@ -243,7 +278,7 @@ async def test_discovery_already_configured(
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("mock_catalog_feed")
+@pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
 async def test_discovery_ignored_feed_is_offered(hass: HomeAssistant) -> None:
     """Test a feed the user ignored is offered when picked, and replaces the ignore."""
     MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, unique_id="mdb-1").add_to_hass(
@@ -255,7 +290,7 @@ async def test_discovery_ignored_feed_is_offered(hass: HomeAssistant) -> None:
     assert entry.source != SOURCE_IGNORE
 
 
-@pytest.mark.usefixtures("mock_catalog_feed")
+@pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
 async def test_discovery_asks_for_the_api_key(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -302,7 +337,7 @@ async def test_api_key_page_falls_back_to_the_catalog(hass: HomeAssistant) -> No
     )
 
 
-@pytest.mark.usefixtures("mock_catalog_feed")
+@pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
 async def test_refused_api_key_is_asked_again(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -387,6 +422,7 @@ async def _build(hass: HomeAssistant, result: Any) -> Any:
     return await hass.config_entries.flow.async_configure(result["flow_id"])
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_gtfs_urls_adds_the_feed(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -421,6 +457,7 @@ async def test_gtfs_urls_adds_the_feed(
     assert (cache_dir(hass) / static_feed_id).is_dir()
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_gtfs_urls_title_falls_back_to_the_host(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
