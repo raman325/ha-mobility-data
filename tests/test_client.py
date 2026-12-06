@@ -43,9 +43,11 @@ async def test_client_opens_a_gtfs_schedule(
 ) -> None:
     """Test a client downloads and indexes a schedule into the cache directory."""
     serve_schedule(aioclient_mock, STATIC_URL)
-    handle = await async_create_client(hass).get_transit_feed_from_urls(STATIC_URL)
+    client = async_create_client(hass)
+    handle = await client.get_transit_feed_from_urls(STATIC_URL)
+    await client.close()
     try:
         assert [agency.name for agency in handle.agencies] == ["Flex Transit"]
-        assert (cache_dir(hass) / handle.static_feed_id).is_dir()
+        assert (cache_dir(hass) / handle.static_feed_id / "static.db").is_file()
     finally:
         handle.close()

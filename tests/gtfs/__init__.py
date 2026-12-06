@@ -22,10 +22,14 @@ STATIC_URL = "https://transit.example.com/gtfs.zip"
 
 
 def gtfs_zip() -> bytes:
-    """Return the GTFS-Flex fixture feed as a zip, the same bytes every time."""
+    """Return the GTFS-Flex fixture feed as a zip, the same bytes every run."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(get_fixture_path("gtfs/flex", DOMAIN).iterdir()):
+        for path in sorted(
+            path
+            for path in get_fixture_path("gtfs/flex", DOMAIN).iterdir()
+            if path.suffix == ".txt"
+        ):
             info = zipfile.ZipInfo(path.name, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, path.read_bytes())
