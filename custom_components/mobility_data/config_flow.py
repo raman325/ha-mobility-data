@@ -179,7 +179,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize the flow."""
         # What the feeds step sent the discovery flow.
         self._discovery_info: DiscoveryInfoType = {}
-        # The data of the GTFS entry being added, and the build of its schedule.
+        # The data of the GTFS entry being added or reauthenticated, and the
+        # build of its schedule.
         self._gtfs_data: dict[str, Any] = {}
         self._build_task: asyncio.Task[TransitFeedHandle] | None = None
         # A StaticBuildPhase, or BUILD_CHECK.
@@ -597,8 +598,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             api_key: str = user_input[CONF_API_KEY].strip()
             if _api_key_valid(api_key):
-                # The build reopens the index the entry's setup left, and
-                # checks the key with the producer.
+                # The build reopens the entry's index (or downloads the
+                # schedule again), then checks the key with the producer.
                 self._gtfs_data = {
                     **self._get_reauth_entry().data,
                     CONF_API_KEY: api_key,
@@ -629,16 +630,18 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_ask_api_key_again(
-        self, base: str, error: str | None = None
+        self, base: str, *, error: str | None = None
     ) -> ConfigFlowResult:
-        """Show the API key form again with why the build didn't take the key.
+        """Show the API key form again, with why the build failed.
 
-        The next build reopens the index this one left.
+        Only reauth shows a failure other than a refused key, so only its form
+        takes the error's text.
         """
         self._build_phase = StaticBuildPhase.DOWNLOAD
         self._build_fraction = None
         if self.source == SOURCE_REAUTH:
             return self._async_show_reauth_form({"base": base}, error)
+        assert error is None
         return self._async_show_api_key_form({"base": base})
 
     async def async_step_build(
@@ -693,7 +696,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_build_done(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Add the GTFS feed whose schedule was built, or say why it wasn't."""
+        """Add the GTFS feed, or save its new API key, once its schedule was built."""
         task, self._build_task = self._build_task, None
         assert task is not None
         try:
@@ -705,7 +708,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             # Aborting a reauth flow would drop its prompt while the entry
             # stays broken.
             if self.source == SOURCE_REAUTH:
-                return self._async_ask_api_key_again("build_failed", str(err))
+                return self._async_ask_api_key_again("build_failed", error=str(err))
             return self.async_abort(
                 reason="build_failed", description_placeholders={"error": str(err)}
             )
@@ -739,10 +742,12 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         # succeeded.
         if entry.state is not ConfigEntryState.LOADED:
             return self.async_update_reload_and_abort(entry, data_updates=data_updates)
+        unchanged = entry.data.get(CONF_API_KEY) == api_key
+        result = self.async_update_and_abort(entry, data_updates=data_updates)
         # The update listener reloads only when the data changed.
-        if entry.data.get(CONF_API_KEY) == api_key:
+        if unchanged:
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
-        return self.async_update_and_abort(entry, data_updates=data_updates)
+        return result
 
     @callback
     @override

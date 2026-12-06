@@ -1,5 +1,6 @@
 """Tests for replacing the API key of a GTFS feed."""
 
+import asyncio
 import gc
 from http import HTTPStatus
 from unittest.mock import patch
@@ -96,8 +97,8 @@ async def test_reauth_same_api_key_reloads(
 ) -> None:
     """Test entering the stored key again reloads the feed.
 
-    The producer may have taken it back; the update listener reloads only
-    when the data changed.
+    The producer may accept it again; the update listener reloads only when
+    the data changed.
     """
     aioclient_mock.get(f"{ALERTS_URL}?key=old", content=alerts_message("Detour"))
     coordinator = init_catalog_entry.runtime_data
@@ -199,19 +200,20 @@ async def test_reauth_unexpected_error(
     catalog_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test an unexpected error checking the key is logged and says so.
+    """Test an unexpected error checking the key is logged and says so."""
 
-    The build task starts eagerly and fails at once, so no progress is shown.
-    """
+    async def open_feed(*args: object) -> None:
+        # Fail once the build is under way, as a real one would.
+        await asyncio.sleep(0)
+        raise RuntimeError
+
     catalog_entry.add_to_hass(hass)
     result = await catalog_entry.start_reauth_flow(hass)
     with patch(
         "custom_components.mobility_data.config_flow.async_open_feed",
-        side_effect=RuntimeError,
+        side_effect=open_feed,
     ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_API_KEY: "new"}
-        )
+        result = await _submit(hass, result, "new")
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_api_key"
     assert result["errors"] == {"base": "unknown"}
