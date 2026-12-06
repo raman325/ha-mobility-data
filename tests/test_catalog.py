@@ -3,6 +3,7 @@
 import csv
 import io
 import math
+from typing import Any
 from unittest.mock import AsyncMock
 
 from aiomobilitydatabase import Redirect, SourceInfo
@@ -22,7 +23,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from custom_components.mobility_data.catalog import (
     Box,
     GbfsCandidate,
+    GtfsCandidate,
     async_find_gbfs_feeds,
+    async_find_gtfs_feeds,
     candidate_labels,
     circle_boxes,
 )
@@ -248,3 +251,216 @@ def test_candidate_labels() -> None:
         "s1": "Scooters (s1)",
         "s2": "Scooters (s2)",
     }
+
+
+HOME_CIRCLE = Circle(latitude=40.7, longitude=-74.0, radius_m=5000)
+HOME_BOX = ((40.6, 40.8), (-74.1, -73.9))
+
+
+def _gtfs_row(feed_id: str, box: Box = HOME_BOX, **cells: str) -> dict[str, str]:
+    """Return an export row of an active GTFS feed covering a box."""
+    (south, north), (west, east) = box
+    return {
+        "id": feed_id,
+        "data_type": "gtfs",
+        "provider": "Transit",
+        "name": feed_id.title(),
+        "urls.direct_download": f"https://{feed_id}.example.com/gtfs.zip",
+        "urls.authentication_type": "0",
+        "urls.latest": f"https://files.mobilitydatabase.org/{feed_id}/latest.zip",
+        "location.bounding_box.minimum_latitude": repr(south),
+        "location.bounding_box.maximum_latitude": repr(north),
+        "location.bounding_box.minimum_longitude": repr(west),
+        "location.bounding_box.maximum_longitude": repr(east),
+        "status": "active",
+        **cells,
+    }
+
+
+def _rt_row(feed_id: str, static_id: str, **cells: str) -> dict[str, str]:
+    """Return an export row of a service alerts feed of a GTFS feed."""
+    return {
+        "id": feed_id,
+        "data_type": "gtfs_rt",
+        "entity_type": "sa",
+        "provider": "Transit",
+        "static_reference": static_id,
+        "urls.direct_download": f"https://{feed_id}.example.com/alerts.pb",
+        "urls.authentication_type": "0",
+        **cells,
+    }
+
+
+def _gtfs(feed_id: str, name: str = "", **fields: Any) -> GtfsCandidate:
+    return GtfsCandidate(
+        feed_id=feed_id,
+        name=name or f"Transit – {feed_id.title()}",
+        large_region=fields.get("large_region", False),
+        needs_api_key=fields.get("needs_api_key", False),
+        api_key_url=fields.get("api_key_url"),
+    )
+
+
+async def test_find_gtfs_filters(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test inactive, URL-less, keyed and replaced schedules are left out.
+
+    A feed without a status, and one whose redirect has no target, stay.
+    """
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
+        [
+            _gtfs_row("active"),
+            _gtfs_row("deprecated", status="deprecated"),
+            _gtfs_row("unstated", status=""),
+            _gtfs_row("no_url", **{"urls.direct_download": ""}),
+            _gtfs_row("keyed", **{"urls.authentication_type": "1"}),
+            _gtfs_row("replaced", **{"redirect.id": "active"}),
+            _gtfs_row("unredirected", **{"redirect.comment": "Moved, no target"}),
+        ],
+    )
+    assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
+        _gtfs("active"),
+        _gtfs("unredirected"),
+        _gtfs("unstated"),
+    ]
+
+
+async def test_find_gtfs_names(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed is named by provider and feed name, either alone, else its id."""
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
+        [
+            _gtfs_row("both", provider="Metro", name="Buses"),
+            _gtfs_row("provider", provider="Metro", name=""),
+            _gtfs_row("name", provider="", name="Buses"),
+            _gtfs_row("neither", provider="", name=""),
+        ],
+    )
+    assert [
+        candidate.name
+        for candidate in await async_find_gtfs_feeds(catalog, HOME_CIRCLE)
+    ] == ["Metro – Buses", "Metro", "Buses", "neither"]
+
+
+async def test_find_gtfs_large_regions(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed whose box has a diagonal over 200 km covers a large region."""
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
+        [
+            # About 240 km corner to corner.
+            _gtfs_row("state", ((40.0, 41.5), (-75.0, -73.0))),
+            # About 150 km corner to corner.
+            _gtfs_row("region", ((40.2, 41.2), (-74.6, -73.4))),
+            _gtfs_row("city"),
+        ],
+    )
+    assert {
+        candidate.feed_id: candidate.large_region
+        for candidate in await async_find_gtfs_feeds(catalog, HOME_CIRCLE)
+    } == {"state": True, "region": False, "city": False}
+
+
+async def test_find_gtfs_api_keys(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed needs an API key when a realtime feed of it takes one.
+
+    Its page is the first such feed's that names one. A realtime feed
+    that can't say where a key goes, or that the catalog lists without
+    entity types (never fetched), needs none.
+    """
+    keyed = {
+        "urls.authentication_type": "1",
+        "urls.api_key_parameter_name": "key",
+    }
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
+        [
+            _gtfs_row("free"),
+            _gtfs_row("keyed"),
+            _gtfs_row("header"),
+            _gtfs_row("nameless"),
+            _gtfs_row("typeless"),
+            _rt_row("free-rt", "free"),
+            _rt_row("keyed-rt", "keyed", **keyed),
+            _rt_row(
+                "keyed-rt-2",
+                "keyed",
+                **keyed,
+                **{"urls.authentication_info": "https://keyed.example.com/keys"},
+            ),
+            _rt_row(
+                "header-rt",
+                "header",
+                **{
+                    "urls.authentication_type": "2",
+                    "urls.api_key_parameter_name": "X-Key",
+                },
+            ),
+            _rt_row("nameless-rt", "nameless", **{"urls.authentication_type": "1"}),
+            _rt_row("typeless-rt", "typeless", **keyed, entity_type=""),
+        ],
+    )
+    assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
+        _gtfs("free"),
+        _gtfs("header", needs_api_key=True),
+        _gtfs(
+            "keyed", needs_api_key=True, api_key_url="https://keyed.example.com/keys"
+        ),
+        _gtfs("nameless"),
+        _gtfs("typeless"),
+    ]
+
+
+async def test_find_gtfs_reads_every_page(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a search finds every feed even past the catalog's largest pages."""
+    catalog = _catalog(
+        hass,
+        aioclient_mock,
+        [_gtfs_row(f"feed-{index}") for index in range(2501)]
+        + [_rt_row(f"rt-{index}", f"feed-{index}") for index in range(1000)]
+        + [
+            _rt_row(
+                "rt-last",
+                "feed-2500",
+                **{
+                    "urls.authentication_type": "1",
+                    "urls.api_key_parameter_name": "key",
+                },
+            )
+        ],
+    )
+    found = await async_find_gtfs_feeds(catalog, HOME_CIRCLE)
+    assert len(found) == 2501
+    assert [candidate.feed_id for candidate in found if candidate.needs_api_key] == [
+        "feed-2500"
+    ]
+
+
+async def test_find_gtfs_finds_nothing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a search finding no GTFS feed returns none."""
+    catalog = _catalog(
+        hass, aioclient_mock, [_gtfs_row("far", ((51.4, 51.6), (-0.2, 0.1)))]
+    )
+    assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == []
+
+
+def test_gtfs_candidate_labels() -> None:
+    """Test GTFS feeds are labelled by name, with the feed id where names repeat."""
+    assert candidate_labels(
+        [_gtfs("a", "Metro – Buses"), _gtfs("b", "Metro"), _gtfs("c", "Metro")]
+    ) == {"a": "Metro – Buses", "b": "Metro (b)", "c": "Metro (c)"}
