@@ -103,7 +103,7 @@ async def test_menu(hass: HomeAssistant) -> None:
         DOMAIN, context={"source": SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["search", "gbfs_url"]
+    assert result["menu_options"] == ["search", "gbfs_url", "gtfs_urls"]
 
 
 async def test_search_starts_at_home(hass: HomeAssistant) -> None:

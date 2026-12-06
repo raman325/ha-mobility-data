@@ -76,6 +76,22 @@
         },
         "title": "Add by GBFS URL"
       },
+      "gtfs_urls": {
+        "data": {
+          "service_alerts_url": "Service alerts URL",
+          "static_url": "Schedule URL",
+          "trip_updates_url": "Trip updates URL",
+          "vehicle_positions_url": "Vehicle positions URL"
+        },
+        "data_description": {
+          "service_alerts_url": "Optional. The feed's GTFS Realtime service alerts.",
+          "static_url": "The feed's GTFS schedule, a zip file.",
+          "trip_updates_url": "Optional. The feed's GTFS Realtime trip updates.",
+          "vehicle_positions_url": "Optional. The feed's GTFS Realtime vehicle positions."
+        },
+        "description": "For a feed that isn't in the Mobility Database catalog. A feed whose realtime updates need an API key can't be added this way. Adding a feed downloads its whole schedule.",
+        "title": "Add by GTFS URLs"
+      },
       "reconfigure": {
         "data": {
           "url": "URL"
@@ -98,6 +114,7 @@
       "user": {
         "menu_options": {
           "gbfs_url": "Enter a bike or scooter share's GBFS URL",
+          "gtfs_urls": "Enter a transit feed's GTFS URLs",
           "search": "Find feeds near a location"
         },
         "title": "Add a feed"

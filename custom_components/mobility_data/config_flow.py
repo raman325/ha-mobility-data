@@ -21,6 +21,7 @@ from aiomobilitydatabase.feeds import (
     TransitFeedHandle,
 )
 import probatio
+from yarl import URL
 
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
@@ -64,7 +65,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
-from .client import async_create_client
+from .client import async_create_client, is_http_url
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -77,7 +78,16 @@ from .const import (
 from .gbfs.const import CONF_SYSTEM_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
-from .gtfs.const import CONF_API_KEY_URL, CONF_FEED_ID, CONF_NEEDS_API_KEY
+from .gtfs.const import (
+    CONF_API_KEY_URL,
+    CONF_FEED_ID,
+    CONF_NEEDS_API_KEY,
+    CONF_SERVICE_ALERTS_URL,
+    CONF_STATIC_FEED_ID,
+    CONF_STATIC_URL,
+    CONF_TRIP_UPDATES_URL,
+    CONF_VEHICLE_POSITIONS_URL,
+)
 from .gtfs.feed import async_open_feed
 from .zones import location_data, radius_is_valid
 
@@ -96,6 +106,20 @@ URL_SCHEMA = probatio.Schema(
         probatio.Required(CONF_URL): TextSelector(
             TextSelectorConfig(type=TextSelectorType.URL)
         )
+    }
+)
+
+# The realtime feeds a GTFS feed can be added with, by URL.
+RT_URL_KEYS = (
+    CONF_TRIP_UPDATES_URL,
+    CONF_VEHICLE_POSITIONS_URL,
+    CONF_SERVICE_ALERTS_URL,
+)
+_URL_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
+GTFS_URLS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_STATIC_URL): _URL_SELECTOR,
+        **{probatio.Optional(key): _URL_SELECTOR for key in RT_URL_KEYS},
     }
 )
 
@@ -189,13 +213,42 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask how to find the feed."""
-        return self.async_show_menu(step_id="user", menu_options=["search", "gbfs_url"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["search", "gbfs_url", "gtfs_urls"]
+        )
 
     async def async_step_gbfs_url(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add a GBFS system by its auto-discovery URL."""
         return await self._async_step_gbfs_url("gbfs_url", user_input, None)
+
+    async def async_step_gtfs_urls(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a GTFS feed by the URLs of its schedule and realtime feeds."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            urls: dict[str, str] = {
+                CONF_STATIC_URL: user_input[CONF_STATIC_URL],
+                **{key: url for key in RT_URL_KEYS if (url := user_input.get(key))},
+            }
+            errors = {
+                key: "invalid_url" for key, url in urls.items() if not is_http_url(url)
+            }
+            if not errors:
+                # Before downloading anything.
+                await self.async_set_unique_id(urls[CONF_STATIC_URL])
+                self._abort_if_unique_id_configured()
+                self._gtfs_data = {CONF_FEED_TYPE: FeedType.GTFS, **urls}
+                return await self.async_step_build()
+        return self.async_show_form(
+            step_id="gtfs_urls",
+            data_schema=self.add_suggested_values_to_schema(
+                GTFS_URLS_SCHEMA, user_input
+            ),
+            errors=errors,
+        )
 
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
@@ -592,8 +645,16 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="unknown")
         # Setup opens the index the build left in the cache directory.
         handle.close()
+        if CONF_FEED_ID in self._gtfs_data:
+            return self.async_create_entry(
+                title=self._discovery_info[CONF_TITLE], data=self._gtfs_data
+            )
+        static_url: str = self._gtfs_data[CONF_STATIC_URL]
         return self.async_create_entry(
-            title=self._discovery_info[CONF_TITLE], data=self._gtfs_data
+            title=next((agency.name for agency in handle.agencies if agency.name), None)
+            or URL(static_url).host
+            or static_url,
+            data={**self._gtfs_data, CONF_STATIC_FEED_ID: handle.static_feed_id},
         )
 
     @callback

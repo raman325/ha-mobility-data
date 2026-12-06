@@ -11,14 +11,18 @@ import warnings
 
 from aiomobilitydatabase.feeds.static_index import StaticIndex
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    get_schema_suggested_value,
+)
 from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
 )
 from yarl import URL
 
-from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, ConfigFlowResult
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import (
@@ -33,15 +37,21 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_API_KEY_URL,
     CONF_FEED_ID,
     CONF_NEEDS_API_KEY,
+    CONF_SERVICE_ALERTS_URL,
+    CONF_STATIC_FEED_ID,
+    CONF_STATIC_URL,
+    CONF_TRIP_UPDATES_URL,
 )
 from tests import serve_catalog
 
 from . import (
     ALERTS_URL,
     LATEST_URL,
+    STATIC_URL,
     StreamedResponse,
     alerts_message,
     gtfs_zip,
+    serve_schedule,
     start_discovery,
 )
 
@@ -359,3 +369,105 @@ async def test_invalid_api_key(hass: HomeAssistant, api_key: str) -> None:
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_API_KEY: "invalid_api_key"}
+
+
+async def _start_gtfs_urls(hass: HomeAssistant) -> Any:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "gtfs_urls"}
+    )
+
+
+async def _build(hass: HomeAssistant, result: Any) -> Any:
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done()
+    return await hass.config_entries.flow.async_configure(result["flow_id"])
+
+
+async def test_gtfs_urls_adds_the_feed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed added by URL is built and titled by its agency.
+
+    The entry keeps the URLs given and the id of the schedule's index.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    result = await _start_gtfs_urls(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "gtfs_urls"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_STATIC_URL: STATIC_URL, CONF_SERVICE_ALERTS_URL: ALERTS_URL},
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Flex Transit"
+    assert result["result"].unique_id == STATIC_URL
+    static_feed_id = result["data"][CONF_STATIC_FEED_ID]
+    assert result["data"] == {
+        CONF_FEED_TYPE: FeedType.GTFS,
+        CONF_STATIC_URL: STATIC_URL,
+        CONF_SERVICE_ALERTS_URL: ALERTS_URL,
+        CONF_STATIC_FEED_ID: static_feed_id,
+    }
+    assert (cache_dir(hass) / static_feed_id).is_dir()
+
+
+async def test_gtfs_urls_title_falls_back_to_the_host(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed whose agency has no name is titled by its schedule's host."""
+    serve_schedule(
+        aioclient_mock,
+        STATIC_URL,
+        gtfs_zip(
+            {
+                "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n"
+                "A,,https://flex.example,America/Chicago\n"
+            }
+        ),
+    )
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATIC_URL: STATIC_URL}
+    )
+    result = await _build(hass, result)
+    assert result["title"] == "transit.example.com"
+
+
+async def test_gtfs_urls_invalid(hass: HomeAssistant) -> None:
+    """Test a URL that isn't http or https is refused, keeping what was entered."""
+    result = await _start_gtfs_urls(hass)
+    user_input = {
+        CONF_STATIC_URL: "ftp://transit.example.com/gtfs.zip",
+        CONF_TRIP_UPDATES_URL: "trip updates",
+        CONF_SERVICE_ALERTS_URL: ALERTS_URL,
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        CONF_STATIC_URL: "invalid_url",
+        CONF_TRIP_UPDATES_URL: "invalid_url",
+    }
+    schema = result["data_schema"].schema
+    for key, value in user_input.items():
+        assert get_schema_suggested_value(schema, key) == value
+
+
+async def test_gtfs_urls_already_configured(hass: HomeAssistant) -> None:
+    """Test a schedule URL already added aborts before downloading anything."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=STATIC_URL,
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_STATIC_URL: STATIC_URL},
+    ).add_to_hass(hass)
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATIC_URL: STATIC_URL}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
