@@ -26,6 +26,7 @@ from yarl import URL
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigEntryState,
@@ -583,65 +584,62 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Ask for a new API key: the realtime feeds refused the entry's."""
+        # A feed added by its URLs (or a GBFS system) is never given a key.
+        if CONF_FEED_ID not in entry_data:
+            return self.async_abort(reason="reauth_not_supported")
         return await self.async_step_reauth_api_key()
 
     async def async_step_reauth_api_key(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Replace the GTFS feed's API key, once the producer takes the new one."""
-        entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
             api_key: str = user_input[CONF_API_KEY].strip()
-            if not _api_key_valid(api_key):
-                errors[CONF_API_KEY] = "invalid_api_key"
-            elif error := await self._async_check_api_key(entry, api_key):
-                errors["base"] = error
-            # The update listener, which reloads, only exists once setup
-            # succeeded.
-            elif entry.state is ConfigEntryState.LOADED:
-                return self.async_update_and_abort(
-                    entry, data_updates={CONF_API_KEY: api_key}
-                )
-            else:
-                return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_API_KEY: api_key}
-                )
+            if _api_key_valid(api_key):
+                # The build reopens the index the entry's setup left, and
+                # checks the key with the producer.
+                self._gtfs_data = {
+                    **self._get_reauth_entry().data,
+                    CONF_API_KEY: api_key,
+                }
+                return await self.async_step_build()
+            errors[CONF_API_KEY] = "invalid_api_key"
+        return self._async_show_reauth_form(errors)
+
+    @callback
+    def _async_show_reauth_form(
+        self, errors: dict[str, str], error: str | None = None
+    ) -> ConfigFlowResult:
+        """Show the form asking for a new API key."""
+        entry = self._get_reauth_entry()
+        placeholders = {
+            "name": entry.title,
+            # The catalog's page of the feed lists its realtime feeds.
+            "url": _catalog_page(entry.data[CONF_FEED_ID]),
+        }
+        if error is not None:
+            placeholders["error"] = error
         return self.async_show_form(
             step_id="reauth_api_key",
             data_schema=API_KEY_SCHEMA,
             errors=errors,
-            description_placeholders={
-                "name": entry.title,
-                # The catalog's page of the feed lists its realtime feeds.
-                "url": _catalog_page(entry.data[CONF_FEED_ID]),
-            },
+            description_placeholders=placeholders,
         )
 
-    async def _async_check_api_key(
-        self, entry: ConfigEntry, api_key: str
-    ) -> str | None:
-        """Check the producer takes a new API key; the error to show if not.
+    @callback
+    def _async_ask_api_key_again(
+        self, base: str, error: str | None = None
+    ) -> ConfigFlowResult:
+        """Show the API key form again with why the build didn't take the key.
 
-        Opening the feed reopens the index the entry's setup left.
+        The next build reopens the index this one left.
         """
-        try:
-            handle = await async_open_feed(
-                self.hass, {**entry.data, CONF_API_KEY: api_key}
-            )
-            try:
-                await _async_check_realtime(handle)
-            finally:
-                handle.close()
-        except SourceAuthenticationError:
-            return "invalid_auth"
-        # A disk or index error (a full disk, say) can't open the feed either.
-        except MobilityDatabaseError, ValueError, OSError, sqlite3.Error:
-            return "cannot_connect"
-        except Exception:
-            _LOGGER.exception("Unexpected exception checking a GTFS API key")
-            return "unknown"
-        return None
+        self._build_phase = StaticBuildPhase.DOWNLOAD
+        self._build_fraction = None
+        if self.source == SOURCE_REAUTH:
+            return self._async_show_reauth_form({"base": base}, error)
+        return self._async_show_api_key_form({"base": base})
 
     async def async_step_build(
         self, user_input: dict[str, Any] | None = None
@@ -701,20 +699,25 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             handle = task.result()
         except SourceAuthenticationError:
-            # Ask again; the next build reopens the index this one left.
-            self._build_phase = StaticBuildPhase.DOWNLOAD
-            self._build_fraction = None
-            return self._async_show_api_key_form({"base": "invalid_auth"})
+            return self._async_ask_api_key_again("invalid_auth")
         # A disk or index error (a full disk, say) is a failed build too.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
+            # Aborting a reauth flow would drop its prompt while the entry
+            # stays broken.
+            if self.source == SOURCE_REAUTH:
+                return self._async_ask_api_key_again("build_failed", str(err))
             return self.async_abort(
                 reason="build_failed", description_placeholders={"error": str(err)}
             )
         except Exception:
             _LOGGER.exception("Unexpected exception building a GTFS schedule")
+            if self.source == SOURCE_REAUTH:
+                return self._async_ask_api_key_again("unknown")
             return self.async_abort(reason="unknown")
         # Setup opens the index the build left in the cache directory.
         handle.close()
+        if self.source == SOURCE_REAUTH:
+            return self._async_update_reauth_entry(self._gtfs_data[CONF_API_KEY])
         if CONF_FEED_ID in self._gtfs_data:
             return self.async_create_entry(
                 title=self._discovery_info[CONF_TITLE], data=self._gtfs_data
@@ -726,6 +729,20 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             or static_url,
             data={**self._gtfs_data, CONF_STATIC_FEED_ID: handle.static_feed_id},
         )
+
+    @callback
+    def _async_update_reauth_entry(self, api_key: str) -> ConfigFlowResult:
+        """Save the new API key and reload the entry."""
+        entry = self._get_reauth_entry()
+        data_updates = {CONF_API_KEY: api_key}
+        # The update listener, which reloads, only exists once setup
+        # succeeded.
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_update_reload_and_abort(entry, data_updates=data_updates)
+        # The update listener reloads only when the data changed.
+        if entry.data.get(CONF_API_KEY) == api_key:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_update_and_abort(entry, data_updates=data_updates)
 
     @callback
     @override
