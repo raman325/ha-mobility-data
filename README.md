@@ -24,8 +24,9 @@ GBFS)** and choose one of:
   your home with a 5 km radius). The
   [Mobility Database](https://mobilitydatabase.org) catalog gives each
   system's coverage as a bounding box (a latitude and longitude rectangle),
-  and the integration lists the systems whose box overlaps or lies within
-  the box around your circle.
+  and the integration lists the systems whose box reaches into your circle,
+  nearest first: those covering the circle's center, then the others by
+  how far their box is from it.
   Systems that need credentials, ones the catalog marks as replaced by
   another entry, and ones you already added, aren't listed; when one
   provider runs several systems nearby, each is shown with its catalog ID.

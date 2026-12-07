@@ -119,7 +119,7 @@
           "location": "Location"
         },
         "data_description": {
-          "location": "Feeds in the Mobility Database catalog whose coverage overlaps or lies within the circle are listed."
+          "location": "Feeds in the Mobility Database catalog whose coverage reaches into the circle are listed, nearest first."
         },
         "title": "Find feeds"
       },

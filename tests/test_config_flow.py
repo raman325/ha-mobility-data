@@ -135,6 +135,25 @@ async def test_search_lists_systems_inside_the_circle(hass: HomeAssistant) -> No
 
 
 @pytest.mark.usefixtures("mock_catalog")
+async def test_search_lists_nearest_first(hass: HomeAssistant) -> None:
+    """Test systems are listed nearest first, those covering the center by id.
+
+    The center is inside the coverage of most systems, 2.5 km east of the
+    scooters'.
+    """
+    result = await _search(hass, {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -73.92})
+    _assert_feeds(result)
+    assert _gbfs_options(result) == [
+        ("gbfs-broken", "Broken Bikes"),
+        ("gbfs-example", "Example Bikes"),
+        ("gbfs-mirror", "Example Bikes Mirror"),
+        ("gbfs-unnamed", "gbfs-unnamed"),
+        ("gbfs-scooters", "Example Scooters (gbfs-scooters)"),
+        ("gbfs-scooters-mixed", "Example Scooters (gbfs-scooters-mixed)"),
+    ]
+
+
+@pytest.mark.usefixtures("mock_catalog")
 async def test_search_default_radius(hass: HomeAssistant) -> None:
     """Test a circle without a radius gets the default 5 km one.
 
@@ -254,8 +273,10 @@ async def test_search_unexpected_error(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test an unexpected error is reported and logged, and the flow recovers."""
+    # The library turns any failure of the export into its own errors, so
+    # the unexpected one comes from the search itself.
     with patch(
-        "aiomobilitydatabase.feeds.PublicCatalog.get_gbfs_feeds",
+        "custom_components.mobility_data.config_flow.async_find_gbfs_feeds",
         side_effect=RuntimeError,
     ):
         result = await _search(hass)
