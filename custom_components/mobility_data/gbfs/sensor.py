@@ -27,6 +27,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.zones import (
@@ -336,8 +337,12 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
             return
         self._circle = circle
         self._attr_available = True
+        # Rentable as of now: counts are taken here only, at each poll and
+        # when the area moves. A vehicle whose availability ends between two
+        # polls stays counted until the next one (every minute) recounts.
+        inside = vehicles_in(circle, data.vehicles, dt_util.utcnow())
         self._attr_native_value = self.entity_description.value_fn(
-            circle, vehicles_in(circle, data.vehicles), data.vehicle_types
+            circle, inside, data.vehicle_types
         )
 
     @callback

@@ -432,6 +432,44 @@ async def test_area_counts_vehicles_of_unpublished_types(
     assert hass.states.get("sensor.near_home_e_bikes").state == "1"
 
 
+async def test_area_counts_vehicles_while_available(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a vehicle counts until its availability ends, as of each poll.
+
+    One whose end of availability is unreadable isn't counted: it may be past.
+    """
+    freezer.move_to("2026-11-05T12:00:00Z")
+
+    def add_vehicles(document: dict[str, Any]) -> None:
+        base = {"lat": 40.7, "lon": -74.0, "is_reserved": False, "is_disabled": False}
+        document["data"]["vehicles"] += [
+            {**base, "vehicle_id": "ending", "available_until": "2026-11-05T12:00:30Z"},
+            {**base, "vehicle_id": "ended", "available_until": "2026-11-05T11:00:00Z"},
+            {**base, "vehicle_id": "unreadable", "available_until": "soon"},
+        ]
+
+    await serve_edited_feed(
+        hass, aioclient_mock, {"vehicle_status": add_vehicles}, "v3_dockless"
+    )
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+    )
+    count = "sensor.near_home_vehicles_available"
+    # The fixture's 3, and the vehicle available for another 30 seconds.
+    assert hass.states.get(count).state == "4"
+
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(count).state == "3"
+
+
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
     """Test a zone's occupant count doesn't re-scan, but its attributes do."""

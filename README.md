@@ -128,8 +128,11 @@ Assistant doesn't rename entity IDs when the title changes.
 
 ### What is counted
 
-- Only vehicles reported as not reserved and not disabled. A vehicle whose
-  status the feed leaves out isn't counted.
+- Only vehicles reported as not reserved and not disabled, and not past
+  the time the feed says they're available until. A vehicle whose status
+  the feed leaves out, or whose end of availability can't be read, isn't
+  counted. Counts are taken at each poll, so a vehicle whose availability
+  ends between two polls is counted until the next one.
 - Vehicles parked at a station aren't counted in areas. The station's
   sensors count them.
 - There are no per-vehicle entities: GBFS rotates vehicle IDs after each
