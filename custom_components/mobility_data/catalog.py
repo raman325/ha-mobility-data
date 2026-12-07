@@ -156,8 +156,9 @@ async def async_find_gtfs_feeds(
 
     Left out: feeds whose status is set and not active, feeds the catalog
     redirects to a replacement, and feeds without a hosted copy of their
-    schedule, which is what a catalog feed is built from (never the
-    producer's URL, so whether that needs authentication doesn't matter).
+    schedule that can be fetched, which is what a catalog feed is built from
+    (never the producer's URL, so whether that needs authentication doesn't
+    matter).
     A realtime feed taking an API key doesn't leave out its schedule: the
     key is asked for when it is added. Order as :func:`async_find_gbfs_feeds`.
     """
@@ -166,8 +167,12 @@ async def async_find_gtfs_feeds(
         for feed in await catalog.get_gtfs_feeds_in(circle)
         if feed.status in (None, FeedStatus.ACTIVE)
         and feed.latest_url is not None
+        and feed_url_problem(feed.latest_url) is None
         and not any(redirect.target_id for redirect in feed.redirects)
     ]
+    if not found:
+        # Another read of the export, which can be a request.
+        return []
     keyed = await _async_keyed_rt_feeds(catalog)
     return [
         GtfsCandidate(

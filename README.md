@@ -67,8 +67,9 @@ the entry's ID and title.
 The search lists transit feeds too, under **Transit schedules (GTFS)**.
 Feeds the catalog gives a status other than active (inactive, deprecated,
 development or future), feeds it marks as replaced by another entry, feeds
-it keeps no copy of the latest schedule for (a catalog feed's schedule is
-downloaded from that copy, not from the producer), and ones you already
+it keeps no copy of the latest schedule for, or one at a URL that can't be
+fetched (a catalog feed's schedule is downloaded from that copy, not from
+the producer), and ones you already
 added aren't listed; a feed with no status is listed. A
 feed whose bounding box is more than 200 km corner to corner is marked
 "(large region)". Transit picks are offered under **Discovered** without a

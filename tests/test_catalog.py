@@ -253,6 +253,9 @@ async def test_find_gtfs_filters(catalog_of: CatalogOf) -> None:
             _gtfs_row("deprecated", status="deprecated"),
             _gtfs_row("unstated", status=""),
             _gtfs_row("no_latest", **{"urls.latest": ""}),
+            _gtfs_row(
+                "unfetchable_latest", **{"urls.latest": "ftp://files.example/x.zip"}
+            ),
             _gtfs_row("no_url", **{"urls.direct_download": ""}),
             _gtfs_row("keyed", **{"urls.authentication_type": "1"}),
             _gtfs_row("replaced", **{"redirect.id": "active"}),
@@ -435,10 +438,27 @@ async def test_find_gtfs_export_replaced_mid_search(
     assert found == [_gtfs("gone"), _gtfs("kept")]
 
 
-async def test_find_gtfs_finds_nothing(catalog_of: CatalogOf) -> None:
-    """Test a search finding no GTFS feed returns none."""
-    catalog = catalog_of([_gtfs_row("far", ((51.4, 51.6), (-0.2, 0.1)))])
-    assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == []
+async def test_find_gtfs_finds_nothing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a search finding no GTFS feed returns none, reading the export once.
+
+    No realtime feed is listed for none: each read of an export that can't
+    be kept is a request.
+    """
+    text = io.StringIO()
+    writer = csv.DictWriter(text, HEADER, restval="")
+    writer.writeheader()
+    writer.writerow(_gtfs_row("far", ((51.4, 51.6), (-0.2, 0.1))))
+    aioclient_mock.get(
+        CATALOG_URL, text=text.getvalue(), headers={"Cache-Control": "no-cache"}
+    )
+    client = MobilityFeedsClient(session=async_get_clientsession(hass))
+    try:
+        assert await async_find_gtfs_feeds(client.public_catalog, HOME_CIRCLE) == []
+    finally:
+        await client.close()
+    assert aioclient_mock.call_count == 1
 
 
 def test_gtfs_candidate_labels() -> None:
