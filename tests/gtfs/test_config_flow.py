@@ -46,6 +46,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_STATIC_FEED_ID,
     CONF_STATIC_URL,
     CONF_TRIP_UPDATES_URL,
+    CONF_VEHICLE_POSITIONS_URL,
 )
 from tests import CATALOG_URL, serve_catalog
 
@@ -401,6 +402,41 @@ async def test_refused_api_key_is_asked_again(
     assert result["data"][CONF_API_KEY] == "right"
 
 
+# The fixture feed with its stops left out: only its zone is served.
+ZONE_ONLY = {
+    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\n",
+    "location_groups.txt": "location_group_id,location_group_name\n",
+    "location_group_stops.txt": "location_group_id,stop_id\n",
+    "trips.txt": "route_id,service_id,trip_id,trip_headsign\nZONE,WEEKDAYS,ZONE1,\n",
+    "stop_times.txt": (
+        "trip_id,arrival_time,departure_time,stop_id,location_id,"
+        "location_group_id,start_pickup_drop_off_window,"
+        "end_pickup_drop_off_window,stop_sequence,pickup_type,drop_off_type,"
+        "pickup_booking_rule_id,drop_off_booking_rule_id\n"
+        "ZONE1,,,,TOWN,,09:00:00,17:00:00,1,2,1,DAY_BEFORE,\n"
+    ),
+}
+
+
+async def test_refused_api_key_without_stops_is_asked_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the key is checked for a feed without stops (zone-only Flex) too."""
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, gtfs_zip(ZONE_ONLY))
+    aioclient_mock.get(f"{ALERTS_URL}?key=wrong", status=HTTPStatus.UNAUTHORIZED)
+    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "wrong"}
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "api_key"
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
 @pytest.mark.parametrize("api_key", ["   ", "sécret", "sec\tret"])
 async def test_invalid_api_key(hass: HomeAssistant, api_key: str) -> None:
     """Test a key that is empty or not printable ASCII is refused."""
@@ -487,11 +523,16 @@ async def test_gtfs_urls_title_falls_back_to_the_host(
 
 
 async def test_gtfs_urls_invalid(hass: HomeAssistant) -> None:
-    """Test a URL that isn't http or https is refused, keeping what was entered."""
+    """Test a URL no request can be made to is refused, keeping what was entered.
+
+    That is one that isn't http or https, or whose credentials can't be sent.
+    """
     result = await _start_gtfs_urls(hass)
     user_input = {
         CONF_STATIC_URL: "ftp://transit.example.com/gtfs.zip",
         CONF_TRIP_UPDATES_URL: "trip updates",
+        # Basic auth can't carry a colon in the user-id.
+        CONF_VEHICLE_POSITIONS_URL: "https://us%3Aer:pw@transit.example.com/vp.pb",
         CONF_SERVICE_ALERTS_URL: ALERTS_URL,
     }
     result = await hass.config_entries.flow.async_configure(
@@ -501,6 +542,7 @@ async def test_gtfs_urls_invalid(hass: HomeAssistant) -> None:
     assert result["errors"] == {
         CONF_STATIC_URL: "invalid_url",
         CONF_TRIP_UPDATES_URL: "invalid_url",
+        CONF_VEHICLE_POSITIONS_URL: "invalid_url",
     }
     schema = result["data_schema"].schema
     for key, value in user_input.items():

@@ -2,8 +2,7 @@
 
 from collections.abc import Iterable
 
-from aiomobilitydatabase.feeds import Circle, GbfsVehicle
-from aiomobilitydatabase.feeds.geo import great_circle_m, in_circle
+from aiomobilitydatabase.feeds import Circle, GbfsVehicle, great_circle_m, in_circle
 
 
 def vehicles_in(circle: Circle, vehicles: Iterable[GbfsVehicle]) -> list[GbfsVehicle]:

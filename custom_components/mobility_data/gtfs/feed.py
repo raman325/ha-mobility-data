@@ -1,7 +1,6 @@
 """Opening a GTFS feed: its schedule index and its realtime feeds."""
 
 from collections.abc import Callable, Mapping
-import traceback
 from typing import Any
 
 from aiomobilitydatabase.feeds import StaticBuildProgress, TransitFeedHandle
@@ -38,8 +37,10 @@ async def async_open_feed(
     realtime feed that fails is skipped for that call, and realtime calls
     within ``RT_MIN_INTERVAL`` of a download share it.
     """
-    # A client of its own: closing it drops the parsed catalog export, and the
-    # handle keeps working on Home Assistant's session.
+    # A client of its own: closing it drops the parsed catalog export (which
+    # no error of a failed open holds), and the handle keeps working on Home
+    # Assistant's session. The export's copy in the cache directory makes
+    # the next open a revalidation, not a download.
     client = async_create_client(hass)
     try:
         if CONF_FEED_ID in data:
@@ -59,24 +60,5 @@ async def async_open_feed(
             rt_min_interval=RT_MIN_INTERVAL,
             skip_failed_realtime=True,
         )
-    except BaseException as err:
-        # The frames of a failed open hold the parsed export; a caller that
-        # keeps the error (a coordinator's last_exception) mustn't keep it.
-        _clear_frames(err)
-        raise
     finally:
         await client.close()
-
-
-def _clear_frames(err: BaseException) -> None:
-    """Drop the local variables of an error's frames, and of the errors it holds."""
-    stack: list[BaseException | None] = [err]
-    seen: set[int] = set()
-    while stack:
-        if (current := stack.pop()) is None or id(current) in seen:
-            continue
-        seen.add(id(current))
-        traceback.clear_frames(current.__traceback__)
-        stack += (current.__cause__, current.__context__)
-        if isinstance(current, BaseExceptionGroup):
-            stack += current.exceptions

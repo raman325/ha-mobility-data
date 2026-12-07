@@ -5,12 +5,13 @@ from aiomobilitydatabase.feeds import (
     GbfsSystemInfo,
     SourceAuthenticationError,
     SourceConnectionError,
+    feed_url_problem,
 )
 from yarl import URL
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.mobility_data.client import async_get_client, is_http_url
+from custom_components.mobility_data.client import async_get_client
 
 from .const import STATION_FILE, VEHICLE_FILES
 
@@ -33,7 +34,7 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
     file may be missing), so a broken feed is refused here instead of failing
     setup.
     """
-    if not is_http_url(url):
+    if feed_url_problem(url) is not None:
         raise CannotAddSystem("invalid_url")
     try:
         feed = await async_get_client(hass).get_gbfs_feed_from_url(url)

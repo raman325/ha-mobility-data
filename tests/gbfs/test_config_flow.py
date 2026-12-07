@@ -209,6 +209,13 @@ URL_ERROR_CASES = [
         id="invalid_url",
     ),
     pytest.param(
+        # Basic auth can't carry a colon in the user-id.
+        "https://us%3Aer:pw@gbfs.example.com/gbfs.json",
+        lambda m: None,
+        "invalid_url",
+        id="unsendable_credentials",
+    ),
+    pytest.param(
         V3_URL,
         lambda m: m.get(V3_URL, exc=ClientError()),
         "cannot_connect",

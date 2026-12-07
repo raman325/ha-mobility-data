@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from aiomobilitydatabase.feeds import MobilityFeedsClient
-from yarl import URL
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -23,14 +22,6 @@ def cache_dir(hass: HomeAssistant) -> Path:
     return Path(hass.config.cache_path(DOMAIN))
 
 
-def is_http_url(url: str) -> bool:
-    """Return whether the URL is an http or https URL with a host."""
-    try:
-        return (parsed := URL(url)).scheme in ("http", "https") and bool(parsed.host)
-    except ValueError:
-        return False
-
-
 @callback
 def async_create_client(hass: HomeAssistant) -> MobilityFeedsClient:
     """Return a new client on Home Assistant's session, indexing in the cache.
@@ -47,9 +38,10 @@ def async_create_client(hass: HomeAssistant) -> MobilityFeedsClient:
 def async_get_client(hass: HomeAssistant) -> MobilityFeedsClient:
     """Return the client the GBFS entries and their checks share.
 
-    Not for the public catalog: the client keeps it, and its cache with it,
-    for as long as Home Assistant runs. It needs no closing: it owns neither
-    Home Assistant's session nor a token.
+    It needs no closing: it owns neither Home Assistant's session nor a
+    token. Not for the public catalog: reading the export starts a timer
+    releasing its parse, which only closing the client cancels, so searches
+    and feed opens use a client of their own and close it.
     """
     if (client := hass.data.get(DATA_CLIENT)) is None:
         client = hass.data[DATA_CLIENT] = async_create_client(hass)

@@ -9,7 +9,6 @@ from typing import Any, override
 
 from aiomobilitydatabase import MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
-    ArrivalsQuery,
     Circle,
     FeedParseError,
     GbfsSystemInfo,
@@ -18,6 +17,7 @@ from aiomobilitydatabase.feeds import (
     StaticBuildPhase,
     StaticBuildProgress,
     TransitFeedHandle,
+    feed_url_problem,
 )
 import probatio
 from yarl import URL
@@ -65,7 +65,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
-from .client import async_create_client, is_http_url
+from .client import async_create_client
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -150,20 +150,6 @@ def _catalog_page(feed_id: str) -> str:
     return f"https://mobilitydatabase.org/feeds/gtfs/{feed_id}"
 
 
-async def _async_check_realtime(handle: TransitFeedHandle) -> None:
-    """Read each realtime feed once, raising if the producer refuses the key.
-
-    A departures query for any stop reads every layer; a realtime feed that
-    fails otherwise is skipped. A feed without stops isn't checked.
-    """
-    if stop_ids := [stop.id for stop in handle.stops[:1]]:
-        await handle.get_arrivals(
-            [ArrivalsQuery(stop_ids=stop_ids, limit=1)],
-            with_vehicles=True,
-            with_alerts=True,
-        )
-
-
 def _escape_markdown(text: str) -> str:
     """Backslash-escape the characters Markdown could read as formatting."""
     return _MARKDOWN_SPECIAL.sub(r"\\\1", text)
@@ -237,7 +223,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             }
             errors = {
-                key: "invalid_url" for key, url in urls.items() if not is_http_url(url)
+                key: "invalid_url"
+                for key, url in urls.items()
+                if feed_url_problem(url) is not None
             }
             if not errors:
                 # Before downloading anything.
@@ -673,7 +661,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             self._build_phase = BUILD_CHECK
             self.async_notify_flow_changed()
             try:
-                await _async_check_realtime(handle)
+                # Each realtime feed once, stops or none. Only a refusal of
+                # the key raises; the handle skips any other failure.
+                await handle.refresh_realtime()
             except BaseException:
                 handle.close()
                 raise
