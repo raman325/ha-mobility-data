@@ -47,7 +47,12 @@ GBFS)** and choose one of:
   Basic authentication, with the requests for that URL, and through a
   redirect only while it stays at the URL's address (scheme, host and
   port). They are kept out of the entry's ID and title. Realtime feeds
-  that need an API key can't be added this way.
+  that need an API key can't be added this way. While the feed is added,
+  the schedule is downloaded and each realtime URL is fetched once. If a
+  URL refuses the user name and password in it, nothing is added: you're
+  taken back to the form with that field marked. A realtime URL without
+  credentials that refuses access, or fails otherwise, doesn't stop the
+  feed; it is skipped until it works, and a refusal is logged as a warning.
 
 A system can be added if it lists docking stations or free-floating
 vehicles. A seasonal system with no stations right now is fine. A system
