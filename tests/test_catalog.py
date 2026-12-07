@@ -317,15 +317,18 @@ def _gtfs(feed_id: str, name: str = "", **fields: Any) -> GtfsCandidate:
 
 
 async def test_find_gtfs_filters(catalog_of: CatalogOf) -> None:
-    """Test inactive, URL-less, keyed and replaced schedules are left out.
+    """Test inactive and replaced schedules, and those without a hosted copy, are left out.
 
-    A feed without a status, and one whose redirect has no target, stay.
+    A feed without a status, and one whose redirect has no target, stay. The
+    schedule is built from the catalog's hosted copy, so the producer's URL
+    and whether it needs authentication don't matter.
     """
     catalog = catalog_of(
         [
             _gtfs_row("active"),
             _gtfs_row("deprecated", status="deprecated"),
             _gtfs_row("unstated", status=""),
+            _gtfs_row("no_latest", **{"urls.latest": ""}),
             _gtfs_row("no_url", **{"urls.direct_download": ""}),
             _gtfs_row("keyed", **{"urls.authentication_type": "1"}),
             _gtfs_row("replaced", **{"redirect.id": "active"}),
@@ -334,6 +337,8 @@ async def test_find_gtfs_filters(catalog_of: CatalogOf) -> None:
     )
     assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
         _gtfs("active"),
+        _gtfs("keyed"),
+        _gtfs("no_url"),
         _gtfs("unredirected"),
         _gtfs("unstated"),
     ]
@@ -379,7 +384,8 @@ async def test_find_gtfs_api_keys(catalog_of: CatalogOf) -> None:
 
     Its page is the first such feed's that names a web page. A realtime feed
     that can't say where a key goes, or that the library never fetches
-    (no entity type it knows, or no URL), needs none.
+    (no entity type it knows, no URL, or one the catalog no longer
+    maintains: deprecated or redirected), needs none.
     """
     keyed = {
         "urls.authentication_type": "1",
@@ -394,7 +400,10 @@ async def test_find_gtfs_api_keys(catalog_of: CatalogOf) -> None:
             _gtfs_row("typeless"),
             _gtfs_row("unknown"),
             _gtfs_row("urlless"),
+            _gtfs_row("dead"),
             _rt_row("free-rt", "free"),
+            _rt_row("deprecated-rt", "dead", **keyed, status="deprecated"),
+            _rt_row("replaced-rt", "dead", **keyed, **{"redirect.id": "free-rt"}),
             _rt_row("keyed-rt", "keyed", **keyed),
             _rt_row(
                 "keyed-rt-2",
@@ -423,6 +432,7 @@ async def test_find_gtfs_api_keys(catalog_of: CatalogOf) -> None:
         ],
     )
     assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
+        _gtfs("dead"),
         _gtfs("free"),
         _gtfs("header", needs_api_key=True),
         _gtfs(

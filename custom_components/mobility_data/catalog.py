@@ -13,20 +13,17 @@ from aiomobilitydatabase.feeds import (
     PublicGtfsFeed,
     PublicGtfsRtFeed,
     feed_url_problem,
+    takes_api_key,
 )
 
 from homeassistant.util.location import distance
 
 # Kilometers per degree of latitude, and of longitude at the equator.
 KM_PER_DEGREE = 111.32
-# The catalog's largest page of GTFS feeds, and of GTFS Realtime feeds.
+# The catalog's largest page of GTFS feeds.
 GTFS_PAGE_SIZE = 2500
-GTFS_RT_PAGE_SIZE = 1000
 # A GTFS feed whose box has a longer diagonal covers a large region, in meters.
 LARGE_REGION_M = 200_000
-# The catalog's authentication types that take an API key: as a query
-# parameter, as a header.
-API_KEY_AUTHENTICATION_TYPES = (1, 2)
 
 type Box = tuple[tuple[float, float], tuple[float, float]]
 
@@ -189,48 +186,18 @@ def _is_large_region(box: BoundingBox | None) -> bool:
     )
 
 
-def _takes_api_key(feed: PublicGtfsRtFeed) -> bool:
-    """Return whether the library sends an API key to a realtime feed.
-
-    It fetches a feed only for an entity type it knows and only from its
-    URL, and sends the key only where the feed says it goes.
-    """
-    source_info = feed.source_info
-    return (
-        bool(feed.entity_types)
-        and bool(source_info.producer_url)
-        and source_info.authentication_type in API_KEY_AUTHENTICATION_TYPES
-        and bool(source_info.api_key_parameter_name)
-    )
-
-
-async def _async_keyed_rt_feeds(
-    catalog: PublicCatalog,
-) -> dict[str, list[PublicGtfsRtFeed]]:
-    """Return the realtime feeds taking an API key, by the GTFS feeds they serve."""
-    keyed: dict[str, list[PublicGtfsRtFeed]] = {}
-    offset = 0
-    while True:
-        page = await catalog.get_gtfs_rt_feeds(limit=GTFS_RT_PAGE_SIZE, offset=offset)
-        for feed in page:
-            if _takes_api_key(feed):
-                for feed_id in feed.feed_references:
-                    keyed.setdefault(feed_id, []).append(feed)
-        if len(page) < GTFS_RT_PAGE_SIZE:
-            return keyed
-        offset += len(page)
-
-
 async def async_find_gtfs_feeds(
     catalog: PublicCatalog, circle: Circle
 ) -> list[GtfsCandidate]:
     """Return the catalog's GTFS feeds whose box overlaps or lies within the circle's.
 
-    Left out: feeds whose status is set and not active, feeds without a
-    producer URL, feeds whose schedule needs authentication, and feeds the
-    catalog redirects to a replacement. A realtime feed taking an API key
-    doesn't leave out its schedule: the key is asked for when it is added.
-    Order as :func:`async_feeds_in_circle`.
+    Left out: feeds whose status is set and not active, feeds the catalog
+    redirects to a replacement, and feeds without a hosted copy of their
+    schedule, which is what a catalog feed is built from (never the
+    producer's URL, so whether that needs authentication doesn't matter).
+    A realtime feed taking an API key doesn't leave out its schedule: the
+    key is asked for when it is added. Order as
+    :func:`async_feeds_in_circle`.
     """
 
     async def query(box: Box, method: BoundingFilterMethod) -> list[PublicGtfsFeed]:
@@ -252,23 +219,29 @@ async def async_find_gtfs_feeds(
         feed
         for feed in await async_feeds_in_circle(circle, query)
         if feed.status in (None, FeedStatus.ACTIVE)
-        and feed.source_info.producer_url is not None
-        and feed.source_info.authentication_type in (None, 0)
+        and feed.latest_url is not None
         and not any(redirect.target_id for redirect in feed.redirects)
     ]
-    if not found:
-        return []
-    keyed = await _async_keyed_rt_feeds(catalog)
+    # The realtime feeds the feed's handle would send a key to: live ones
+    # that say where the key goes.
+    keyed: dict[str, list[PublicGtfsRtFeed]] = {
+        feed.id: [
+            rt_feed
+            for rt_feed in await catalog.get_gtfs_feed_gtfs_rt_feeds(feed.id)
+            if takes_api_key(rt_feed)
+        ]
+        for feed in found
+    }
     return [
         GtfsCandidate(
             feed_id=feed.id,
             name=_gtfs_name(feed),
             large_region=_is_large_region(feed.bounding_box),
-            needs_api_key=feed.id in keyed,
+            needs_api_key=bool(keyed[feed.id]),
             api_key_url=next(
                 (
                     url
-                    for rt_feed in keyed.get(feed.id, ())
+                    for rt_feed in keyed[feed.id]
                     if (url := rt_feed.source_info.authentication_info_url)
                     and feed_url_problem(url) is None
                 ),
