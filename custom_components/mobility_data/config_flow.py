@@ -88,7 +88,7 @@ from .gtfs.const import (
     CONF_TRIP_UPDATES_URL,
     CONF_VEHICLE_POSITIONS_URL,
 )
-from .gtfs.feed import async_open_feed
+from .gtfs.feed import async_open_feed, failure_text
 from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
@@ -710,9 +710,12 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             # Aborting a reauth flow would drop its prompt while the entry
             # stays broken.
             if self.source == SOURCE_REAUTH:
-                return self._async_ask_api_key_again("build_failed", error=str(err))
+                return self._async_ask_api_key_again(
+                    "build_failed", error=failure_text(err)
+                )
             return self.async_abort(
-                reason="build_failed", description_placeholders={"error": str(err)}
+                reason="build_failed",
+                description_placeholders={"error": failure_text(err)},
             )
         except Exception:
             _LOGGER.exception("Unexpected exception building a GTFS schedule")

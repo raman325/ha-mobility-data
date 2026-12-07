@@ -1,5 +1,6 @@
 """Tests for setting up the GBFS integration."""
 
+from http import HTTPStatus
 import logging
 from types import MappingProxyType
 
@@ -9,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryDataWithId,
@@ -57,6 +59,32 @@ async def test_setup_retry(
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param(V3_URL, id="discovery"),
+        pytest.param(f"{BASE_URL}/v3/station_status.json", id="first_refresh"),
+    ],
+)
+async def test_setup_refused_retries_without_reauth(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    url: str,
+) -> None:
+    """Test a refused system (401/403) retries setup and asks for nothing.
+
+    A GBFS entry takes no credentials, so a reauth couldn't help; the
+    refusal can be passing.
+    """
+    aioclient_mock.get(url, status=HTTPStatus.FORBIDDEN)
+    mock_feed(aioclient_mock, "v3")
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
 
 
 @pytest.mark.usefixtures("mock_v3_feed")

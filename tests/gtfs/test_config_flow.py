@@ -599,15 +599,30 @@ async def test_discovery_refused_download_is_a_failed_build(
     result = await _confirm_and_build(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
-    assert "403" in result["description_placeholders"]["error"]
+    assert result["description_placeholders"]["error"] == (
+        f"{refused} refused the download (403)"
+    )
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
 @pytest.mark.parametrize(
-    "static_url", [STATIC_URL, "https://rider:secret@transit.example.com/gtfs.zip"]
+    ("static_url", "error"),
+    [
+        pytest.param(
+            STATIC_URL, f"{STATIC_URL} refused the download (401)", id="no_credentials"
+        ),
+        pytest.param(
+            "https://rider:secret@transit.example.com/gtfs.zip",
+            f"{STATIC_URL} refused the credentials in the feed's URL (401)",
+            id="credentials",
+        ),
+    ],
 )
 async def test_gtfs_urls_refused_download_is_a_failed_build(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, static_url: str
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    static_url: str,
+    error: str,
 ) -> None:
     """Test a refused schedule URL aborts, whether or not it carries credentials.
 
@@ -622,5 +637,5 @@ async def test_gtfs_urls_refused_download_is_a_failed_build(
     result = await _build(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
-    assert "401" in result["description_placeholders"]["error"]
+    assert result["description_placeholders"]["error"] == error
     assert not hass.config_entries.async_entries(DOMAIN)

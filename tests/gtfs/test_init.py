@@ -11,8 +11,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_URL
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -25,7 +25,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_STATIC_URL,
 )
 from custom_components.mobility_data.gtfs.feed import async_open_feed
-from tests import serve_catalog
+from tests import CATALOG_URL, serve_catalog
 
 from . import LATEST_URL, STATIC_URL, StreamedResponse, gtfs_zip, serve_schedule
 
@@ -276,3 +276,107 @@ async def test_remove_deletes_the_index(
 
     await hass.config_entries.async_remove(url_entry.entry_id)
     assert not url_index.exists()
+
+
+def _reauth_flows(hass: HomeAssistant, entry: MockConfigEntry) -> list[Any]:
+    return list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param(LATEST_URL, id="schedule"),
+        pytest.param(CATALOG_URL, id="export"),
+    ],
+)
+async def test_refused_catalog_download_is_no_reauth(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, refused: str
+) -> None:
+    """Test a refused schedule or export fails the update without asking for a key.
+
+    Neither download carries the entry's API key, which only its realtime
+    feeds take, so a new key couldn't help.
+    """
+    if refused == LATEST_URL:
+        serve_catalog(aioclient_mock)
+    aioclient_mock.head(refused, status=HTTPStatus.FORBIDDEN)
+    aioclient_mock.get(refused, status=HTTPStatus.FORBIDDEN)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-1", CONF_API_KEY: "k"},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data
+    assert entry.state is ConfigEntryState.LOADED
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert str(coordinator.last_exception) == (
+        f"Error updating the GTFS schedule: {refused} refused the download (403)"
+    )
+    assert not _reauth_flows(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("static_url", "reason"),
+    [
+        pytest.param(STATIC_URL, "refused the download", id="no_credentials"),
+        pytest.param(
+            "https://rider:secret@transit.example.com/gtfs.zip",
+            "refused the credentials in the feed's URL",
+            id="credentials",
+        ),
+    ],
+)
+async def test_refused_url_schedule_is_no_reauth(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    static_url: str,
+    reason: str,
+) -> None:
+    """Test a refused schedule URL fails the update; a URL entry has no reauth.
+
+    The message names the URL without its credentials.
+    """
+    aioclient_mock.head(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
+    aioclient_mock.get(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Flex Transit",
+        unique_id=STATIC_URL,
+        data={
+            CONF_FEED_TYPE: FeedType.GTFS,
+            CONF_STATIC_URL: static_url,
+            CONF_STATIC_FEED_ID: "static-1",
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data
+    assert entry.state is ConfigEntryState.LOADED
+    assert str(coordinator.last_exception) == (
+        f"Error updating the GTFS schedule: {STATIC_URL} {reason} (401)"
+    )
+    assert not _reauth_flows(hass, entry)
+
+
+async def test_refused_schedule_check_keeps_the_schedule(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    init_catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a daily check the host refuses fails, keeping the schedule, no reauth."""
+    coordinator = init_catalog_entry.runtime_data
+    aioclient_mock.clear_requests()
+    aioclient_mock.head(LATEST_URL, status=HTTPStatus.FORBIDDEN)
+    aioclient_mock.get(LATEST_URL, status=HTTPStatus.FORBIDDEN)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert str(coordinator.last_exception) == (
+        f"Error updating the GTFS schedule: {LATEST_URL} refused the download (403)"
+    )
+    assert await coordinator.data.get_routes_serving("S1")
+    assert not _reauth_flows(hass, init_catalog_entry)
