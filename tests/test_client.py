@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.core import HomeAssistant
@@ -11,6 +12,7 @@ from custom_components.mobility_data.client import (
     async_create_client,
     async_get_client,
     cache_dir,
+    url_without_credentials,
 )
 
 from .gtfs import STATIC_URL, serve_schedule
@@ -51,3 +53,19 @@ async def test_client_opens_a_gtfs_schedule(
         assert (cache_dir(hass) / handle.static_feed_id / "static.db").is_file()
     finally:
         handle.close()
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://rider:secret@h.example/a?b#c", "https://h.example/a?b#c"),
+        ("https://rider@H.EXAMPLE:443", "https://H.EXAMPLE:443"),
+        ("https://a@b:c@h.example?d", "https://h.example?d"),
+        ("https://h.example/a@b?c@d#e@f", "https://h.example/a@b?c@d#e@f"),
+        ("https://h.example/gtfs.zip", "https://h.example/gtfs.zip"),
+    ],
+    ids=["path", "no_path", "at_in_userinfo", "at_after_host", "none"],
+)
+def test_url_without_credentials(url: str, shown: str) -> None:
+    """Test only a URL's credentials go, leaving the rest as entered."""
+    assert url_without_credentials(url) == shown

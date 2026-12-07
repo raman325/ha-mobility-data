@@ -522,6 +522,63 @@ async def test_gtfs_urls_title_falls_back_to_the_host(
     assert result["title"] == "transit.example.com"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_gtfs_urls_credentials_stay_out_of_the_id_and_title(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test credentials in the URLs are kept and sent, but not in the ID or title.
+
+    The schedule's agency has no name, so the title is the URL's host.
+    """
+    serve_schedule(
+        aioclient_mock,
+        STATIC_URL,
+        gtfs_zip(
+            {
+                "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n"
+                "A,,https://flex.example,America/Chicago\n"
+            }
+        ),
+    )
+    static_url = "https://rider:secret@transit.example.com/gtfs.zip"
+    alerts_url = "https://rider:secret@transit.example.com/alerts.pb"
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_STATIC_URL: static_url, CONF_SERVICE_ALERTS_URL: alerts_url},
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "transit.example.com"
+    assert result["result"].unique_id == STATIC_URL
+    assert result["data"][CONF_STATIC_URL] == static_url
+    assert result["data"][CONF_SERVICE_ALERTS_URL] == alerts_url
+
+
+@pytest.mark.parametrize(
+    "configured",
+    [STATIC_URL, "https://other:password@transit.example.com/gtfs.zip"],
+    ids=["without_credentials", "other_credentials"],
+)
+async def test_gtfs_urls_already_configured_with_other_credentials(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, configured: str
+) -> None:
+    """Test a schedule URL differing only by its credentials is the same feed."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=STATIC_URL,
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_STATIC_URL: configured},
+    ).add_to_hass(hass)
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_STATIC_URL: "https://rider:secret@transit.example.com/gtfs.zip"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert aioclient_mock.call_count == 0
+
+
 async def test_gtfs_urls_invalid(hass: HomeAssistant) -> None:
     """Test a URL no request can be made to is refused, keeping what was entered.
 

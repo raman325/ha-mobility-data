@@ -91,12 +91,18 @@ async def test_setup_refused_retries_without_reauth(
 async def test_setup_fails_when_the_url_serves_another_system(
     hass: HomeAssistant,
 ) -> None:
-    """Test an entry whose URL now serves a different system fails to set up."""
+    """Test an entry whose URL now serves a different system fails to set up.
+
+    The reason names the URL without the credentials it carries.
+    """
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Other Bikes",
         unique_id="other_bikes",
-        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL.replace("https://", "https://rider:secret@"),
+        },
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)

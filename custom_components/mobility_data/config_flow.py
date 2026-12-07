@@ -65,7 +65,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
-from .client import async_create_client
+from .client import async_create_client, url_without_credentials
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -228,8 +228,12 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 if feed_url_problem(url) is not None
             }
             if not errors:
-                # Before downloading anything.
-                await self.async_set_unique_id(urls[CONF_STATIC_URL])
+                # Before downloading anything. Credentials in the URL are kept
+                # and sent, but stay out of the ID: the same schedule with
+                # other credentials is the same feed.
+                await self.async_set_unique_id(
+                    url_without_credentials(urls[CONF_STATIC_URL])
+                )
                 self._abort_if_unique_id_configured()
                 self._gtfs_data = {CONF_FEED_TYPE: FeedType.GTFS, **urls}
                 return await self.async_step_build()
@@ -734,7 +738,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=next((agency.name for agency in handle.agencies if agency.name), None)
             or URL(static_url).host
-            or static_url,
+            or url_without_credentials(static_url),
             data={**self._gtfs_data, CONF_STATIC_FEED_ID: handle.static_feed_id},
         )
 

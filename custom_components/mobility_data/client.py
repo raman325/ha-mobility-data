@@ -22,6 +22,25 @@ def cache_dir(hass: HomeAssistant) -> Path:
     return Path(hass.config.cache_path(DOMAIN))
 
 
+def url_without_credentials(url: str) -> str:
+    """Return a URL without the user and password it carries, else as given.
+
+    For what a URL may be shown or identified by. Only the credentials and
+    their ``@`` go, so it is the URL entered without them, character for
+    character. The authority ends at the first ``/``, ``?`` or ``#``, and
+    the host follows its last ``@``, as an http(s) URL is parsed.
+    """
+    scheme, separator, rest = url.partition("://")
+    end = min(
+        (index for char in "/?#" if (index := rest.find(char)) != -1),
+        default=len(rest),
+    )
+    authority = rest[:end]
+    if "@" not in authority:
+        return url
+    return f"{scheme}{separator}{authority.rpartition('@')[2]}{rest[end:]}"
+
+
 @callback
 def async_create_client(hass: HomeAssistant) -> MobilityFeedsClient:
     """Return a new client on Home Assistant's session, indexing in the cache.

@@ -6,7 +6,10 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
-from custom_components.mobility_data.client import async_get_client
+from custom_components.mobility_data.client import (
+    async_get_client,
+    url_without_credentials,
+)
 from custom_components.mobility_data.const import DOMAIN
 
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
@@ -24,7 +27,8 @@ async def async_setup_gbfs_entry(hass: HomeAssistant, entry: GbfsConfigEntry) ->
             translation_domain=DOMAIN,
             translation_key="system_changed",
             translation_placeholders={
-                "url": entry.data[CONF_URL],
+                # Shown and logged: without the credentials it may carry.
+                "url": url_without_credentials(entry.data[CONF_URL]),
                 "system_id": system.system_id,
                 "expected_system_id": str(entry.unique_id),
             },
