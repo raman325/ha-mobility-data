@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
 
-from aiohttp import ClientError
+from aiohttp import ClientError, encode_basic_auth
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -105,6 +105,31 @@ async def test_user_flow_strips_whitespace(hass: HomeAssistant) -> None:
     assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_sends_the_credentials_to_every_file(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a URL's credentials go, as Basic auth, to each file it is read by.
+
+    The entry keeps the URL as entered.
+    """
+    mock_feed(aioclient_mock, "v3")
+    url = V3_URL.replace("https://", "https://rider:s%40cret@")
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: url}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url}
+    assert {
+        (sent.path, headers["Authorization"])
+        for _, sent, _, headers in aioclient_mock.mock_calls
+    } == {
+        (f"/v3/{name}.json", encode_basic_auth("rider", "s@cret"))
+        for name in ("gbfs", "system_information", "station_information")
+    } | {("/v3/station_status.json", encode_basic_auth("rider", "s@cret"))}
+
+
 @pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
 async def test_user_flow_dockless(hass: HomeAssistant) -> None:
     """Test a system with only free-floating vehicles can be added."""
@@ -195,6 +220,8 @@ def _serve_empty(aioclient_mock: AiohttpClientMocker) -> None:
     )
 
 
+SYSTEM_INFORMATION_URL = f"{BASE_URL}/v3/system_information.json"
+
 URL_ERROR_CASES = [
     pytest.param(
         "http://[::1",
@@ -251,6 +278,44 @@ URL_ERROR_CASES = [
         lambda m: m.get(V3_URL, status=HTTPStatus.FORBIDDEN),
         "credentials_refused",
         id="credentials_forbidden",
+    ),
+    pytest.param(
+        # A file gbfs.json lists, at its origin, refusing them.
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: (
+            m.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED),
+            mock_feed(m, "v3"),
+        ),
+        "credentials_refused",
+        id="credentials_refused_by_a_listed_file",
+    ),
+    pytest.param(
+        # The mirror's gbfs.json lists files at another origin, which the
+        # credentials of the mirror's URL don't go to.
+        MIRROR_URL.replace("https://", "https://user:secret@"),
+        lambda m: (
+            m.get(MIRROR_URL, text=load_fixture("gbfs/v3/gbfs.json", DOMAIN)),
+            m.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED),
+        ),
+        "credentials_not_sent",
+        id="refused_at_another_origin",
+    ),
+    pytest.param(
+        # Nor through a redirect to another origin.
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: (
+            m.get(
+                V3_URL,
+                status=HTTPStatus.FOUND,
+                headers={"Location": "https://cdn.example.com/v3/gbfs.json"},
+            ),
+            m.get(
+                "https://cdn.example.com/v3/gbfs.json",
+                status=HTTPStatus.UNAUTHORIZED,
+            ),
+        ),
+        "credentials_not_sent",
+        id="redirected_to_another_origin",
     ),
     pytest.param(
         V2_URL,

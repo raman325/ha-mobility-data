@@ -4,7 +4,7 @@ from http import HTTPStatus
 import logging
 from types import MappingProxyType
 
-from aiohttp import ClientError
+from aiohttp import ClientError, encode_basic_auth
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -76,8 +76,9 @@ async def test_setup_refused_retries_without_reauth(
 ) -> None:
     """Test a refused system (401/403) retries setup and asks for nothing.
 
-    A GBFS entry takes no credentials, so a reauth couldn't help; the
-    refusal can be passing.
+    Credentials of a GBFS system are part of its URL, which reconfiguring
+    changes; a reauth flow has nothing to ask for. The refusal can be
+    passing.
     """
     aioclient_mock.get(url, status=HTTPStatus.FORBIDDEN)
     mock_feed(aioclient_mock, "v3")
@@ -85,6 +86,42 @@ async def test_setup_refused_retries_without_reauth(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+async def test_credentials_in_the_url_reach_every_file(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup and each refresh send the URL's credentials to every file.
+
+    Not only to gbfs.json: a system protecting its feed protects the files it
+    lists too. They go as Basic auth, percent-escapes decoded, and never in
+    the URL asked for.
+    """
+    mock_feed(aioclient_mock, "v3")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Bikes",
+        unique_id="example_bikes",
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL.replace("https://", "https://rider:s%40cret@"),
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    await entry.runtime_data.async_refresh()
+    assert entry.runtime_data.last_update_success
+    paths = {url.path for _, url, _, _ in aioclient_mock.mock_calls}
+    assert paths >= {
+        "/v3/gbfs.json",
+        "/v3/system_information.json",
+        "/v3/station_information.json",
+        "/v3/station_status.json",
+    }
+    for _, url, _, headers in aioclient_mock.mock_calls:
+        assert url.user is None
+        assert headers["Authorization"] == encode_basic_auth("rider", "s@cret")
 
 
 @pytest.mark.usefixtures("mock_v3_feed")
