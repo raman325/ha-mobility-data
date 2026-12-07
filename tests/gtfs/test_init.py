@@ -314,7 +314,7 @@ async def test_refused_catalog_download_is_no_reauth(
     assert entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert str(coordinator.last_exception) == (
-        f"Error updating the GTFS schedule: {refused} refused the download (403)"
+        f"Error updating the GTFS schedule: {refused} refused the request (403)"
     )
     assert not _reauth_flows(hass, entry)
 
@@ -322,7 +322,7 @@ async def test_refused_catalog_download_is_no_reauth(
 @pytest.mark.parametrize(
     ("static_url", "reason"),
     [
-        pytest.param(STATIC_URL, "refused the download", id="no_credentials"),
+        pytest.param(STATIC_URL, "refused the request", id="no_credentials"),
         pytest.param(
             "https://rider:secret@transit.example.com/gtfs.zip",
             "refused the credentials in the feed's URL",
@@ -376,7 +376,7 @@ async def test_refused_schedule_check_keeps_the_schedule(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
     await hass.async_block_till_done(wait_background_tasks=True)
     assert str(coordinator.last_exception) == (
-        f"Error updating the GTFS schedule: {LATEST_URL} refused the download (403)"
+        f"Error updating the GTFS schedule: {LATEST_URL} refused the request (403)"
     )
     assert await coordinator.data.get_routes_serving("S1")
     assert not _reauth_flows(hass, init_catalog_entry)

@@ -88,6 +88,76 @@ async def test_setup_refused_retries_without_reauth(
     assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
 
 
+@pytest.mark.parametrize(
+    ("url", "credentials"),
+    [
+        pytest.param(V2_URL, False, id="no_credentials"),
+        pytest.param(
+            V2_URL.replace("https://", "https://rider:secret@"), True, id="credentials"
+        ),
+    ],
+)
+async def test_refused_system_says_what_was_refused(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    url: str,
+    credentials: bool,
+) -> None:
+    """Test a refusal at setup, at a refresh or of the vehicles names its URL.
+
+    It says the credentials were refused only when the URL carried some.
+    """
+    refused = (
+        "refused the request (403)"
+        if not credentials
+        else "refused the credentials in the feed's URL (403)"
+    )
+    station_status = f"{BASE_URL}/v2/station_status.json"
+    vehicles = f"{BASE_URL}/v2/free_bike_status.json"
+    aioclient_mock.get(V2_URL, status=HTTPStatus.FORBIDDEN)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Gare Bikes",
+        unique_id="old_bikes",
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url},
+        subentries_data=[
+            ConfigSubentryDataWithId(
+                data={
+                    CONF_LATITUDE: 48.84,
+                    CONF_LONGITUDE: 2.37,
+                    CONF_RADIUS: 500,
+                },
+                subentry_id="area",
+                subentry_type=SUBENTRY_TYPE_AREA,
+                title="Gare",
+                unique_id=None,
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == f"Error reading GBFS system: {V2_URL} {refused}"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(vehicles, status=HTTPStatus.FORBIDDEN)
+    mock_feed(aioclient_mock, "v2")
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    assert f"Vehicles of Gare Bikes are unavailable: {vehicles} {refused}" in (
+        caplog.text
+    )
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(station_status, status=HTTPStatus.FORBIDDEN)
+    mock_feed(aioclient_mock, "v2")
+    await entry.runtime_data.async_refresh()
+    assert str(entry.runtime_data.last_exception) == (
+        f"Error fetching GBFS data: {station_status} {refused}"
+    )
+
+
 async def test_credentials_in_the_url_reach_every_file(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

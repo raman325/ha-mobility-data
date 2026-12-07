@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from aiomobilitydatabase.feeds import MobilityFeedsClient
+from aiomobilitydatabase.feeds import MobilityFeedsClient, SourceAuthenticationError
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -39,6 +39,22 @@ def url_without_credentials(url: str) -> str:
     if "@" not in authority:
         return url
     return f"{scheme}{separator}{authority.rpartition('@')[2]}{rest[end:]}"
+
+
+def failure_text(err: Exception) -> str:
+    """Say why a feed couldn't be read, for a log or a message.
+
+    A refused request (401 or 403) is named by its URL, which the library
+    gives without credentials, and says whether credentials were refused:
+    only those the user gave can be (in a URL, or the API key), never
+    credentials taken from the catalog or a producer's data.
+    """
+    if not isinstance(err, SourceAuthenticationError):
+        return str(err)
+    where = err.url or "The server"
+    if err.credentials_sent:
+        return f"{where} refused the credentials in the feed's URL ({err.status})"
+    return f"{where} refused the request ({err.status})"
 
 
 @callback

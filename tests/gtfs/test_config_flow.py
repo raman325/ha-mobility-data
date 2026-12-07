@@ -701,7 +701,7 @@ async def test_discovery_refused_download_is_a_failed_build(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
     assert result["description_placeholders"]["error"] == (
-        f"{refused} refused the download (403)"
+        f"{refused} refused the request (403)"
     )
     assert not hass.config_entries.async_entries(DOMAIN)
 
@@ -723,7 +723,7 @@ async def test_gtfs_urls_refused_download_is_a_failed_build(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
     assert result["description_placeholders"]["error"] == (
-        f"{STATIC_URL} refused the download (401)"
+        f"{STATIC_URL} refused the request (401)"
     )
     assert not hass.config_entries.async_entries(DOMAIN)
 

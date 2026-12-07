@@ -3,11 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from aiomobilitydatabase.feeds import (
-    SourceAuthenticationError,
-    StaticBuildProgress,
-    TransitFeedHandle,
-)
+from aiomobilitydatabase.feeds import StaticBuildProgress, TransitFeedHandle
 
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
@@ -66,19 +62,3 @@ async def async_open_feed(
         )
     finally:
         await client.close()
-
-
-def failure_text(err: Exception) -> str:
-    """Say why a feed couldn't be opened or its schedule checked.
-
-    A refused request (401 or 403) is named by its URL, which the library
-    gives without credentials, and says whether credentials were refused:
-    only those in a URL the user entered can be, since the schedule's
-    download and the catalog export never carry the API key.
-    """
-    if not isinstance(err, SourceAuthenticationError):
-        return str(err)
-    where = err.url or "The server"
-    if err.credentials_sent:
-        return f"{where} refused the credentials in the feed's URL ({err.status})"
-    return f"{where} refused the download ({err.status})"

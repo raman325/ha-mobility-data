@@ -64,7 +64,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
-from .client import async_create_client, url_without_credentials
+from .client import async_create_client, failure_text, url_without_credentials
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -87,7 +87,7 @@ from .gtfs.const import (
     CONF_TRIP_UPDATES_URL,
     CONF_VEHICLE_POSITIONS_URL,
 )
-from .gtfs.feed import async_open_feed, failure_text
+from .gtfs.feed import async_open_feed
 from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)

@@ -11,8 +11,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from custom_components.mobility_data.client import failure_text
+
 from .const import STATIC_RETRY_INTERVAL, STATIC_UPDATE_INTERVAL
-from .feed import async_open_feed, failure_text
+from .feed import async_open_feed
 
 _LOGGER = logging.getLogger(__name__)
 

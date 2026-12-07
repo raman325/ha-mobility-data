@@ -271,6 +271,6 @@ async def test_reauth_refused_schedule_is_a_failed_build(
     assert result["step_id"] == "reauth_api_key"
     assert result["errors"] == {"base": "build_failed"}
     assert result["description_placeholders"]["error"] == (
-        f"{LATEST_URL} refused the download (403)"
+        f"{LATEST_URL} refused the request (403)"
     )
     assert catalog_entry.data[CONF_API_KEY] == "old"
