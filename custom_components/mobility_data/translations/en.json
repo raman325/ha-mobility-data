@@ -35,10 +35,11 @@
       "no_data": "This system publishes neither stations nor vehicles.",
       "no_feeds": "No feeds that can be added were found here. Try a larger radius.",
       "nothing_selected": "Pick at least one feed.",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "url_credentials_refused": "{error}. Check the user name and password in it."
     },
     "progress": {
-      "check": "Checking the API key with the producer.",
+      "check": "Checking the realtime feeds with the producer.",
       "download": "Downloading the transit schedule. A large one can take a few minutes.",
       "index": "Indexing the transit schedule. A large one can take a few minutes."
     },

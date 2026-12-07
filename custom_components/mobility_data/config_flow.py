@@ -170,6 +170,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         # A StaticBuildPhase, or BUILD_CHECK.
         self._build_phase: str = StaticBuildPhase.DOWNLOAD
         self._build_fraction: float | None = None
+        # The realtime sources whose refusal of the user's credentials ended
+        # the build; None when no realtime fetch was refused.
+        self._refused_urls: frozenset[str] | None = None
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
         self._gtfs_candidates: dict[str, GtfsCandidate] = {}
 
@@ -240,14 +243,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 self._gtfs_data = {CONF_FEED_TYPE: FeedType.GTFS, **urls}
                 return await self.async_step_build()
-        return self.async_show_form(
-            step_id="gtfs_urls",
-            data_schema=self.add_suggested_values_to_schema(
-                GTFS_URLS_SCHEMA, user_input
-            ),
-            errors=errors,
-            description_placeholders=placeholders,
-        )
+        return self._async_show_gtfs_urls_form(user_input, errors, placeholders)
 
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
@@ -651,6 +647,48 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         assert error is None
         return self._async_show_api_key_form({"base": base})
 
+    @callback
+    def _async_show_refused_urls(
+        self, err: SourceAuthenticationError
+    ) -> ConfigFlowResult:
+        """Show the URLs form again, naming the URLs whose credentials were refused.
+
+        A refused realtime fetch names each field given that URL; otherwise the
+        schedule's download was refused.
+        """
+        self._build_phase = StaticBuildPhase.DOWNLOAD
+        self._build_fraction = None
+        refused = self._refused_urls
+        keys = (
+            [CONF_STATIC_URL]
+            if refused is None
+            else [key for key in RT_URL_KEYS if self._gtfs_data.get(key) in refused]
+        )
+        return self._async_show_gtfs_urls_form(
+            {
+                key: self._gtfs_data[key]
+                for key in (CONF_STATIC_URL, *RT_URL_KEYS)
+                if key in self._gtfs_data
+            },
+            dict.fromkeys(keys, "url_credentials_refused"),
+            {"error": failure_text(err)},
+        )
+
+    @callback
+    def _async_show_gtfs_urls_form(
+        self,
+        values: Mapping[str, Any] | None,
+        errors: dict[str, str],
+        placeholders: dict[str, str],
+    ) -> ConfigFlowResult:
+        """Show the form for a GTFS feed's URLs, keeping what was entered."""
+        return self.async_show_form(
+            step_id="gtfs_urls",
+            data_schema=self.add_suggested_values_to_schema(GTFS_URLS_SCHEMA, values),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
     async def async_step_build(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -670,18 +708,32 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_progress_done(next_step_id="build_done")
 
     async def _async_build(self) -> TransitFeedHandle:
-        """Open the feed, checking the producer takes the API key if one was given."""
+        """Open the feed, then fetch each of its realtime feeds once.
+
+        Only a refusal of credentials the user gave raises: the API key, or
+        those in a URL. Every later realtime query would raise it too, so the
+        feed isn't added with them. The handle skips any other failure, as
+        its queries do.
+        """
+        self._refused_urls = None
         handle = await async_open_feed(
             self.hass, self._gtfs_data, self._async_build_progress
         )
-        if CONF_API_KEY in self._gtfs_data:
+        if handle.realtime_layers:
             self._build_phase = BUILD_CHECK
             self.async_notify_flow_changed()
             try:
-                # Each realtime feed once, stops or none. Only a refusal of
-                # the key raises; the handle skips any other failure.
+                # Each realtime feed once, stops or none.
                 await handle.refresh_realtime()
-            except BaseException:
+            except BaseException as err:
+                if isinstance(err, SourceAuthenticationError):
+                    # A feed added by its URLs keys its realtime feeds by URL.
+                    self._refused_urls = frozenset(
+                        source
+                        for source, error in handle.realtime_source_errors.items()
+                        if isinstance(error, SourceAuthenticationError)
+                        and error.credentials_sent
+                    )
                 handle.close()
                 raise
         return handle
@@ -714,16 +766,14 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             handle = task.result()
         # A disk or index error (a full disk, say) is a failed build too.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
-            # Only a refusal of the request that carried the key asks for it
-            # again. Elsewhere (the schedule's download, the catalog export)
-            # no key goes, and a feed added by URL takes none: credentials
-            # in its URL refused are a failed build.
-            if (
-                isinstance(err, SourceAuthenticationError)
-                and err.credentials_sent
-                and CONF_API_KEY in self._gtfs_data
-            ):
-                return self._async_ask_api_key_again("invalid_auth")
+            # Only a refusal of the credentials the user gave asks for them
+            # again: the key (the schedule's download and the catalog export
+            # carry none), or those in a URL of a feed added by its URLs.
+            if isinstance(err, SourceAuthenticationError) and err.credentials_sent:
+                if CONF_API_KEY in self._gtfs_data:
+                    return self._async_ask_api_key_again("invalid_auth")
+                if CONF_FEED_ID not in self._gtfs_data:
+                    return self._async_show_refused_urls(err)
             # Aborting a reauth flow would drop its prompt while the entry
             # stays broken.
             if self.source == SOURCE_REAUTH:

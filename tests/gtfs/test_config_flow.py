@@ -706,26 +706,10 @@ async def test_discovery_refused_download_is_a_failed_build(
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
-@pytest.mark.parametrize(
-    ("static_url", "error"),
-    [
-        pytest.param(
-            STATIC_URL, f"{STATIC_URL} refused the download (401)", id="no_credentials"
-        ),
-        pytest.param(
-            "https://rider:secret@transit.example.com/gtfs.zip",
-            f"{STATIC_URL} refused the credentials in the feed's URL (401)",
-            id="credentials",
-        ),
-    ],
-)
 async def test_gtfs_urls_refused_download_is_a_failed_build(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    static_url: str,
-    error: str,
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a refused schedule URL aborts, whether or not it carries credentials.
+    """Test a refused schedule URL without credentials aborts.
 
     A feed added by URL takes no key to ask for.
     """
@@ -733,10 +717,153 @@ async def test_gtfs_urls_refused_download_is_a_failed_build(
     aioclient_mock.get(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
     result = await _start_gtfs_urls(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_STATIC_URL: static_url}
+        result["flow_id"], {CONF_STATIC_URL: STATIC_URL}
     )
     result = await _build(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
-    assert result["description_placeholders"]["error"] == error
+    assert result["description_placeholders"]["error"] == (
+        f"{STATIC_URL} refused the download (401)"
+    )
     assert not hass.config_entries.async_entries(DOMAIN)
+
+
+def _assert_refused_on(
+    result: Any, user_input: dict[str, str], keys: list[str], refused: str
+) -> None:
+    """Assert the URLs form names the fields whose credentials were refused."""
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "gtfs_urls"
+    assert result["errors"] == dict.fromkeys(keys, "url_credentials_refused")
+    assert result["description_placeholders"] == {
+        "error": f"{refused} refused the credentials in the feed's URL (401)"
+    }
+    schema = result["data_schema"].schema
+    for key, value in user_input.items():
+        assert get_schema_suggested_value(schema, key) == value
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_gtfs_urls_refused_schedule_credentials_are_asked_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test refused credentials in the schedule URL are shown on its field.
+
+    What was entered is kept, and a corrected URL adds the feed.
+    """
+    aioclient_mock.head(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
+    aioclient_mock.get(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
+    user_input = {CONF_STATIC_URL: STATIC_URL.replace("https://", "https://u:wrong@")}
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    result = await _build(hass, result)
+    _assert_refused_on(result, user_input, [CONF_STATIC_URL], STATIC_URL)
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    aioclient_mock.clear_requests()
+    serve_schedule(aioclient_mock, STATIC_URL)
+    corrected = STATIC_URL.replace("https://", "https://u:right@")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATIC_URL: corrected}
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_STATIC_URL] == corrected
+
+
+VEHICLE_POSITIONS_URL = "https://transit.example.com/vehicle_positions.pb"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_gtfs_urls_refused_realtime_credentials_are_asked_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test refused credentials in a realtime URL are shown on its field.
+
+    The feed isn't added: every realtime query would raise the refusal of
+    credentials the user gave. What was entered is kept, and a corrected URL
+    adds the feed.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(VEHICLE_POSITIONS_URL, status=HTTPStatus.UNAUTHORIZED)
+    aioclient_mock.get(ALERTS_URL, content=alerts_message("Detour"))
+    user_input = {
+        CONF_STATIC_URL: STATIC_URL,
+        CONF_VEHICLE_POSITIONS_URL: VEHICLE_POSITIONS_URL.replace(
+            "https://", "https://rider:wrong@"
+        ),
+        CONF_SERVICE_ALERTS_URL: ALERTS_URL,
+    }
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    result = await _build(hass, result)
+    _assert_refused_on(
+        result, user_input, [CONF_VEHICLE_POSITIONS_URL], VEHICLE_POSITIONS_URL
+    )
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    aioclient_mock.clear_requests()
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(VEHICLE_POSITIONS_URL, content=alerts_message())
+    aioclient_mock.get(ALERTS_URL, content=alerts_message("Detour"))
+    corrected = VEHICLE_POSITIONS_URL.replace("https://", "https://rider:right@")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**user_input, CONF_VEHICLE_POSITIONS_URL: corrected}
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_VEHICLE_POSITIONS_URL] == corrected
+
+
+async def test_gtfs_urls_refused_credentials_name_each_field_with_the_url(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a refused URL given for several kinds of update is named on each."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(VEHICLE_POSITIONS_URL, status=HTTPStatus.UNAUTHORIZED)
+    refused = VEHICLE_POSITIONS_URL.replace("https://", "https://rider:wrong@")
+    user_input = {
+        CONF_STATIC_URL: STATIC_URL,
+        CONF_TRIP_UPDATES_URL: refused,
+        CONF_VEHICLE_POSITIONS_URL: refused,
+    }
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    result = await _build(hass, result)
+    _assert_refused_on(
+        result,
+        user_input,
+        [CONF_TRIP_UPDATES_URL, CONF_VEHICLE_POSITIONS_URL],
+        VEHICLE_POSITIONS_URL,
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_gtfs_urls_refused_realtime_without_credentials_is_added(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a realtime URL without credentials refused doesn't stop the feed.
+
+    Like any other failure of a realtime feed, it is skipped until it works.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(VEHICLE_POSITIONS_URL, status=HTTPStatus.UNAUTHORIZED)
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_STATIC_URL: STATIC_URL,
+            CONF_VEHICLE_POSITIONS_URL: VEHICLE_POSITIONS_URL,
+        },
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert any(
+        call[1] == URL(VEHICLE_POSITIONS_URL) for call in aioclient_mock.mock_calls
+    )
