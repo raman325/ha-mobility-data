@@ -72,9 +72,9 @@ async def async_find_gbfs_feeds(
 
     Left out: systems without an auto-discovery URL or with credentials in
     it, systems that need authentication, and systems the catalog redirects
-    to a replacement (which is a catalog row of its own). In the catalog's order: by the distance
-    from the circle's center to the box (0 for a box covering the center),
-    then by id.
+    to a replacement (which is a catalog row of its own). In the catalog's
+    order: by the distance from the circle's center to the box (0 for a box
+    covering the center), then by id.
     """
     return [
         GbfsCandidate(
