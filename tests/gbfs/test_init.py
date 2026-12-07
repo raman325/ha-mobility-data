@@ -17,13 +17,11 @@ from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS, CONF
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from custom_components.mobility_data.const import (
-    CONF_FEED_TYPE,
+from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
+from custom_components.mobility_data.gbfs.const import (
     CONF_STATION_ID,
-    DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
-    FeedType,
 )
 
 from . import BASE_URL, STATION_SUBENTRY_ID, V2_URL, V3_URL, mock_feed

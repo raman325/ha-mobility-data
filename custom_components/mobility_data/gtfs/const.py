@@ -1,0 +1,23 @@
+"""Constants of GTFS feeds."""
+
+from datetime import timedelta
+
+# Entry data of a feed from the catalog.
+CONF_FEED_ID = "feed_id"
+# Entry data of a feed added by its URLs.
+CONF_STATIC_URL = "static_url"
+CONF_TRIP_UPDATES_URL = "trip_updates_url"
+CONF_VEHICLE_POSITIONS_URL = "vehicle_positions_url"
+CONF_SERVICE_ALERTS_URL = "service_alerts_url"
+CONF_STATIC_FEED_ID = "static_feed_id"
+# Discovery data: whether a realtime feed of the picked feed takes an API key,
+# and the page the producer explains getting one on.
+CONF_NEEDS_API_KEY = "needs_api_key"
+CONF_API_KEY_URL = "api_key_url"
+
+# How often the schedule is checked for a new dataset.
+STATIC_UPDATE_INTERVAL = timedelta(hours=24)
+# How soon a schedule that couldn't be opened is tried again.
+STATIC_RETRY_INTERVAL = timedelta(minutes=15)
+# Realtime calls this soon after a download share it.
+RT_MIN_INTERVAL = timedelta(seconds=30)

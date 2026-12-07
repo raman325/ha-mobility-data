@@ -1,24 +1,32 @@
 """Config flow for the MobilityData (GTFS & GBFS) integration."""
 
-from collections import Counter
-from collections.abc import Collection
+import asyncio
+from collections.abc import Callable, Mapping
 import logging
 import re
+import sqlite3
 from typing import Any, override
 
+from aiomobilitydatabase import MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
+    ArrivalsQuery,
     Circle,
     FeedParseError,
     GbfsSystemInfo,
-    MobilityFeedsClient,
     PublicCatalog,
+    SourceAuthenticationError,
     SourceConnectionError,
+    StaticBuildPhase,
+    StaticBuildProgress,
+    TransitFeedHandle,
 )
 import probatio
+from yarl import URL
 
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigEntryState,
@@ -27,6 +35,7 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
 )
 from homeassistant.const import (
+    CONF_API_KEY,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
@@ -35,7 +44,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
     LocationSelectorConfig,
@@ -51,23 +59,43 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.async_ import gather_with_limited_concurrency
 
-from .catalog import GbfsCandidate, async_find_gbfs_feeds
+from .catalog import (
+    GbfsCandidate,
+    GtfsCandidate,
+    async_find_gbfs_feeds,
+    async_find_gtfs_feeds,
+    candidate_labels,
+)
+from .client import async_create_client, is_http_url
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
-    CONF_SYSTEM_ID,
+    CONF_GTFS_FEEDS,
     CONF_TITLE,
     DEFAULT_SEARCH_RADIUS,
     DOMAIN,
-    SUBENTRY_TYPE_AREA,
-    SUBENTRY_TYPE_STATION,
     FeedType,
 )
+from .gbfs.const import CONF_SYSTEM_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .gbfs.subentry_flows import AreaSubentryFlowHandler, StationSubentryFlowHandler
 from .gbfs.system import CannotAddSystem, async_read_system, system_title
+from .gtfs.const import (
+    CONF_API_KEY_URL,
+    CONF_FEED_ID,
+    CONF_NEEDS_API_KEY,
+    CONF_SERVICE_ALERTS_URL,
+    CONF_STATIC_FEED_ID,
+    CONF_STATIC_URL,
+    CONF_TRIP_UPDATES_URL,
+    CONF_VEHICLE_POSITIONS_URL,
+)
+from .gtfs.feed import async_open_feed
 from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
+
+# The build's progress action while it checks the API key with the producer.
+BUILD_CHECK = "check"
 
 # How many picked systems are read at once.
 CHECK_CONCURRENCY = 4
@@ -82,6 +110,28 @@ URL_SCHEMA = probatio.Schema(
     }
 )
 
+# The realtime feeds a GTFS feed can be added with, by URL.
+RT_URL_KEYS = (
+    CONF_TRIP_UPDATES_URL,
+    CONF_VEHICLE_POSITIONS_URL,
+    CONF_SERVICE_ALERTS_URL,
+)
+_URL_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
+GTFS_URLS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_STATIC_URL): _URL_SELECTOR,
+        **{probatio.Optional(key): _URL_SELECTOR for key in RT_URL_KEYS},
+    }
+)
+
+API_KEY_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_API_KEY): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        )
+    }
+)
+
 SEARCH_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_LOCATION): LocationSelector(
@@ -91,21 +141,28 @@ SEARCH_SCHEMA = probatio.Schema(
 )
 
 
-def _candidate_labels(candidates: Collection[GbfsCandidate]) -> dict[str, str]:
-    """Label each candidate by name, adding the feed id where names repeat.
+def _api_key_valid(api_key: str) -> bool:
+    """Return whether an API key can be sent: printable ASCII, not empty."""
+    return bool(api_key) and api_key.isascii() and api_key.isprintable()
 
-    The catalog names GBFS systems by provider, and a provider can run several
-    systems close together.
+
+def _catalog_page(feed_id: str) -> str:
+    """Return a GTFS feed's page in the Mobility Database."""
+    return f"https://mobilitydatabase.org/feeds/gtfs/{feed_id}"
+
+
+async def _async_check_realtime(handle: TransitFeedHandle) -> None:
+    """Read each realtime feed once, raising if the producer refuses the key.
+
+    A departures query for any stop reads every layer; a realtime feed that
+    fails otherwise is skipped. A feed without stops isn't checked.
     """
-    counts = Counter(candidate.name for candidate in candidates)
-    return {
-        candidate.feed_id: (
-            candidate.name
-            if counts[candidate.name] == 1
-            else f"{candidate.name} ({candidate.feed_id})"
+    if stop_ids := [stop.id for stop in handle.stops[:1]]:
+        await handle.get_arrivals(
+            [ArrivalsQuery(stop_ids=stop_ids, limit=1)],
+            with_vehicles=True,
+            with_alerts=True,
         )
-        for candidate in candidates
-    }
 
 
 def _escape_markdown(text: str) -> str:
@@ -120,9 +177,18 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the flow."""
-        self._discovered_url = ""
-        self._discovered_title = ""
+        # What the feeds step sent the discovery flow.
+        self._discovery_info: DiscoveryInfoType = {}
+        # The data of the GTFS entry being added or reauthenticated, and the
+        # build of its schedule.
+        self._gtfs_data: dict[str, Any] = {}
+        self._build_task: asyncio.Task[TransitFeedHandle] | None = None
+        # A StaticBuildPhase, or BUILD_CHECK.
+        self._build_phase: str = StaticBuildPhase.DOWNLOAD
+        self._build_fraction: float | None = None
+        self._removed = False
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
+        self._gtfs_candidates: dict[str, GtfsCandidate] = {}
         # The flow's own: its cache holds the parsed export (megabytes) until
         # the catalog is dropped, so it goes with the flow.
         self._catalog: PublicCatalog | None = None
@@ -133,24 +199,64 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """Return subentries supported by this integration."""
-        return {
-            SUBENTRY_TYPE_STATION: StationSubentryFlowHandler,
-            SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler,
-        }
+        """Return the subentries of the entry's feed type.
+
+        Home Assistant asks for ignored entries too, whose data is empty.
+        """
+        if config_entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS:
+            return {
+                SUBENTRY_TYPE_STATION: StationSubentryFlowHandler,
+                SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler,
+            }
+        return {}
 
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask how to find the feed."""
-        return self.async_show_menu(step_id="user", menu_options=["search", "gbfs_url"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["search", "gbfs_url", "gtfs_urls"]
+        )
 
     async def async_step_gbfs_url(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add a GBFS system by its auto-discovery URL."""
-        return await self._async_step_url("gbfs_url", user_input, None)
+        return await self._async_step_gbfs_url("gbfs_url", user_input, None)
+
+    async def async_step_gtfs_urls(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a GTFS feed by the URLs of its schedule and realtime feeds."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            # Without surrounding whitespace, which a URL can't have but an
+            # http check lets through; a cleared field is left out.
+            urls: dict[str, str] = {
+                CONF_STATIC_URL: user_input[CONF_STATIC_URL].strip(),
+                **{
+                    key: url
+                    for key in RT_URL_KEYS
+                    if (url := (user_input.get(key) or "").strip())
+                },
+            }
+            errors = {
+                key: "invalid_url" for key, url in urls.items() if not is_http_url(url)
+            }
+            if not errors:
+                # Before downloading anything.
+                await self.async_set_unique_id(urls[CONF_STATIC_URL])
+                self._abort_if_unique_id_configured()
+                self._gtfs_data = {CONF_FEED_TYPE: FeedType.GTFS, **urls}
+                return await self.async_step_build()
+        return self.async_show_form(
+            step_id="gtfs_urls",
+            data_schema=self.add_suggested_values_to_schema(
+                GTFS_URLS_SCHEMA, user_input
+            ),
+            errors=errors,
+        )
 
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
@@ -169,11 +275,10 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     radius_m=location[CONF_RADIUS],
                 )
                 if self._catalog is None:
-                    self._catalog = MobilityFeedsClient(
-                        session=async_get_clientsession(self.hass)
-                    ).public_catalog
+                    self._catalog = async_create_client(self.hass).public_catalog
                 try:
-                    candidates = await async_find_gbfs_feeds(self._catalog, circle)
+                    gbfs_candidates = await async_find_gbfs_feeds(self._catalog, circle)
+                    gtfs_candidates = await async_find_gtfs_feeds(self._catalog, circle)
                 except SourceConnectionError:
                     errors["base"] = "cannot_connect"
                 except FeedParseError:
@@ -182,17 +287,28 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     _LOGGER.exception("Unexpected exception searching the catalog")
                     errors["base"] = "unknown"
                 else:
-                    configured = {
+                    entries = self._async_current_entries(include_ignore=False)
+                    configured_urls = {
                         entry.data[CONF_URL]
-                        for entry in self._async_current_entries(include_ignore=False)
-                        if entry.data[CONF_FEED_TYPE] == FeedType.GBFS
+                        for entry in entries
+                        if entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS
+                    }
+                    configured_ids = {
+                        entry.unique_id
+                        for entry in entries
+                        if entry.data.get(CONF_FEED_TYPE) == FeedType.GTFS
                     }
                     self._gbfs_candidates = {
                         candidate.feed_id: candidate
-                        for candidate in candidates
-                        if candidate.url not in configured
+                        for candidate in gbfs_candidates
+                        if candidate.url not in configured_urls
                     }
-                    if self._gbfs_candidates:
+                    self._gtfs_candidates = {
+                        candidate.feed_id: candidate
+                        for candidate in gtfs_candidates
+                        if candidate.feed_id not in configured_ids
+                    }
+                    if self._gbfs_candidates or self._gtfs_candidates:
                         return await self.async_step_feeds()
                     errors["base"] = "no_feeds"
         return self.async_show_form(
@@ -218,34 +334,71 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         """Pick the feeds to add."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            # The selector only accepts listed options.
-            picks = [
+            # The selectors only accept listed options.
+            gbfs_picks = [
                 self._gbfs_candidates[feed_id]
                 for feed_id in user_input.get(CONF_GBFS_FEEDS, [])
             ]
-            if picks:
-                return await self._async_discover(picks)
+            gtfs_picks = [
+                self._gtfs_candidates[feed_id]
+                for feed_id in user_input.get(CONF_GTFS_FEEDS, [])
+            ]
+            if gbfs_picks or gtfs_picks:
+                return await self._async_discover(gbfs_picks, gtfs_picks)
             errors["base"] = "nothing_selected"
+        fields = {
+            CONF_GBFS_FEEDS: candidate_labels(self._gbfs_candidates.values()),
+            CONF_GTFS_FEEDS: self._gtfs_labels(await self._async_texts()),
+        }
         return self.async_show_form(
             step_id="feeds",
             data_schema=probatio.Schema(
                 {
-                    probatio.Optional(CONF_GBFS_FEEDS): SelectSelector(
+                    probatio.Optional(field): SelectSelector(
                         SelectSelectorConfig(
                             options=[
                                 SelectOptionDict(value=feed_id, label=label)
-                                for feed_id, label in _candidate_labels(
-                                    self._gbfs_candidates.values()
-                                ).items()
+                                for feed_id, label in labels.items()
                             ],
                             multiple=True,
                             mode=SelectSelectorMode.LIST,
                         )
                     )
+                    for field, labels in fields.items()
+                    # A field without options isn't shown.
+                    if labels
                 }
             ),
             errors=errors,
         )
+
+    async def _async_texts(self) -> Callable[[str], str]:
+        """Return a lookup of the flow's abort texts, in the system language.
+
+        A flow can't see the user's profile language; keys missing from the
+        system language fall back to English.
+        """
+        strings = await async_get_translations(
+            self.hass, self.hass.config.language, "config", [DOMAIN]
+        )
+
+        def text(key: str) -> str:
+            return strings.get(f"component.{DOMAIN}.config.abort.{key}", key)
+
+        return text
+
+    def _gtfs_labels(self, text: Callable[[str], str]) -> dict[str, str]:
+        """Label the GTFS candidates, saying which cover a large region."""
+        return {
+            feed_id: (
+                text("large_region").replace("{label}", label)
+                if self._gtfs_candidates[feed_id].large_region
+                else label
+            )
+            for feed_id, label in candidate_labels(
+                self._gtfs_candidates.values()
+            ).items()
+        }
 
     async def _async_check(self, candidate: GbfsCandidate) -> GbfsSystemInfo | str:
         """Read a picked system; why it can't be added if it can't."""
@@ -258,40 +411,40 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             return "unknown"
         return system
 
-    async def _async_discover(self, picks: list[GbfsCandidate]) -> ConfigFlowResult:
-        """Check the picks, then offer each system that passed under Discovered.
+    async def _async_discover(
+        self, gbfs_picks: list[GbfsCandidate], gtfs_picks: list[GtfsCandidate]
+    ) -> ConfigFlowResult:
+        """Check the GBFS picks, then offer each feed that passed under Discovered.
 
-        Only a system whose discovery flow started is counted; every other pick
-        is named with why it isn't offered.
+        GTFS picks aren't checked: that means downloading the schedule. Only a
+        feed whose discovery flow started is counted; every other pick is
+        named with why it isn't offered.
         """
         checked: list[GbfsSystemInfo | str] = await gather_with_limited_concurrency(
-            CHECK_CONCURRENCY, *(self._async_check(candidate) for candidate in picks)
+            CHECK_CONCURRENCY,
+            *(self._async_check(candidate) for candidate in gbfs_picks),
         )
-        # A flow can't see the user's profile language, so the reasons are in
-        # the system language; keys missing from it fall back to English.
-        strings = await async_get_translations(
-            self.hass, self.hass.config.language, "config", [DOMAIN]
-        )
-
-        def reason_text(reason: str) -> str:
-            return strings.get(f"component.{DOMAIN}.config.abort.{reason}", reason)
-
-        labels = {
+        text = await self._async_texts()
+        gbfs_labels = {
             feed_id: _escape_markdown(label)
-            for feed_id, label in _candidate_labels(
+            for feed_id, label in candidate_labels(
                 self._gbfs_candidates.values()
             ).items()
         }
+        gtfs_labels = {
+            feed_id: _escape_markdown(label)
+            for feed_id, label in self._gtfs_labels(text).items()
+        }
         skipped: list[str] = []
-        # The label of the pick that offered each system.
+        # The label of the pick that offered each GBFS system.
         offered: dict[str, str] = {}
-        for candidate, checked_system in zip(picks, checked, strict=True):
-            label = labels[candidate.feed_id]
+        for candidate, checked_system in zip(gbfs_picks, checked, strict=True):
+            label = gbfs_labels[candidate.feed_id]
             if isinstance(checked_system, str):
-                skipped.append(f"- {label}: {reason_text(checked_system)}")
+                skipped.append(f"- {label}: {text(checked_system)}")
                 continue
             if (other := offered.get(checked_system.system_id)) is not None:
-                same = reason_text("same_system").replace("{other}", other)
+                same = text("same_system").replace("{other}", other)
                 skipped.append(f"- {label}: {same}")
                 continue
             result = await self.hass.config_entries.flow.async_init(
@@ -309,64 +462,313 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             if result["type"] is FlowResultType.FORM:
                 offered[checked_system.system_id] = label
             else:
-                skipped.append(f"- {label}: {reason_text(result['reason'])}")
-        count = str(len(offered))
+                skipped.append(f"- {label}: {text(result['reason'])}")
+        gtfs_offered = 0
+        for gtfs_candidate in gtfs_picks:
+            result = await self.hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": SOURCE_INTEGRATION_DISCOVERY},
+                data={
+                    CONF_FEED_TYPE: FeedType.GTFS,
+                    CONF_FEED_ID: gtfs_candidate.feed_id,
+                    CONF_TITLE: gtfs_candidate.name,
+                    CONF_NEEDS_API_KEY: gtfs_candidate.needs_api_key,
+                    CONF_API_KEY_URL: gtfs_candidate.api_key_url,
+                },
+            )
+            if result["type"] is FlowResultType.FORM:
+                gtfs_offered += 1
+            else:
+                label = gtfs_labels[gtfs_candidate.feed_id]
+                skipped.append(f"- {label}: {text(result['reason'])}")
+        count = len(offered) + gtfs_offered
         lines = "\n".join(skipped)
-        if not offered:
+        if not count:
             return self.async_abort(
                 reason="nothing_added", description_placeholders={"skipped": lines}
             )
         if skipped:
             return self.async_abort(
                 reason="discovered_with_skips",
-                description_placeholders={"count": count, "skipped": lines},
+                description_placeholders={"count": str(count), "skipped": lines},
             )
         return self.async_abort(
-            reason="discovered", description_placeholders={"count": count}
+            reason="discovered", description_placeholders={"count": str(count)}
         )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Move the system to a new auto-discovery URL."""
-        current_url: str = self._get_reconfigure_entry().data[CONF_URL]
-        return await self._async_step_url("reconfigure", user_input, current_url)
+        """Move a GBFS system to a new auto-discovery URL.
+
+        Only GBFS entries can be reconfigured.
+        """
+        entry = self._get_reconfigure_entry()
+        if entry.data.get(CONF_FEED_TYPE) != FeedType.GBFS:
+            return self.async_abort(reason="reconfigure_not_supported")
+        current_url: str = entry.data[CONF_URL]
+        return await self._async_step_gbfs_url("reconfigure", user_input, current_url)
 
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
     ) -> ConfigFlowResult:
-        """Confirm a system the feeds step picked and checked."""
-        entry = await self.async_set_unique_id(discovery_info[CONF_SYSTEM_ID])
-        # Every discovery here was picked by the user, so a system they ignored
+        """Confirm a feed the feeds step picked (and checked, for GBFS)."""
+        entry = await self.async_set_unique_id(
+            discovery_info[CONF_SYSTEM_ID]
+            if discovery_info[CONF_FEED_TYPE] == FeedType.GBFS
+            else discovery_info[CONF_FEED_ID]
+        )
+        # Every discovery here was picked by the user, so a feed they ignored
         # is offered again, as Home Assistant lets the user step add it.
         if entry is not None and entry.source != SOURCE_IGNORE:
-            # Aborts, reloading an entry in setup retry: the system answered.
+            # Aborts, reloading an entry in setup retry: the GBFS system
+            # answered.
             self._abort_if_unique_id_configured()
-        self._discovered_url = discovery_info[CONF_URL]
-        self._discovered_title = discovery_info[CONF_TITLE]
-        self.context["title_placeholders"] = {"name": self._discovered_title}
+        self._discovery_info = discovery_info
+        self.context["title_placeholders"] = {"name": discovery_info[CONF_TITLE]}
         return await self.async_step_discovery_confirm()
 
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask before adding a discovered system."""
+        """Ask before adding a discovered feed."""
+        title: str = self._discovery_info[CONF_TITLE]
         if user_input is not None:
-            return self.async_create_entry(
-                title=self._discovered_title,
-                data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: self._discovered_url},
-            )
+            if self._discovery_info[CONF_FEED_TYPE] == FeedType.GBFS:
+                return self.async_create_entry(
+                    title=title,
+                    data={
+                        CONF_FEED_TYPE: FeedType.GBFS,
+                        CONF_URL: self._discovery_info[CONF_URL],
+                    },
+                )
+            self._gtfs_data = {
+                CONF_FEED_TYPE: FeedType.GTFS,
+                CONF_FEED_ID: self._discovery_info[CONF_FEED_ID],
+            }
+            if self._discovery_info[CONF_NEEDS_API_KEY]:
+                return await self.async_step_api_key()
+            return await self.async_step_build()
         return self.async_show_form(
-            step_id="discovery_confirm",
-            description_placeholders={"name": self._discovered_title},
+            step_id="discovery_confirm", description_placeholders={"name": title}
         )
 
-    async def _async_step_url(
+    async def async_step_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the API key the GTFS feed's realtime feeds take."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api_key: str = user_input[CONF_API_KEY].strip()
+            if _api_key_valid(api_key):
+                self._gtfs_data[CONF_API_KEY] = api_key
+                return await self.async_step_build()
+            errors[CONF_API_KEY] = "invalid_api_key"
+        return self._async_show_api_key_form(errors)
+
+    @callback
+    def _async_show_api_key_form(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """Show the API key form."""
+        return self.async_show_form(
+            step_id="api_key",
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "name": self._discovery_info[CONF_TITLE],
+                # The catalog's page of the feed lists its realtime feeds.
+                "url": self._discovery_info[CONF_API_KEY_URL]
+                or _catalog_page(self._discovery_info[CONF_FEED_ID]),
+            },
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Ask for a new API key for a catalog feed's realtime feeds."""
+        # A feed added by its URLs (or a GBFS system) is never given a key.
+        if CONF_FEED_ID not in entry_data:
+            return self.async_abort(reason="reauth_not_supported")
+        return await self.async_step_reauth_api_key()
+
+    async def async_step_reauth_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace the GTFS feed's API key, once the producer takes the new one."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api_key: str = user_input[CONF_API_KEY].strip()
+            if _api_key_valid(api_key):
+                # The build reopens the entry's index (or downloads the
+                # schedule again), then checks the key with the producer.
+                self._gtfs_data = {
+                    **self._get_reauth_entry().data,
+                    CONF_API_KEY: api_key,
+                }
+                return await self.async_step_build()
+            errors[CONF_API_KEY] = "invalid_api_key"
+        return self._async_show_reauth_form(errors)
+
+    @callback
+    def _async_show_reauth_form(
+        self, errors: dict[str, str], error: str | None = None
+    ) -> ConfigFlowResult:
+        """Show the form asking for a new API key."""
+        entry = self._get_reauth_entry()
+        placeholders = {
+            "name": entry.title,
+            # The catalog's page of the feed lists its realtime feeds.
+            "url": _catalog_page(entry.data[CONF_FEED_ID]),
+        }
+        if error is not None:
+            placeholders["error"] = error
+        return self.async_show_form(
+            step_id="reauth_api_key",
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    @callback
+    def _async_ask_api_key_again(
+        self, base: str, *, error: str | None = None
+    ) -> ConfigFlowResult:
+        """Show the API key form again, with why the build failed.
+
+        Only reauth shows a failure other than a refused key, so only its form
+        takes the error's text.
+        """
+        self._build_phase = StaticBuildPhase.DOWNLOAD
+        self._build_fraction = None
+        if self.source == SOURCE_REAUTH:
+            return self._async_show_reauth_form({"base": base}, error)
+        assert error is None
+        return self._async_show_api_key_form({"base": base})
+
+    async def async_step_build(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Download and index the GTFS feed's schedule, showing how far it got."""
+        if self._build_task is None:
+            # Not started eagerly: a build that failed at once would be done
+            # before the flow shows its progress.
+            self._build_task = self.hass.async_create_task(
+                self._async_build(), eager_start=False
+            )
+        if not self._build_task.done():
+            return self.async_show_progress(
+                step_id="build",
+                progress_action=self._build_phase,
+                progress_task=self._build_task,
+            )
+        return self.async_show_progress_done(next_step_id="build_done")
+
+    async def _async_build(self) -> TransitFeedHandle:
+        """Open the feed, checking the producer takes the API key if one was given."""
+        handle = await async_open_feed(
+            self.hass, self._gtfs_data, self._async_build_progress
+        )
+        if CONF_API_KEY in self._gtfs_data:
+            self._build_phase = BUILD_CHECK
+            self.async_notify_flow_changed()
+            try:
+                await _async_check_realtime(handle)
+            except BaseException:
+                handle.close()
+                raise
+        return handle
+
+    @callback
+    def _async_build_progress(self, progress: StaticBuildProgress) -> None:
+        """Show the build's phase, and how far it got when the size is known.
+
+        Nothing once the flow is gone: indexing goes on in its thread after a
+        cancel. A fraction is sent when it moved by a hundredth.
+        """
+        if self._removed:
+            return
+        if progress.phase is not self._build_phase:
+            self._build_phase = progress.phase
+            self._build_fraction = None
+            # The frontend reads the flow again, which shows the new phase.
+            self.async_notify_flow_changed()
+        if (fraction := progress.fraction) is not None and (
+            fraction := round(fraction, 2)
+        ) != self._build_fraction:
+            self._build_fraction = fraction
+            self.async_update_progress(fraction)
+
+    async def async_step_build_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add the GTFS feed, or save its new API key, once its schedule was built."""
+        task, self._build_task = self._build_task, None
+        assert task is not None
+        try:
+            handle = task.result()
+        except SourceAuthenticationError:
+            return self._async_ask_api_key_again("invalid_auth")
+        # A disk or index error (a full disk, say) is a failed build too.
+        except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
+            # Aborting a reauth flow would drop its prompt while the entry
+            # stays broken.
+            if self.source == SOURCE_REAUTH:
+                return self._async_ask_api_key_again("build_failed", error=str(err))
+            return self.async_abort(
+                reason="build_failed", description_placeholders={"error": str(err)}
+            )
+        except Exception:
+            _LOGGER.exception("Unexpected exception building a GTFS schedule")
+            if self.source == SOURCE_REAUTH:
+                return self._async_ask_api_key_again("unknown")
+            return self.async_abort(reason="unknown")
+        # Setup opens the index the build left in the cache directory.
+        handle.close()
+        if self.source == SOURCE_REAUTH:
+            return self._async_update_reauth_entry(self._gtfs_data[CONF_API_KEY])
+        if CONF_FEED_ID in self._gtfs_data:
+            return self.async_create_entry(
+                title=self._discovery_info[CONF_TITLE], data=self._gtfs_data
+            )
+        static_url: str = self._gtfs_data[CONF_STATIC_URL]
+        return self.async_create_entry(
+            title=next((agency.name for agency in handle.agencies if agency.name), None)
+            or URL(static_url).host
+            or static_url,
+            data={**self._gtfs_data, CONF_STATIC_FEED_ID: handle.static_feed_id},
+        )
+
+    @callback
+    def _async_update_reauth_entry(self, api_key: str) -> ConfigFlowResult:
+        """Save the new API key and reload the entry."""
+        entry = self._get_reauth_entry()
+        data_updates = {CONF_API_KEY: api_key}
+        # The update listener, which reloads, only exists once setup
+        # succeeded.
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_update_reload_and_abort(entry, data_updates=data_updates)
+        unchanged = entry.data.get(CONF_API_KEY) == api_key
+        result = self.async_update_and_abort(entry, data_updates=data_updates)
+        # The update listener reloads only when the data changed.
+        if unchanged:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return result
+
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Close the schedule a build made for this flow, which didn't add it."""
+        self._removed = True
+        if (task := self._build_task) is not None:
+            self._build_task = None
+            task.add_done_callback(_close_built_feed)
+
+    async def _async_step_gbfs_url(
         self, step_id: str, user_input: dict[str, Any] | None, current_url: str | None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            url: str = user_input[CONF_URL]
+            # Without surrounding whitespace, as gtfs_urls reads its URLs.
+            url: str = user_input[CONF_URL].strip()
             try:
                 system = await async_read_system(self.hass, url)
             except CannotAddSystem as err:
@@ -403,3 +805,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+
+def _close_built_feed(task: asyncio.Task[TransitFeedHandle]) -> None:
+    """Close the handle a finished build made; a failure needs nothing closed."""
+    if not task.cancelled() and task.exception() is None:
+        task.result().close()

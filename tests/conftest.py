@@ -45,7 +45,7 @@ def _lookup(strings: dict[str, Any], key: str) -> str | None:
 
 
 class FlowTranslationChecker:
-    """Check that GBFS flow results have translations.
+    """Check that flow results have translations.
 
     Mirrors the flow part of core's check_translations fixture, which
     pytest-homeassistant doesn't ship, and extends it to subentry flows.
@@ -166,6 +166,13 @@ class FlowTranslationChecker:
                 self._check(f"{prefix}.error.{error}", placeholders)
             return
 
+        if result["type"] is FlowResultType.SHOW_PROGRESS:
+            self._check(
+                f"{prefix}.step.{result['step_id']}.title", placeholders, required=False
+            )
+            self._check(f"{prefix}.progress.{result['progress_action']}", placeholders)
+            return
+
         if result["type"] is FlowResultType.MENU:
             # A mapping labels its options itself
             if isinstance(menu_options := result["menu_options"], list):
@@ -190,7 +197,7 @@ class FlowTranslationChecker:
 
 @pytest.fixture(autouse=True)
 def check_translations() -> Generator[None]:
-    """Fail a test whose GBFS flows show an untranslated key."""
+    """Fail a test whose flows show an untranslated key."""
     checker = FlowTranslationChecker()
     original = FlowManager._async_handle_step
 
@@ -206,6 +213,12 @@ def check_translations() -> Generator[None]:
 
     if checker.errors:
         pytest.fail("\n".join(dict.fromkeys(checker.errors)), pytrace=False)
+
+
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Use a temporary config directory: GTFS schedules are indexed there."""
+    return hass_tmp_config_dir
 
 
 @pytest.fixture(autouse=True)

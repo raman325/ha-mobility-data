@@ -45,13 +45,15 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
-    CONF_STATION_ID,
-    CONF_SYSTEM_ID,
     CONF_TITLE,
     DOMAIN,
+    FeedType,
+)
+from custom_components.mobility_data.gbfs.const import (
+    CONF_STATION_ID,
+    CONF_SYSTEM_ID,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
-    FeedType,
 )
 
 from . import (
@@ -90,6 +92,17 @@ async def test_user_flow(hass: HomeAssistant) -> None:
     assert result["title"] == "Example Bikes"
     assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
     assert result["result"].unique_id == "example_bikes"
+
+
+@pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
+async def test_user_flow_strips_whitespace(hass: HomeAssistant) -> None:
+    """Test a discovery URL is read and kept without surrounding whitespace."""
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: f" {V3_URL}\n"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
 
 
 @pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
@@ -310,7 +323,10 @@ async def test_reconfigure(
     aioclient_mock: AiohttpClientMocker,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test moving a loaded system to a new discovery URL reloads it."""
+    """Test moving a loaded system to a new discovery URL reloads it.
+
+    The URL is read and kept without surrounding whitespace.
+    """
     aioclient_mock.get(
         MIRROR_URL,
         text=await async_load_fixture(hass, "gbfs/v3/gbfs.json", DOMAIN),
@@ -321,7 +337,7 @@ async def test_reconfigure(
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_URL) == V3_URL
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: MIRROR_URL}
+        result["flow_id"], {CONF_URL: f" {MIRROR_URL} "}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -946,6 +962,30 @@ async def test_move_location_area(hass: HomeAssistant) -> None:
     assert subentry.unique_id == "40.72000,-74.00000,300"
     # The update listener reloaded the system.
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_move_location_area_keeps_its_radius(hass: HomeAssistant) -> None:
+    """Test a spot moved without a radius keeps the area's radius."""
+    entry = await _setup_dockless_with(
+        hass, [_area("area_office", "Office", OFFICE, "40.71000,-74.01000,250")]
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_office")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Office",
+            CONF_LOCATION: {CONF_LATITUDE: 40.72, CONF_LONGITUDE: -74.0},
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert dict(entry.subentries["area_office"].data) == {
+        CONF_LATITUDE: 40.72,
+        CONF_LONGITUDE: -74.0,
+        CONF_RADIUS: OFFICE[CONF_RADIUS],
+    }
+    assert entry.subentries["area_office"].unique_id == "40.72000,-74.00000,250"
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")

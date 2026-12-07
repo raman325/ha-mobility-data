@@ -32,16 +32,14 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.mobility_data.const import (
-    CONF_FEED_TYPE,
+from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
+from custom_components.mobility_data.gbfs.area import vehicles_in
+from custom_components.mobility_data.gbfs.const import (
     CONF_STATION_ID,
-    DOMAIN,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
     UPDATE_INTERVAL,
-    FeedType,
 )
-from custom_components.mobility_data.gbfs.area import vehicles_in
 
 from . import (
     BASE_URL,
