@@ -45,9 +45,11 @@ def failure_text(err: Exception) -> str:
     """Say why a feed couldn't be read, for a log or a message.
 
     A refused request (401 or 403) is named by its URL, which the library
-    gives without credentials, and says whether credentials were refused:
-    only those the user gave can be (in a URL, or the API key), never
-    credentials taken from the catalog or a producer's data.
+    gives without credentials, and says whether credentials were refused.
+    Where this is used, only those in a URL the user entered can be: a GTFS
+    schedule's download and the catalog export never carry the API key,
+    and a GBFS system's credentials are its URL's. A refused key is asked
+    for again instead.
     """
     if not isinstance(err, SourceAuthenticationError):
         return str(err)
