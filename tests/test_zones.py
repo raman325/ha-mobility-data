@@ -3,7 +3,7 @@
 from types import MappingProxyType
 from typing import Any
 
-from aiomobilitydatabase.feeds import Circle
+from aiomobilitydatabase import Circle
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 

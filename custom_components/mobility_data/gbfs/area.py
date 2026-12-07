@@ -3,7 +3,8 @@
 from collections.abc import Iterable
 from datetime import datetime
 
-from aiomobilitydatabase.feeds import Circle, GbfsVehicle, great_circle_m, in_circle
+from aiomobilitydatabase import Circle
+from aiomobilitydatabase.feeds import GbfsVehicle, great_circle_m, in_circle
 
 
 def vehicles_in(

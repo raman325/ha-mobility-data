@@ -5,7 +5,8 @@ import csv
 import io
 from typing import Any
 
-from aiomobilitydatabase.feeds import Circle, MobilityFeedsClient, PublicCatalog
+from aiomobilitydatabase import Circle
+from aiomobilitydatabase.feeds import MobilityFeedsClient, PublicCatalog
 import pytest
 from pytest_homeassistant.common import load_fixture
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker

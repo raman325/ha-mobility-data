@@ -5,7 +5,7 @@ from enum import StrEnum
 import math
 from typing import Any
 
-from aiomobilitydatabase.feeds import Circle
+from aiomobilitydatabase import Circle
 import probatio
 
 from homeassistant.components.device_tracker import (

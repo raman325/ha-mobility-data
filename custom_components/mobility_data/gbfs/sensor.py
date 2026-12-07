@@ -4,8 +4,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import override
 
+from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import (
-    Circle,
     GbfsFormFactor,
     GbfsPropulsionType,
     GbfsStation,

@@ -7,9 +7,8 @@ import re
 import sqlite3
 from typing import Any, override
 
-from aiomobilitydatabase import MobilityDatabaseError
+from aiomobilitydatabase import Circle, MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
-    Circle,
     FeedParseError,
     GbfsSystemInfo,
     SourceAuthenticationError,

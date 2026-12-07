@@ -4,9 +4,8 @@ from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from aiomobilitydatabase import BoundingBox, FeedStatus
+from aiomobilitydatabase import BoundingBox, Circle, FeedStatus
 from aiomobilitydatabase.feeds import (
-    Circle,
     PublicCatalog,
     PublicGtfsFeed,
     PublicGtfsRtFeed,

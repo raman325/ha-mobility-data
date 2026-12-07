@@ -3,7 +3,8 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from aiomobilitydatabase.feeds import Circle, GbfsVehicle
+from aiomobilitydatabase import Circle
+from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
 
 from custom_components.mobility_data.gbfs.area import nearest_m, vehicles_in
