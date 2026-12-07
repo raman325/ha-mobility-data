@@ -41,7 +41,9 @@ def _has_credentials(url: str) -> bool:
     return parsed.raw_user is not None or parsed.raw_password is not None
 
 
-async def async_open_system(hass: HomeAssistant, url: str) -> GbfsFeedHandle:
+async def async_open_system(
+    hass: HomeAssistant, url: str, *, entered: bool = True
+) -> GbfsFeedHandle:
     """Open a GBFS system by its auto-discovery URL, with the URL's credentials.
 
     The library sends a discovery URL's own credentials to that URL only,
@@ -52,9 +54,12 @@ async def async_open_system(hass: HomeAssistant, url: str) -> GbfsFeedHandle:
     carried them says credentials were sent. As the library sends a URL's
     credentials: Basic auth of the user and password, percent-escapes
     decoded, in Latin-1 (feed_url_problem refused any it can't carry).
+
+    Only for a URL the user ``entered``: credentials in one taken from the
+    catalog are the catalog's, which the library alone handles.
     """
     client = async_get_client(hass)
-    if not _has_credentials(url):
+    if not entered or not _has_credentials(url):
         return await client.get_gbfs_feed_from_url(url)
     parsed = URL(url)
     auth = encode_basic_auth(parsed.user or "", parsed.password or "", "latin-1")
@@ -63,20 +68,23 @@ async def async_open_system(hass: HomeAssistant, url: str) -> GbfsFeedHandle:
     )
 
 
-async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
+async def async_read_system(
+    hass: HomeAssistant, url: str, *, entered: bool = True
+) -> GbfsSystemInfo:
     """Read a system's identity, requiring it to list stations or vehicles.
 
     A system qualifies if it lists a station file or a vehicle file, even if
     it has no stations or vehicles right now (a seasonal system). The station
     and vehicle files it lists are read (a docked system's optional vehicle
     file may be missing), so a broken feed is refused here instead of failing
-    setup.
+    setup. ``entered``: whether the user entered the URL (see
+    :func:`async_open_system`).
     """
     # The reason never holds any part of the URL, so it can be shown.
     if (problem := feed_url_problem(url)) is not None:
         raise CannotAddSystem("invalid_url", {"problem": problem})
     try:
-        feed = await async_open_system(hass, url)
+        feed = await async_open_system(hass, url, entered=entered)
         system = await feed.get_system_info()
         files = await feed.get_file_names()
         # Each is empty when its file isn't listed. A listed file that can't be
@@ -90,7 +98,7 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
         # The URL's credentials don't go to another origin than its own.
         raise CannotAddSystem(
             "credentials_not_sent"
-            if _has_credentials(url)
+            if entered and _has_credentials(url)
             else "authentication_required"
         ) from err
     except SourceConnectionError as err:

@@ -15,6 +15,8 @@ from aiomobilitydatabase.feeds import (
 
 from homeassistant.util.location import distance
 
+from .client import url_without_credentials
+
 # A GTFS feed whose box has a longer diagonal covers a large region, in meters.
 LARGE_REGION_M = 200_000
 # The most realtime feeds the catalog lists at once.
@@ -68,9 +70,9 @@ async def async_find_gbfs_feeds(
 ) -> list[GbfsCandidate]:
     """Return the catalog's GBFS systems whose box meets the circle, nearest first.
 
-    Left out: systems without an auto-discovery URL, systems that need
-    authentication, and systems the catalog redirects to a replacement (which
-    is a catalog row of its own). In the catalog's order: by the distance
+    Left out: systems without an auto-discovery URL or with credentials in
+    it, systems that need authentication, and systems the catalog redirects
+    to a replacement (which is a catalog row of its own). In the catalog's order: by the distance
     from the circle's center to the box (0 for a box covering the center),
     then by id.
     """
@@ -82,6 +84,9 @@ async def async_find_gbfs_feeds(
         )
         for feed in await catalog.get_gbfs_feeds_in(circle)
         if feed.source_info.producer_url is not None
+        # Credentials in it are the catalog's, not the user's to send.
+        and url_without_credentials(feed.source_info.producer_url)
+        == feed.source_info.producer_url
         and feed.source_info.authentication_type in (None, 0)
         and not any(redirect.target_id for redirect in feed.redirects or ())
     ]

@@ -133,6 +133,8 @@ async def test_find_across_the_antimeridian_lists_a_system_once(
 async def test_find_filters(catalog_of: CatalogOf) -> None:
     """Test systems without a URL, needing authentication or replaced are left out.
 
+    So are systems whose URL carries credentials.
+
     A redirect without a target replaces nothing.
     """
     catalog = catalog_of(
@@ -140,6 +142,12 @@ async def test_find_filters(catalog_of: CatalogOf) -> None:
             _box_row("a", HOME_BOX, provider="A Bikes"),
             _box_row("keyed", HOME_BOX, **{"urls.authentication_type": "1"}),
             _box_row("no_url", HOME_BOX, **{"urls.direct_download": ""}),
+            # Credentials in the catalog's URL aren't the user's to send.
+            _box_row(
+                "credentials",
+                HOME_BOX,
+                **{"urls.direct_download": "https://u:p@c.example.com/gbfs.json"},
+            ),
             _box_row(
                 "unstated",
                 HOME_BOX,

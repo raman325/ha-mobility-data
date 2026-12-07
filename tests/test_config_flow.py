@@ -415,7 +415,7 @@ async def test_feeds_skip_says_why_a_url_cannot_be_fetched(
         text=(
             f"{header}\n"
             "gbfs-bad,gbfs,,US,New York,New York,Bad Bikes,,,,,,"
-            "https://us%3Aer:pw@gbfs.example.com/gbfs.json,0,,,,,"
+            "http://[::1/gbfs.json,0,,,,,"
             "40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,\n"
         ),
     )
@@ -423,8 +423,7 @@ async def test_feeds_skip_says_why_a_url_cannot_be_fetched(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "nothing_added"
     assert result["description_placeholders"] == {
-        "skipped": "- Bad Bikes: The URL can't be fetched: "
-        "the URL's user-id holds a colon."
+        "skipped": "- Bad Bikes: The URL can't be fetched: the URL doesn't parse."
     }
 
 

@@ -401,7 +401,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> GbfsSystemInfo | CannotAddSystem:
         """Read a picked system; why it can't be added if it can't."""
         try:
-            system = await async_read_system(self.hass, candidate.url)
+            system = await async_read_system(self.hass, candidate.url, entered=False)
         except CannotAddSystem as err:
             return err
         except Exception:
