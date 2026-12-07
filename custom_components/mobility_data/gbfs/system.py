@@ -11,7 +11,10 @@ from yarl import URL
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.mobility_data.client import async_get_client
+from custom_components.mobility_data.client import (
+    async_get_client,
+    url_without_credentials,
+)
 
 from .const import STATION_FILE, VEHICLE_FILES
 
@@ -58,4 +61,10 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
 
 def system_title(system: GbfsSystemInfo, url: str, fallback: str | None = None) -> str:
     """Name a system by itself, then by what found it, then by its host."""
-    return system.name or system.operator or fallback or URL(url).host or url
+    return (
+        system.name
+        or system.operator
+        or fallback
+        or URL(url).host
+        or url_without_credentials(url)
+    )

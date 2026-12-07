@@ -281,8 +281,10 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     await client.close()
                 if not errors:
                     entries = self._async_current_entries(include_ignore=False)
+                    # Without credentials: a system added by its URL with
+                    # them is the one the catalog lists without.
                     configured_urls = {
-                        entry.data[CONF_URL]
+                        url_without_credentials(entry.data[CONF_URL])
                         for entry in entries
                         if entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS
                     }
@@ -294,7 +296,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._gbfs_candidates = {
                         candidate.feed_id: candidate
                         for candidate in gbfs_candidates
-                        if candidate.url not in configured_urls
+                        if url_without_credentials(candidate.url) not in configured_urls
                     }
                     self._gtfs_candidates = {
                         candidate.feed_id: candidate

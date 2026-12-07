@@ -198,6 +198,23 @@ async def test_search_leaves_out_configured_systems(hass: HomeAssistant) -> None
     ]
 
 
+@pytest.mark.usefixtures("mock_catalog")
+async def test_search_leaves_out_systems_configured_with_credentials(
+    hass: HomeAssistant,
+) -> None:
+    """Test a system added by its URL with credentials isn't offered again."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="example_bikes",
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL.replace("https://", "https://user:secret@"),
+        },
+    ).add_to_hass(hass)
+    result = await _search(hass)
+    assert ("gbfs-example", "Example Bikes") not in _gbfs_options(result)
+
+
 async def test_search_again_revalidates_the_kept_export(
     hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
