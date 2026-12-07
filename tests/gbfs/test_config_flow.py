@@ -111,10 +111,11 @@ async def test_user_flow_sends_the_credentials_to_every_file(
 ) -> None:
     """Test a URL's credentials go, as Basic auth, to each file it is read by.
 
-    The entry keeps the URL as entered.
+    Percent-escapes are decoded, and the pair encoded in Latin-1 as the
+    library encodes a URL's. The entry keeps the URL as entered.
     """
     mock_feed(aioclient_mock, "v3")
-    url = V3_URL.replace("https://", "https://rider:s%40cret@")
+    url = V3_URL.replace("https://", "https://rider:s%40p%C3%A9ss@")
     result = await start_gbfs_url_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: url}
@@ -125,9 +126,30 @@ async def test_user_flow_sends_the_credentials_to_every_file(
         (sent.path, headers["Authorization"])
         for _, sent, _, headers in aioclient_mock.mock_calls
     } == {
-        (f"/v3/{name}.json", encode_basic_auth("rider", "s@cret"))
+        (f"/v3/{name}.json", encode_basic_auth("rider", "s@péss", "latin-1"))
         for name in ("gbfs", "system_information", "station_information")
-    } | {("/v3/station_status.json", encode_basic_auth("rider", "s@cret"))}
+    } | {("/v3/station_status.json", encode_basic_auth("rider", "s@péss", "latin-1"))}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_credentials_not_sent_to_another_origin(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a file at another origin than the URL's gets no credentials.
+
+    Its refusal says the credentials couldn't go there.
+    """
+    aioclient_mock.get(MIRROR_URL, text=load_fixture("gbfs/v3/gbfs.json", DOMAIN))
+    aioclient_mock.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED)
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MIRROR_URL.replace("https://", "https://user:secret@")},
+    )
+    assert result["errors"] == {"base": "credentials_not_sent"}
+    sent = {str(url): headers for _, url, _, headers in aioclient_mock.mock_calls}
+    assert sent[MIRROR_URL]["Authorization"] == encode_basic_auth("user", "secret")
+    assert "Authorization" not in (sent[SYSTEM_INFORMATION_URL] or {})
 
 
 @pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
