@@ -847,26 +847,30 @@ async def test_gtfs_urls_refused_credentials_name_each_field_with_the_url(
     )
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
 async def test_gtfs_urls_refused_realtime_without_credentials_is_added(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a realtime URL without credentials refused doesn't stop the feed.
 
-    Like any other failure of a realtime feed, it is skipped until it works.
+    Like any other failure of a realtime feed, it is skipped until it works;
+    a warning names the field and the URL, without its query, which can
+    hold a key.
     """
+    refused = f"{VEHICLE_POSITIONS_URL}?key=secret"
     serve_schedule(aioclient_mock, STATIC_URL)
-    aioclient_mock.get(VEHICLE_POSITIONS_URL, status=HTTPStatus.UNAUTHORIZED)
+    aioclient_mock.get(refused, status=HTTPStatus.UNAUTHORIZED)
     result = await _start_gtfs_urls(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {
-            CONF_STATIC_URL: STATIC_URL,
-            CONF_VEHICLE_POSITIONS_URL: VEHICLE_POSITIONS_URL,
-        },
+        {CONF_STATIC_URL: STATIC_URL, CONF_VEHICLE_POSITIONS_URL: refused},
     )
     result = await _build(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert any(
-        call[1] == URL(VEHICLE_POSITIONS_URL) for call in aioclient_mock.mock_calls
-    )
+    assert any(call[1] == URL(refused) for call in aioclient_mock.mock_calls)
+    assert (
+        f"The vehicle positions URL {VEHICLE_POSITIONS_URL} refused the request "
+        "(401); it is skipped until it accepts it"
+    ) in caplog.text
+    assert "secret" not in caplog.text

@@ -735,7 +735,32 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 handle.close()
                 raise
+            if CONF_FEED_ID not in self._gtfs_data:
+                self._warn_refused_realtime(handle)
         return handle
+
+    def _warn_refused_realtime(self, handle: TransitFeedHandle) -> None:
+        """Warn of each realtime URL the user entered that refused the request.
+
+        Without credentials of the user's, a refusal is skipped as any other
+        failure is, so the feed is added; until the URL accepts, its kind of
+        update doesn't work, which only a warning tells. The library keys a
+        URL feed's sources by URL, and names each by it without credentials,
+        query or fragment.
+        """
+        errors = handle.realtime_source_errors
+        for key in RT_URL_KEYS:
+            if isinstance(
+                error := errors.get(self._gtfs_data.get(key, "")),
+                SourceAuthenticationError,
+            ):
+                _LOGGER.warning(
+                    "The %s URL %s refused the request (%s); it is skipped until it "
+                    "accepts it",
+                    key.removesuffix("_url").replace("_", " "),
+                    error.url,
+                    error.status,
+                )
 
     @callback
     def _async_build_progress(self, progress: StaticBuildProgress) -> None:
