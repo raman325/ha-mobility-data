@@ -290,6 +290,32 @@ async def test_user_flow_errors(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+INVALID_URL_CASES = [
+    pytest.param("http://[::1", "the URL doesn't parse", id="malformed_url"),
+    pytest.param(
+        "ftp://gbfs.example.com/gbfs.json", "unsupported URL scheme", id="ftp"
+    ),
+    pytest.param(
+        "https://us%3Aer:pw@gbfs.example.com/gbfs.json",
+        "the URL's user-id holds a colon",
+        id="unsendable_credentials",
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "problem"), INVALID_URL_CASES)
+async def test_user_flow_invalid_url_says_why(
+    hass: HomeAssistant, url: str, problem: str
+) -> None:
+    """Test a URL no request can be made to is refused with the reason."""
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: url}
+    )
+    assert result["errors"] == {"base": "invalid_url"}
+    assert result["description_placeholders"] == {"problem": problem}
+
+
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
 async def test_user_flow_unexpected_error(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
@@ -413,6 +439,20 @@ async def test_reconfigure_errors(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(("url", "problem"), INVALID_URL_CASES)
+async def test_reconfigure_invalid_url_says_why(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, url: str, problem: str
+) -> None:
+    """Test reconfiguring to a URL no request can be made to says why."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: url}
+    )
+    assert result["errors"] == {"base": "invalid_url"}
+    assert result["description_placeholders"] == {"problem": problem}
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")

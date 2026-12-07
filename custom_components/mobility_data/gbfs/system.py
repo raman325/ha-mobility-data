@@ -1,5 +1,7 @@
 """Reading a GBFS system before it is added."""
 
+from collections.abc import Mapping
+
 from aiomobilitydatabase.feeds import (
     FeedParseError,
     GbfsSystemInfo,
@@ -22,10 +24,13 @@ from .const import STATION_FILE, VEHICLE_FILES
 class CannotAddSystem(Exception):
     """The URL doesn't lead to a GBFS system this integration can add."""
 
-    def __init__(self, reason: str) -> None:
-        """Keep the translation key saying why."""
+    def __init__(
+        self, reason: str, placeholders: Mapping[str, str] | None = None
+    ) -> None:
+        """Keep the translation key saying why, and what its text names."""
         super().__init__(reason)
         self.reason = reason
+        self.placeholders: Mapping[str, str] = placeholders or {}
 
 
 async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
@@ -37,8 +42,9 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
     file may be missing), so a broken feed is refused here instead of failing
     setup.
     """
-    if feed_url_problem(url) is not None:
-        raise CannotAddSystem("invalid_url")
+    # The reason never holds any part of the URL, so it can be shown.
+    if (problem := feed_url_problem(url)) is not None:
+        raise CannotAddSystem("invalid_url", {"problem": problem})
     try:
         feed = await async_get_client(hass).get_gbfs_feed_from_url(url)
         system = await feed.get_system_info()

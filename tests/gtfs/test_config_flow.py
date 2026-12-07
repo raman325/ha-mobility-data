@@ -61,6 +61,8 @@ from . import (
     start_discovery,
 )
 
+TRIP_UPDATES_URL = "https://transit.example.com/trip_updates.pb"
+
 
 @pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
 async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
@@ -579,31 +581,73 @@ async def test_gtfs_urls_already_configured_with_other_credentials(
     assert aioclient_mock.call_count == 0
 
 
-async def test_gtfs_urls_invalid(hass: HomeAssistant) -> None:
-    """Test a URL no request can be made to is refused, keeping what was entered.
+@pytest.mark.parametrize(
+    ("bad", "problem"),
+    [
+        (
+            {CONF_STATIC_URL: "ftp://transit.example.com/gtfs.zip"},
+            "unsupported URL scheme",
+        ),
+        ({CONF_TRIP_UPDATES_URL: "http://[::1"}, "the URL doesn't parse"),
+        (
+            # Basic auth can't carry a colon in the user-id.
+            {
+                CONF_VEHICLE_POSITIONS_URL: (
+                    "https://us%3Aer:pw@transit.example.com/vp.pb"
+                )
+            },
+            "the URL's user-id holds a colon",
+        ),
+        ({CONF_SERVICE_ALERTS_URL: "alerts"}, "unsupported URL scheme"),
+    ],
+)
+async def test_gtfs_urls_invalid(
+    hass: HomeAssistant, bad: dict[str, str], problem: str
+) -> None:
+    """Test a URL no request can be made to is refused with the reason.
 
-    That is one that isn't http or https, or whose credentials can't be sent.
+    What was entered is kept.
     """
     result = await _start_gtfs_urls(hass)
     user_input = {
-        CONF_STATIC_URL: "ftp://transit.example.com/gtfs.zip",
-        CONF_TRIP_UPDATES_URL: "trip updates",
-        # Basic auth can't carry a colon in the user-id.
-        CONF_VEHICLE_POSITIONS_URL: "https://us%3Aer:pw@transit.example.com/vp.pb",
+        CONF_STATIC_URL: STATIC_URL,
+        CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL,
         CONF_SERVICE_ALERTS_URL: ALERTS_URL,
+        **bad,
     }
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {
-        CONF_STATIC_URL: "invalid_url",
-        CONF_TRIP_UPDATES_URL: "invalid_url",
-        CONF_VEHICLE_POSITIONS_URL: "invalid_url",
-    }
+    assert result["errors"] == dict.fromkeys(bad, "invalid_url")
+    assert result["description_placeholders"] == {"problem": problem}
     schema = result["data_schema"].schema
     for key, value in user_input.items():
         assert get_schema_suggested_value(schema, key) == value
+
+
+async def test_gtfs_urls_invalid_one_at_a_time(hass: HomeAssistant) -> None:
+    """Test only the first URL that can't be fetched is named, with its reason.
+
+    The reason is the form's, so naming more would name it for URLs it isn't
+    about; the next is named once the first is corrected.
+    """
+    result = await _start_gtfs_urls(hass)
+    user_input = {
+        CONF_STATIC_URL: STATIC_URL,
+        CONF_TRIP_UPDATES_URL: "http://[::1",
+        CONF_VEHICLE_POSITIONS_URL: "ftp://transit.example.com/vp.pb",
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["errors"] == {CONF_TRIP_UPDATES_URL: "invalid_url"}
+    assert result["description_placeholders"] == {"problem": "the URL doesn't parse"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**user_input, CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL}
+    )
+    assert result["errors"] == {CONF_VEHICLE_POSITIONS_URL: "invalid_url"}
+    assert result["description_placeholders"] == {"problem": "unsupported URL scheme"}
 
 
 async def test_gtfs_urls_already_configured(

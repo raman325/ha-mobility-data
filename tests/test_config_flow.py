@@ -405,6 +405,29 @@ async def test_feeds_skip_picks_that_cannot_be_added(
     assert _discovery_flows(hass) == ["Example Bikes"]
 
 
+async def test_feeds_skip_says_why_a_url_cannot_be_fetched(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a pick whose URL no request can be made to is named with the reason."""
+    header = load_fixture("feeds_v2.csv", DOMAIN).splitlines()[0]
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=(
+            f"{header}\n"
+            "gbfs-bad,gbfs,,US,New York,New York,Bad Bikes,,,,,,"
+            "https://us%3Aer:pw@gbfs.example.com/gbfs.json,0,,,,,"
+            "40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,\n"
+        ),
+    )
+    result = await _pick(hass, "gbfs-bad")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "nothing_added"
+    assert result["description_placeholders"] == {
+        "skipped": "- Bad Bikes: The URL can't be fetched: "
+        "the URL's user-id holds a colon."
+    }
+
+
 @pytest.mark.usefixtures("mock_catalog")
 async def test_feeds_nothing_added(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker

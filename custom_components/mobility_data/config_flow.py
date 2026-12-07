@@ -210,6 +210,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Add a GTFS feed by the URLs of its schedule and realtime feeds."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
         if user_input is not None:
             # Without surrounding whitespace, which a URL can't have but an
             # http check lets through; a cleared field is left out.
@@ -221,12 +222,15 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     if (url := (user_input.get(key) or "").strip())
                 },
             }
-            errors = {
-                key: "invalid_url"
-                for key, url in urls.items()
-                if feed_url_problem(url) is not None
-            }
-            if not errors:
+            # The first URL no request can be made to, with why: the reason
+            # never holds any part of the URL. Only one is named, as the
+            # form shows one reason.
+            for key, url in urls.items():
+                if (problem := feed_url_problem(url)) is not None:
+                    errors[key] = "invalid_url"
+                    placeholders["problem"] = problem
+                    break
+            else:
                 # Before downloading anything. Credentials in the URL are kept
                 # and sent, but stay out of the ID: the same schedule with
                 # other credentials is the same feed.
@@ -242,6 +246,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 GTFS_URLS_SCHEMA, user_input
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_search(
@@ -395,15 +400,17 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             ).items()
         }
 
-    async def _async_check(self, candidate: GbfsCandidate) -> GbfsSystemInfo | str:
+    async def _async_check(
+        self, candidate: GbfsCandidate
+    ) -> GbfsSystemInfo | CannotAddSystem:
         """Read a picked system; why it can't be added if it can't."""
         try:
             system = await async_read_system(self.hass, candidate.url)
         except CannotAddSystem as err:
-            return err.reason
+            return err
         except Exception:
             _LOGGER.exception("Unexpected exception reading a GBFS system")
-            return "unknown"
+            return CannotAddSystem("unknown")
         return system
 
     async def _async_discover(
@@ -415,7 +422,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         feed whose discovery flow started is counted; every other pick is
         named with why it isn't offered.
         """
-        checked: list[GbfsSystemInfo | str] = await gather_with_limited_concurrency(
+        checked: list[
+            GbfsSystemInfo | CannotAddSystem
+        ] = await gather_with_limited_concurrency(
             CHECK_CONCURRENCY,
             *(self._async_check(candidate) for candidate in gbfs_picks),
         )
@@ -435,8 +444,11 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         offered: dict[str, str] = {}
         for candidate, checked_system in zip(gbfs_picks, checked, strict=True):
             label = gbfs_labels[candidate.feed_id]
-            if isinstance(checked_system, str):
-                skipped.append(f"- {label}: {text(checked_system)}")
+            if isinstance(checked_system, CannotAddSystem):
+                why = text(checked_system.reason)
+                for name, value in checked_system.placeholders.items():
+                    why = why.replace(f"{{{name}}}", value)
+                skipped.append(f"- {label}: {why}")
                 continue
             if (other := offered.get(checked_system.system_id)) is not None:
                 same = text("same_system").replace("{other}", other)
@@ -771,6 +783,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self, step_id: str, user_input: dict[str, Any] | None, current_url: str | None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
         if user_input is not None:
             # Without surrounding whitespace, as gtfs_urls reads its URLs.
             url: str = user_input[CONF_URL].strip()
@@ -778,6 +791,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 system = await async_read_system(self.hass, url)
             except CannotAddSystem as err:
                 errors["base"] = err.reason
+                placeholders.update(err.placeholders)
             except Exception:
                 _LOGGER.exception("Unexpected exception reading a GBFS system")
                 errors["base"] = "unknown"
@@ -809,6 +823,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 URL_SCHEMA, user_input or {CONF_URL: current_url}
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
 
