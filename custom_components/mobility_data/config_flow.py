@@ -64,7 +64,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
-from .client import async_create_client, failure_text, url_without_credentials
+from .client import async_create_client, url_without_credentials
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -613,17 +613,16 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_show_reauth_form(
-        self, errors: dict[str, str], error: str | None = None
+        self, errors: dict[str, str], why: Mapping[str, str] | None = None
     ) -> ConfigFlowResult:
-        """Show the form asking for a new API key."""
+        """Show the form asking for a new API key, with what the error names."""
         entry = self._get_reauth_entry()
         placeholders = {
             "name": entry.title,
             # The catalog's page of the feed lists its realtime feeds.
             "url": _catalog_page(entry.data[CONF_FEED_ID]),
+            **(why or {}),
         }
-        if error is not None:
-            placeholders["error"] = error
         return self.async_show_form(
             step_id="reauth_api_key",
             data_schema=API_KEY_SCHEMA,
@@ -633,18 +632,18 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_ask_api_key_again(
-        self, base: str, *, error: str | None = None
+        self, base: str, *, why: Mapping[str, str] | None = None
     ) -> ConfigFlowResult:
         """Show the API key form again, with why the build failed.
 
         Only reauth shows a failure other than a refused key, so only its form
-        takes the error's text.
+        takes what the error names.
         """
         self._build_phase = StaticBuildPhase.DOWNLOAD
         self._build_fraction = None
         if self.source == SOURCE_REAUTH:
-            return self._async_show_reauth_form({"base": base}, error)
-        assert error is None
+            return self._async_show_reauth_form({"base": base}, why)
+        assert why is None
         return self._async_show_api_key_form({"base": base})
 
     @callback
@@ -671,7 +670,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 if key in self._gtfs_data
             },
             dict.fromkeys(keys, "url_credentials_refused"),
-            {"error": failure_text(err)},
+            _refusal(err),
         )
 
     @callback
@@ -774,16 +773,17 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self._async_ask_api_key_again("invalid_auth")
                 if CONF_FEED_ID not in self._gtfs_data:
                     return self._async_show_refused_urls(err)
+            # A refusal is said in the user's language; any other failure in
+            # the library's words.
+            if isinstance(err, SourceAuthenticationError):
+                reason, why = "download_refused", _refusal(err)
+            else:
+                reason, why = "build_failed", {"error": str(err)}
             # Aborting a reauth flow would drop its prompt while the entry
             # stays broken.
             if self.source == SOURCE_REAUTH:
-                return self._async_ask_api_key_again(
-                    "build_failed", error=failure_text(err)
-                )
-            return self.async_abort(
-                reason="build_failed",
-                description_placeholders={"error": failure_text(err)},
-            )
+                return self._async_ask_api_key_again(reason, why=why)
+            return self.async_abort(reason=reason, description_placeholders=why)
         except Exception:
             _LOGGER.exception("Unexpected exception building a GTFS schedule")
             if self.source == SOURCE_REAUTH:
@@ -881,3 +881,12 @@ def _close_built_feed(task: asyncio.Task[TransitFeedHandle]) -> None:
     """Close the handle a finished build made; a failure needs nothing closed."""
     if not task.cancelled() and task.exception() is None:
         task.result().close()
+
+
+def _refusal(err: SourceAuthenticationError) -> dict[str, str]:
+    """Name a refused request for its translated text: its URL and status.
+
+    The library gives the URL without credentials, query or fragment; it
+    has one for every request it makes.
+    """
+    return {"refused_url": err.url or "", "status": str(err.status)}

@@ -11,6 +11,7 @@
       "credentials_refused": "This system refused the user name and password in the URL.",
       "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
       "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
+      "download_refused": "The transit feed couldn't be downloaded: {refused_url} refused the request ({status}).",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_url": "The URL can't be fetched: {problem}.",
       "large_region": "{label} (large region)",
@@ -29,6 +30,7 @@
       "catalog_unreadable": "The Mobility Database catalog couldn't be read. Try again later.",
       "credentials_not_sent": "This system refused access to a file at another address than its URL's (another host, port or scheme). The user name and password in its URL are sent only to its own address.",
       "credentials_refused": "This system refused the user name and password in the URL.",
+      "download_refused": "The transit feed couldn't be downloaded: {refused_url} refused the request ({status}).",
       "invalid_api_key": "Enter the key as the producer gave it, in printable ASCII characters.",
       "invalid_auth": "The producer refused this key.",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
@@ -38,7 +40,7 @@
       "no_feeds": "No feeds that can be added were found here. Try a larger radius.",
       "nothing_selected": "Pick at least one feed.",
       "unknown": "Unexpected error",
-      "url_credentials_refused": "{error}. Check the user name and password in it."
+      "url_credentials_refused": "{refused_url} refused the user name and password in this URL ({status})."
     },
     "progress": {
       "check": "Checking the realtime feeds with the producer.",

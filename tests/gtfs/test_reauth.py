@@ -269,8 +269,7 @@ async def test_reauth_refused_schedule_is_a_failed_build(
     result = await _submit(hass, result, "new")
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_api_key"
-    assert result["errors"] == {"base": "build_failed"}
-    assert result["description_placeholders"]["error"] == (
-        f"{LATEST_URL} refused the request (403)"
-    )
+    assert result["errors"] == {"base": "download_refused"}
+    assert result["description_placeholders"]["refused_url"] == LATEST_URL
+    assert result["description_placeholders"]["status"] == "403"
     assert catalog_entry.data[CONF_API_KEY] == "old"

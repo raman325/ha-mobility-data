@@ -699,10 +699,11 @@ async def test_discovery_refused_download_is_a_failed_build(
     aioclient_mock.get(refused, status=HTTPStatus.FORBIDDEN)
     result = await _confirm_and_build(hass)
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "build_failed"
-    assert result["description_placeholders"]["error"] == (
-        f"{refused} refused the request (403)"
-    )
+    assert result["reason"] == "download_refused"
+    assert result["description_placeholders"] == {
+        "refused_url": refused,
+        "status": "403",
+    }
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
@@ -721,10 +722,11 @@ async def test_gtfs_urls_refused_download_is_a_failed_build(
     )
     result = await _build(hass, result)
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "build_failed"
-    assert result["description_placeholders"]["error"] == (
-        f"{STATIC_URL} refused the request (401)"
-    )
+    assert result["reason"] == "download_refused"
+    assert result["description_placeholders"] == {
+        "refused_url": STATIC_URL,
+        "status": "401",
+    }
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
@@ -736,7 +738,8 @@ def _assert_refused_on(
     assert result["step_id"] == "gtfs_urls"
     assert result["errors"] == dict.fromkeys(keys, "url_credentials_refused")
     assert result["description_placeholders"] == {
-        "error": f"{refused} refused the credentials in the feed's URL (401)"
+        "refused_url": refused,
+        "status": "401",
     }
     schema = result["data_schema"].schema
     for key, value in user_input.items():
