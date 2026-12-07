@@ -42,13 +42,17 @@ GBFS)** and choose one of:
   adding a system this way.
 - **Enter a transit feed's GTFS URLs**: the schedule (a zip file) and,
   optionally, its GTFS Realtime trip updates, vehicle positions and service
-  alerts. Use this for a feed that isn't in the catalog. Realtime feeds
-  that need an API key can't be added this way.
+  alerts. Use this for a feed that isn't in the catalog. A user name and
+  password in a URL (`https://user:password@host/…`) are sent with its
+  requests, as HTTP Basic authentication, and kept out of the entry's ID
+  and title. Realtime feeds that need an API key can't be added this way.
 
 A system can be added if it lists docking stations or free-floating
-vehicles. A seasonal system with no stations right now is fine. Systems
-that refuse access (HTTP 401 or 403) can't be added, because the
-integration doesn't support credentials for them.
+vehicles. A seasonal system with no stations right now is fine. A system
+that refuses access (HTTP 401 or 403) can be added only if it takes a user
+name and password (HTTP Basic authentication): add it by its URL with them
+in it, as `https://user:password@host/…`. They are sent with its requests,
+and kept out of the entry's ID and title.
 
 The search lists transit feeds too, under **Transit schedules (GTFS)**.
 Feeds the catalog gives a status other than active (inactive, deprecated,

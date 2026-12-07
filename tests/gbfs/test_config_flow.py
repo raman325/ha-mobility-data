@@ -241,6 +241,18 @@ URL_ERROR_CASES = [
         id="forbidden",
     ),
     pytest.param(
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: m.get(V3_URL, status=HTTPStatus.UNAUTHORIZED),
+        "credentials_refused",
+        id="credentials_refused",
+    ),
+    pytest.param(
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: m.get(V3_URL, status=HTTPStatus.FORBIDDEN),
+        "credentials_refused",
+        id="credentials_forbidden",
+    ),
+    pytest.param(
         V2_URL,
         _serve_v2_without_stations,
         "cannot_connect",

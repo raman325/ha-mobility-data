@@ -55,7 +55,10 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
         if VEHICLE_FILES & files:
             await feed.get_vehicles()
     except SourceAuthenticationError as err:
-        raise CannotAddSystem("authentication_required") from err
+        # Credentials in the URL are sent, as Basic auth.
+        raise CannotAddSystem(
+            "credentials_refused" if err.credentials_sent else "authentication_required"
+        ) from err
     except SourceConnectionError as err:
         raise CannotAddSystem("cannot_connect") from err
     except FeedParseError as err:

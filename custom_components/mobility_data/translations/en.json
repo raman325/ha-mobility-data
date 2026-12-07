@@ -4,9 +4,10 @@
     "abort": {
       "already_configured": "This feed is already added.",
       "already_in_progress": "It's already waiting under **Discovered**, or being added.",
-      "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
+      "authentication_required": "This system refused access. If it takes a user name and password, add it by its GBFS URL with them in it: `https://user:password@host/…`.",
       "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
       "cannot_connect": "Failed to connect",
+      "credentials_refused": "This system refused the user name and password in the URL.",
       "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
       "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
@@ -21,10 +22,11 @@
       "unknown": "Unexpected error"
     },
     "error": {
-      "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
+      "authentication_required": "This system refused access. If it takes a user name and password, put them in its URL: `https://user:password@host/…`.",
       "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
       "cannot_connect": "Failed to connect",
       "catalog_unreadable": "The Mobility Database catalog couldn't be read. Try again later.",
+      "credentials_refused": "This system refused the user name and password in the URL.",
       "invalid_api_key": "Enter the key as the producer gave it, in printable ASCII characters.",
       "invalid_auth": "The producer refused this key.",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
