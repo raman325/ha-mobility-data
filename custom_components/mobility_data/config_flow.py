@@ -13,7 +13,6 @@ from aiomobilitydatabase.feeds import (
     Circle,
     FeedParseError,
     GbfsSystemInfo,
-    PublicCatalog,
     SourceAuthenticationError,
     SourceConnectionError,
     StaticBuildPhase,
@@ -186,12 +185,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         # A StaticBuildPhase, or BUILD_CHECK.
         self._build_phase: str = StaticBuildPhase.DOWNLOAD
         self._build_fraction: float | None = None
-        self._removed = False
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
         self._gtfs_candidates: dict[str, GtfsCandidate] = {}
-        # The flow's own: its cache holds the parsed export (megabytes) until
-        # the catalog is dropped, so it goes with the flow.
-        self._catalog: PublicCatalog | None = None
 
     @classmethod
     @callback
@@ -274,19 +269,26 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     longitude=location[CONF_LONGITUDE],
                     radius_m=location[CONF_RADIUS],
                 )
-                if self._catalog is None:
-                    self._catalog = async_create_client(self.hass).public_catalog
+                # A client of its own: closing it releases the parsed export
+                # (megabytes), and the copy it keeps in the cache directory
+                # makes the next search a revalidation, not a download.
+                client = async_create_client(self.hass)
                 try:
-                    gbfs_candidates = await async_find_gbfs_feeds(self._catalog, circle)
-                    gtfs_candidates = await async_find_gtfs_feeds(self._catalog, circle)
-                except SourceConnectionError:
+                    catalog = client.public_catalog
+                    gbfs_candidates = await async_find_gbfs_feeds(catalog, circle)
+                    gtfs_candidates = await async_find_gtfs_feeds(catalog, circle)
+                # A refused export (401/403) isn't the user's to fix: the
+                # public export takes no credentials.
+                except SourceConnectionError, SourceAuthenticationError:
                     errors["base"] = "cannot_connect"
                 except FeedParseError:
                     errors["base"] = "catalog_unreadable"
                 except Exception:
                     _LOGGER.exception("Unexpected exception searching the catalog")
                     errors["base"] = "unknown"
-                else:
+                finally:
+                    await client.close()
+                if not errors:
                     entries = self._async_current_entries(include_ignore=False)
                     configured_urls = {
                         entry.data[CONF_URL]
@@ -681,11 +683,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_build_progress(self, progress: StaticBuildProgress) -> None:
         """Show the build's phase, and how far it got when the size is known.
 
-        Nothing once the flow is gone: indexing goes on in its thread after a
-        cancel. A fraction is sent when it moved by a hundredth.
+        A fraction is sent when it moved by a hundredth. Removing the flow
+        cancels the build, which then reports nothing more.
         """
-        if self._removed:
-            return
         if progress.phase is not self._build_phase:
             self._build_phase = progress.phase
             self._build_fraction = None
@@ -705,10 +705,18 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         assert task is not None
         try:
             handle = task.result()
-        except SourceAuthenticationError:
-            return self._async_ask_api_key_again("invalid_auth")
         # A disk or index error (a full disk, say) is a failed build too.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
+            # Only a refusal of the request that carried the key asks for it
+            # again. Elsewhere (the schedule's download, the catalog export)
+            # no key goes, and a feed added by URL takes none: credentials
+            # in its URL refused are a failed build.
+            if (
+                isinstance(err, SourceAuthenticationError)
+                and err.credentials_sent
+                and CONF_API_KEY in self._gtfs_data
+            ):
+                return self._async_ask_api_key_again("invalid_auth")
             # Aborting a reauth flow would drop its prompt while the entry
             # stays broken.
             if self.source == SOURCE_REAUTH:
@@ -757,7 +765,6 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     @override
     def async_remove(self) -> None:
         """Close the schedule a build made for this flow, which didn't add it."""
-        self._removed = True
         if (task := self._build_task) is not None:
             self._build_task = None
             task.add_done_callback(_close_built_feed)

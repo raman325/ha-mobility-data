@@ -1,5 +1,6 @@
 """Tests for finding feeds in the catalog."""
 
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -178,23 +179,33 @@ async def test_search_leaves_out_configured_systems(hass: HomeAssistant) -> None
     ]
 
 
-async def test_search_reads_the_catalog_once_per_flow(
+async def test_search_again_revalidates_the_kept_export(
     hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
-    """Test a second search in the flow reuses the export."""
+    """Test a second search in the flow asks whether the kept export changed.
+
+    Each search releases the parsed export; the copy kept in the cache
+    directory is revalidated instead of downloaded again.
+    """
     result = await _search(hass, NOWHERE)
     assert result["errors"] == {"base": "no_feeds"}
     _assert_feeds(await _search_again(hass, result))
-    assert mock_catalog.call_count == 1
+    assert [headers for *_, headers in mock_catalog.mock_calls] == [
+        None,
+        {"If-None-Match": '"v1"'},
+    ]
 
 
-async def test_search_new_flow_reads_the_catalog_again(
+async def test_search_new_flow_revalidates_the_kept_export(
     hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
-    """Test a new flow downloads the export again: the catalog goes with a flow."""
+    """Test a new flow's search revalidates the export the last one kept."""
     _assert_feeds(await _search(hass))
     _assert_feeds(await _search(hass))
-    assert mock_catalog.call_count == 2
+    assert [headers for *_, headers in mock_catalog.mock_calls] == [
+        None,
+        {"If-None-Match": '"v1"'},
+    ]
 
 
 @pytest.mark.usefixtures("mock_catalog")
@@ -217,6 +228,7 @@ async def test_search_finds_nothing(hass: HomeAssistant) -> None:
     [
         pytest.param({"exc": ClientError()}, "cannot_connect", id="unreachable"),
         pytest.param({"text": "not an export"}, "catalog_unreadable", id="unreadable"),
+        pytest.param({"status": HTTPStatus.FORBIDDEN}, "cannot_connect", id="refused"),
     ],
 )
 async def test_search_catalog_errors(

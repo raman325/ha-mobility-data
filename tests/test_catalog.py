@@ -1,5 +1,6 @@
 """Tests for the catalog search helpers."""
 
+from collections.abc import AsyncGenerator, Callable
 import csv
 import io
 import math
@@ -74,16 +75,34 @@ def _box_row(feed_id: str, box: Box) -> dict[str, str]:
     }
 
 
-def _catalog(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, rows: list[dict[str, str]]
-) -> PublicCatalog:
-    """Return a catalog reading an export of these rows."""
-    text = io.StringIO()
-    writer = csv.DictWriter(text, HEADER, restval="")
-    writer.writeheader()
-    writer.writerows(rows)
-    aioclient_mock.get(CATALOG_URL, text=text.getvalue())
-    return MobilityFeedsClient(session=async_get_clientsession(hass)).public_catalog
+type CatalogOf = Callable[[list[dict[str, str]]], PublicCatalog]
+
+
+@pytest.fixture
+async def catalog_of(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> AsyncGenerator[CatalogOf]:
+    """Return a maker of catalogs reading an export of the rows given.
+
+    Each catalog's client is closed after the test: it times the release of
+    the parsed export.
+    """
+    clients: list[MobilityFeedsClient] = []
+
+    def catalog_of(rows: list[dict[str, str]]) -> PublicCatalog:
+        text = io.StringIO()
+        writer = csv.DictWriter(text, HEADER, restval="")
+        writer.writeheader()
+        writer.writerows(rows)
+        aioclient_mock.get(CATALOG_URL, text=text.getvalue())
+        clients.append(
+            client := MobilityFeedsClient(session=async_get_clientsession(hass))
+        )
+        return client.public_catalog
+
+    yield catalog_of
+    for client in clients:
+        await client.close()
 
 
 def test_box_around_a_circle() -> None:
@@ -146,7 +165,7 @@ def test_box_across_the_antimeridian_is_split(
 
 
 async def test_find_systems_overlapping_or_inside_the_circle(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    catalog_of: CatalogOf,
 ) -> None:
     """Test systems whose box overlaps, covers or lies within the circle's are found.
 
@@ -156,9 +175,7 @@ async def test_find_systems_overlapping_or_inside_the_circle(
     circle = Circle(latitude=40.7, longitude=-74.0, radius_m=5000)
     [box] = circle_boxes(circle)
     (_, north), (west, east) = box
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [
             _box_row("covering", ((40.0, 41.0), (-75.0, -73.0))),
             _box_row("equal", box),
@@ -178,12 +195,10 @@ async def test_find_systems_overlapping_or_inside_the_circle(
 
 
 async def test_find_across_the_antimeridian_lists_a_system_once(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    catalog_of: CatalogOf,
 ) -> None:
     """Test a system in both boxes of a circle across 180° is found once."""
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [
             _box_row("east", ((-1.0, 1.0), (-180.0, -179.0))),
             _box_row("spanning", ((-1.0, 1.0), (-180.0, 180.0))),
@@ -301,16 +316,12 @@ def _gtfs(feed_id: str, name: str = "", **fields: Any) -> GtfsCandidate:
     )
 
 
-async def test_find_gtfs_filters(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
+async def test_find_gtfs_filters(catalog_of: CatalogOf) -> None:
     """Test inactive, URL-less, keyed and replaced schedules are left out.
 
     A feed without a status, and one whose redirect has no target, stay.
     """
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [
             _gtfs_row("active"),
             _gtfs_row("deprecated", status="deprecated"),
@@ -328,13 +339,9 @@ async def test_find_gtfs_filters(
     ]
 
 
-async def test_find_gtfs_names(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
+async def test_find_gtfs_names(catalog_of: CatalogOf) -> None:
     """Test a feed is named by provider and feed name, either alone, else its id."""
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [
             _gtfs_row("both", provider="Metro", name="Buses"),
             _gtfs_row("provider", provider="Metro", name=""),
@@ -348,13 +355,9 @@ async def test_find_gtfs_names(
     ] == ["Metro – Buses", "Metro", "Buses", "neither"]
 
 
-async def test_find_gtfs_large_regions(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
+async def test_find_gtfs_large_regions(catalog_of: CatalogOf) -> None:
     """Test a feed whose box has a diagonal over 200 km covers a large region."""
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [
             # About 240 km corner to corner.
             _gtfs_row("state", ((40.0, 41.5), (-75.0, -73.0))),
@@ -371,9 +374,7 @@ async def test_find_gtfs_large_regions(
     } == {"state": True, "region": False, "city": False, "islands": True}
 
 
-async def test_find_gtfs_api_keys(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
+async def test_find_gtfs_api_keys(catalog_of: CatalogOf) -> None:
     """Test a feed needs an API key when a realtime feed of it takes one.
 
     Its page is the first such feed's that names a web page. A realtime feed
@@ -384,9 +385,7 @@ async def test_find_gtfs_api_keys(
         "urls.authentication_type": "1",
         "urls.api_key_parameter_name": "key",
     }
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [
             _gtfs_row("free"),
             _gtfs_row("keyed"),
@@ -436,13 +435,9 @@ async def test_find_gtfs_api_keys(
     ]
 
 
-async def test_find_gtfs_reads_every_page(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
+async def test_find_gtfs_reads_every_page(catalog_of: CatalogOf) -> None:
     """Test a search finds every feed even past the catalog's largest pages."""
-    catalog = _catalog(
-        hass,
-        aioclient_mock,
+    catalog = catalog_of(
         [_gtfs_row(f"feed-{index}") for index in range(2501)]
         + [_rt_row(f"rt-{index}", f"feed-{index}") for index in range(1000)]
         + [
@@ -463,13 +458,9 @@ async def test_find_gtfs_reads_every_page(
     ]
 
 
-async def test_find_gtfs_finds_nothing(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
+async def test_find_gtfs_finds_nothing(catalog_of: CatalogOf) -> None:
     """Test a search finding no GTFS feed returns none."""
-    catalog = _catalog(
-        hass, aioclient_mock, [_gtfs_row("far", ((51.4, 51.6), (-0.2, 0.1)))]
-    )
+    catalog = catalog_of([_gtfs_row("far", ((51.4, 51.6), (-0.2, 0.1)))])
     assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == []
 
 

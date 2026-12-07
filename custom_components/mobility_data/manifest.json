@@ -13,6 +13,6 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/raman325/ha-mobility-data/issues",
   "loggers": ["aiomobilitydatabase"],
-  "requirements": ["aiomobilitydatabase[feeds]==0.9.0"],
+  "requirements": ["aiomobilitydatabase[feeds]==0.10.0"],
   "version": "0.0.0"
 }

@@ -47,7 +47,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_STATIC_URL,
     CONF_TRIP_UPDATES_URL,
 )
-from tests import serve_catalog
+from tests import CATALOG_URL, serve_catalog
 
 from . import (
     ALERTS_URL,
@@ -224,19 +224,23 @@ async def test_flow_removed_during_the_build(
 
 @pytest.mark.usefixtures("mock_catalog_feed")
 async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
-    """Test indexing that goes on in its thread after the flow went reports nothing."""
+    """Test removing the flow mid-index stops the build: no index, no progress."""
     indexing = threading.Event()
     resume = threading.Event()
     finished = threading.Event()
-    built: list[StaticIndex] = []
+    raised: list[BaseException] = []
     build = StaticIndex.build
 
     def held_build(*args: Any, **kwargs: Any) -> StaticIndex:
         indexing.set()
         resume.wait(10)
-        built.append(index := build(*args, **kwargs))
-        finished.set()
-        return index
+        try:
+            return build(*args, **kwargs)
+        except BaseException as err:
+            raised.append(err)
+            raise
+        finally:
+            finished.set()
 
     result = await start_discovery(hass)
     flow_id = result["flow_id"]
@@ -251,8 +255,10 @@ async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
         assert await hass.async_add_executor_job(finished.wait, 10)
         await hass.async_block_till_done()
     assert not updates
-    # The library drops an index finished after its build was cancelled.
-    built[0].close()
+    # The cancel reached the build, which left no index behind.
+    assert raised
+    feed_dir = cache_dir(hass) / "mdb-1"
+    assert not await hass.async_add_executor_job(lambda: list(feed_dir.glob("*.db")))
 
 
 async def test_discovery_build_unexpected_error(hass: HomeAssistant) -> None:
@@ -533,4 +539,46 @@ async def test_gtfs_urls_build_failed(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
     assert "404" in result["description_placeholders"]["error"]
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize("refused", [LATEST_URL, CATALOG_URL])
+async def test_discovery_refused_download_is_a_failed_build(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, refused: str
+) -> None:
+    """Test a refused schedule or export, which no key of the user's reaches, aborts.
+
+    It isn't a refused key: the feed takes none.
+    """
+    if refused == LATEST_URL:
+        serve_catalog(aioclient_mock)
+    aioclient_mock.head(refused, status=HTTPStatus.FORBIDDEN)
+    aioclient_mock.get(refused, status=HTTPStatus.FORBIDDEN)
+    result = await _confirm_and_build(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "build_failed"
+    assert "403" in result["description_placeholders"]["error"]
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    "static_url", [STATIC_URL, "https://rider:secret@transit.example.com/gtfs.zip"]
+)
+async def test_gtfs_urls_refused_download_is_a_failed_build(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, static_url: str
+) -> None:
+    """Test a refused schedule URL aborts, whether or not it carries credentials.
+
+    A feed added by URL takes no key to ask for.
+    """
+    aioclient_mock.head(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
+    aioclient_mock.get(STATIC_URL, status=HTTPStatus.UNAUTHORIZED)
+    result = await _start_gtfs_urls(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STATIC_URL: static_url}
+    )
+    result = await _build(hass, result)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "build_failed"
+    assert "401" in result["description_placeholders"]["error"]
     assert not hass.config_entries.async_entries(DOMAIN)
