@@ -9,7 +9,11 @@ from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import MobilityFeedsClient, PublicCatalog
 import pytest
 from pytest_homeassistant.common import load_fixture
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
+from yarl import URL
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -354,6 +358,9 @@ async def test_find_gtfs_api_keys(catalog_of: CatalogOf) -> None:
             _rt_row("typeless-rt", "typeless", **keyed, entity_type=""),
             _rt_row("unknown-rt", "unknown", **keyed, entity_type="xx"),
             _rt_row("urlless-rt", "urlless", **keyed, **{"urls.direct_download": ""}),
+            _gtfs_row("shared-a"),
+            _gtfs_row("shared-b"),
+            _rt_row("shared-rt", "shared-a|shared-b", **keyed),
         ],
     )
     assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
@@ -364,10 +371,68 @@ async def test_find_gtfs_api_keys(catalog_of: CatalogOf) -> None:
             "keyed", needs_api_key=True, api_key_url="https://keyed.example.com/keys"
         ),
         _gtfs("nameless"),
+        _gtfs("shared-a", needs_api_key=True),
+        _gtfs("shared-b", needs_api_key=True),
         _gtfs("typeless"),
         _gtfs("unknown"),
         _gtfs("urlless"),
     ]
+
+
+async def test_find_gtfs_api_keys_on_every_page(
+    catalog_of: CatalogOf, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test realtime feeds past the first page of the catalog's list count."""
+    monkeypatch.setattr("custom_components.mobility_data.catalog.GTFS_RT_PAGE_SIZE", 2)
+    keyed = {
+        "urls.authentication_type": "1",
+        "urls.api_key_parameter_name": "key",
+    }
+    catalog = catalog_of(
+        [
+            _gtfs_row("free"),
+            _gtfs_row("keyed"),
+            _rt_row("a-rt", "free"),
+            _rt_row("b-rt", "free"),
+            _rt_row("c-rt", "free"),
+            _rt_row("d-rt", "keyed", **keyed),
+        ],
+    )
+    assert await async_find_gtfs_feeds(catalog, HOME_CIRCLE) == [
+        _gtfs("free"),
+        _gtfs("keyed", needs_api_key=True),
+    ]
+
+
+async def test_find_gtfs_export_replaced_mid_search(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed found in one export and gone from the next is still listed.
+
+    The export can be replaced between the reads of a search (it was stale,
+    and the server sent another); the search doesn't fail over it.
+    """
+    exports = [
+        [_gtfs_row("gone"), _gtfs_row("kept")],
+        [_gtfs_row("kept")],
+    ]
+
+    async def respond(method: str, url: URL, _: Any) -> AiohttpClientMockResponse:
+        text = io.StringIO()
+        writer = csv.DictWriter(text, HEADER, restval="")
+        writer.writeheader()
+        writer.writerows(exports.pop(0) if len(exports) > 1 else exports[0])
+        return AiohttpClientMockResponse(
+            method, url, text=text.getvalue(), headers={"Cache-Control": "no-cache"}
+        )
+
+    aioclient_mock.get(CATALOG_URL, side_effect=respond)
+    client = MobilityFeedsClient(session=async_get_clientsession(hass))
+    try:
+        found = await async_find_gtfs_feeds(client.public_catalog, HOME_CIRCLE)
+    finally:
+        await client.close()
+    assert found == [_gtfs("gone"), _gtfs("kept")]
 
 
 async def test_find_gtfs_finds_nothing(catalog_of: CatalogOf) -> None:

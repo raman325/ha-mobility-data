@@ -1,6 +1,6 @@
 """Feeds in the Mobility Database's public catalog around a circle."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass
 
@@ -17,6 +17,8 @@ from homeassistant.util.location import distance
 
 # A GTFS feed whose box has a longer diagonal covers a large region, in meters.
 LARGE_REGION_M = 200_000
+# The most realtime feeds the catalog lists at once.
+GTFS_RT_PAGE_SIZE = 1000
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -121,6 +123,32 @@ def _is_large_region(box: BoundingBox | None) -> bool:
     )
 
 
+async def _async_keyed_rt_feeds(
+    catalog: PublicCatalog,
+) -> dict[str, list[PublicGtfsRtFeed]]:
+    """Return the realtime feeds a handle would send a key to, by GTFS feed id.
+
+    Those are live feeds that say where the key goes. One list of every
+    realtime feed, not one per GTFS feed: each read of the export can find a
+    newer one, in which a feed found a moment earlier may be gone. The list
+    leaves out feeds without an entity type, which a handle never fetches.
+    A later page is another read: a newer export between them can shift a
+    feed across pages, at worst leaving a key unasked for, never failing.
+    """
+    keyed: defaultdict[str, list[PublicGtfsRtFeed]] = defaultdict(list)
+    offset = 0
+    while True:
+        page = await catalog.get_gtfs_rt_feeds(limit=GTFS_RT_PAGE_SIZE, offset=offset)
+        for rt_feed in page:
+            if takes_api_key(rt_feed):
+                # A feed naming a GTFS feed twice is one of its feeds.
+                for feed_id in dict.fromkeys(rt_feed.feed_references):
+                    keyed[feed_id].append(rt_feed)
+        if len(page) < GTFS_RT_PAGE_SIZE:
+            return keyed
+        offset += len(page)
+
+
 async def async_find_gtfs_feeds(
     catalog: PublicCatalog, circle: Circle
 ) -> list[GtfsCandidate]:
@@ -140,26 +168,17 @@ async def async_find_gtfs_feeds(
         and feed.latest_url is not None
         and not any(redirect.target_id for redirect in feed.redirects)
     ]
-    # The realtime feeds the feed's handle would send a key to: live ones
-    # that say where the key goes.
-    keyed: dict[str, list[PublicGtfsRtFeed]] = {
-        feed.id: [
-            rt_feed
-            for rt_feed in await catalog.get_gtfs_feed_gtfs_rt_feeds(feed.id)
-            if takes_api_key(rt_feed)
-        ]
-        for feed in found
-    }
+    keyed = await _async_keyed_rt_feeds(catalog)
     return [
         GtfsCandidate(
             feed_id=feed.id,
             name=_gtfs_name(feed),
             large_region=_is_large_region(feed.bounding_box),
-            needs_api_key=bool(keyed[feed.id]),
+            needs_api_key=feed.id in keyed,
             api_key_url=next(
                 (
                     url
-                    for rt_feed in keyed[feed.id]
+                    for rt_feed in keyed.get(feed.id, ())
                     if (url := rt_feed.source_info.authentication_info_url)
                     and feed_url_problem(url) is None
                 ),
