@@ -50,9 +50,12 @@ GBFS)** and choose one of:
   that need an API key can't be added this way. While the feed is added,
   the schedule is downloaded and each realtime URL is fetched once. If a
   URL refuses the user name and password in it, nothing is added: you're
-  taken back to the form with that field marked. A realtime URL without
-  credentials that refuses access, or fails otherwise, doesn't stop the
-  feed; it is skipped until it works, and a refusal is logged as a warning.
+  taken back to the form with that field marked. The check stops at the
+  first realtime URL refusing them, so when several would, only that one is
+  marked (in every field you gave it). A realtime URL refusing a request
+  that didn't carry your user name and password, or failing otherwise,
+  doesn't stop the feed: it is skipped until it works, and a refusal is
+  logged as a warning.
 
 A system can be added if it lists docking stations or free-floating
 vehicles. A seasonal system with no stations right now is fine. A system
