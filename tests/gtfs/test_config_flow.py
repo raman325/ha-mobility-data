@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import patch
 import warnings
 
+from aiohttp import encode_basic_auth
 from aiomobilitydatabase.feeds.static_index import StaticIndex
 import pytest
 from pytest_homeassistant.common import (
@@ -542,8 +543,9 @@ async def test_gtfs_urls_credentials_stay_out_of_the_id_and_title(
             }
         ),
     )
+    aioclient_mock.get(ALERTS_URL, content=alerts_message("Detour"))
     static_url = "https://rider:secret@transit.example.com/gtfs.zip"
-    alerts_url = "https://rider:secret@transit.example.com/alerts.pb"
+    alerts_url = "https://rider:s%40cret@transit.example.com/alerts.pb"
     result = await _start_gtfs_urls(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -555,6 +557,16 @@ async def test_gtfs_urls_credentials_stay_out_of_the_id_and_title(
     assert result["result"].unique_id == STATIC_URL
     assert result["data"][CONF_STATIC_URL] == static_url
     assert result["data"][CONF_SERVICE_ALERTS_URL] == alerts_url
+    # Each URL's own credentials, as Basic auth (percent-escapes decoded), to
+    # the URL without them.
+    assert {
+        (method, str(url), headers["Authorization"])
+        for method, url, _, headers in aioclient_mock.mock_calls
+    } == {
+        ("HEAD", STATIC_URL, encode_basic_auth("rider", "secret")),
+        ("GET", STATIC_URL, encode_basic_auth("rider", "secret")),
+        ("GET", ALERTS_URL, encode_basic_auth("rider", "s@cret")),
+    }
 
 
 @pytest.mark.parametrize(
