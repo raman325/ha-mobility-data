@@ -21,6 +21,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
+from custom_components.mobility_data.gtfs.const import CONF_MAX_STATIONS
 from custom_components.mobility_data.gtfs.coordinator import (
     GtfsRealtimeCoordinator,
     NearbyRead,
@@ -422,3 +423,52 @@ async def test_moving_out_of_range(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert [kept.station.id for kept in _read(entry).stations] == ["S1"]
     requests.assert_called_once()
+
+
+async def test_not_followed_once_unloaded(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a move after the entry unloads keeps nothing and raises nothing."""
+    _place(hass, "person.alex", MAIN_ST)
+    entry = await _setup(
+        hass, aioclient_mock, nearby_board("alex", "person.alex", 500, 5)
+    )
+    coordinator = entry.runtime_data.realtime
+    kept = coordinator.nearby["alex"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    _place(hass, "person.alex", PLATFORM_2)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.nearby["alex"] is kept
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+async def test_followed_once_after_reconfigure(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a move after reconfiguring a board is followed by the new poller only.
+
+    The reload starts another; the one before it keeps nothing.
+    """
+    _place(hass, "person.alex", MAIN_ST)
+    entry = await _setup(
+        hass, aioclient_mock, nearby_board("alex", "person.alex", 500, 5)
+    )
+    before = entry.runtime_data.realtime
+    kept = before.nearby["alex"]
+    hass.config_entries.async_update_subentry(
+        entry,
+        entry.subentries["alex"],
+        data={**entry.subentries["alex"].data, CONF_MAX_STATIONS: 1},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    after = entry.runtime_data.realtime
+    assert after is not before
+    _place(hass, "person.alex", PLATFORM_2)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert before.nearby["alex"] is kept
+    assert [kept.station.id for kept in after.nearby["alex"].stations] == ["CENTRAL"]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
