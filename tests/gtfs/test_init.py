@@ -8,8 +8,8 @@ from typing import Any
 from unittest.mock import patch
 
 from aiomobilitydatabase.feeds import (
-    FeedParseError,
     PublicCatalog,
+    PublicCatalogParseError,
     StaticDataInterruptedError,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -707,24 +707,26 @@ async def test_unreadable_export_at_open_passes(
     assert coordinator.last_update_success
 
 
+@pytest.mark.parametrize("url", [CATALOG_URL, None])
 async def test_export_released_while_opening_passes(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     catalog_entry: MockConfigEntry,
+    url: str | None,
 ) -> None:
     """Test an export error raised while the feed opens passes.
 
-    The library names the export it couldn't read back: the error is the
-    export's, not the schedule's, so there's no issue and the feed is
-    tried again in 15 minutes.
+    The library raises the export's own parse error, whatever it names: it
+    is the export's, not the schedule's, so there's no issue and the feed
+    is tried again in 15 minutes.
     """
     serve_catalog(aioclient_mock)
     with patch.object(
         PublicCatalog,
         "get_transit_feed",
-        side_effect=FeedParseError(
+        side_effect=PublicCatalogParseError(
             "Public catalog export was released while being read; try again",
-            url=CATALOG_URL,
+            url=url,
         ),
     ):
         await setup_feed(hass, catalog_entry)

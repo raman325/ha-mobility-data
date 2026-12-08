@@ -1,19 +1,16 @@
 """Opening a GTFS feed: its schedule index and its realtime feeds."""
 
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from aiomobilitydatabase import MobilityDatabaseError, MobilityDatabaseNotFoundError
 from aiomobilitydatabase.feeds import (
-    FeedParseError,
     PublicCatalog,
     StaticBuildProgress,
     StaticDataUnavailableError,
     TransitFeedHandle,
     WrongFeedTypeError,
 )
-from aiomobilitydatabase.feeds.const import PROD_PUBLIC_CATALOG_URL
 
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
@@ -28,32 +25,6 @@ from .const import (
     CONF_VEHICLE_POSITIONS_URL,
     RT_MIN_INTERVAL,
 )
-
-
-class CatalogUnreadableError(MobilityDatabaseError):
-    """The catalog export couldn't be read, so a feed couldn't be looked up.
-
-    It passes: MobilityData republishes the export. Only a schedule that
-    can't be read (``FeedParseError``) lasts until its producer publishes
-    another, so the export's parse error is told apart by the document it
-    names (its ``url``), not by its text.
-    """
-
-
-@contextmanager
-def _export_unreadable_passes() -> Iterator[None]:
-    """Raise a ``FeedParseError`` of the catalog export as ``CatalogUnreadableError``.
-
-    The integration's clients read the library's default export, which an
-    error names without credentials, query or fragment: it has none. That
-    covers an export read back while being released, too.
-    """
-    try:
-        yield
-    except FeedParseError as err:
-        if err.url != PROD_PUBLIC_CATALOG_URL:
-            raise
-        raise CatalogUnreadableError(str(err)) from err
 
 
 def _urls(data: Mapping[str, Any], key: str) -> list[str] | None:
@@ -77,8 +48,8 @@ async def async_open_feed(
     :func:`_async_check_listed`), so both decide alike whether the catalog
     still gives its schedule: an id it now lists as a GTFS Realtime feed
     isn't opened as the schedule that feed references. An export that
-    can't be read raises ``CatalogUnreadableError``; a ``FeedParseError``
-    is the schedule's.
+    can't be read raises ``PublicCatalogParseError``; any other
+    ``FeedParseError`` is the schedule's.
     """
     # A client of its own: closing it drops the parsed catalog export (which
     # no error of a failed open holds), and the handle keeps working on Home
@@ -90,14 +61,13 @@ async def async_open_feed(
             # The open reads the export's parse the check left on the client,
             # unless the export must be revalidated first.
             await _async_check_listed(client.public_catalog, data[CONF_FEED_ID])
-            with _export_unreadable_passes():
-                return await client.public_catalog.get_transit_feed(
-                    data[CONF_FEED_ID],
-                    api_key=data.get(CONF_API_KEY),
-                    on_progress=on_progress,
-                    rt_min_interval=RT_MIN_INTERVAL,
-                    skip_failed_realtime=True,
-                )
+            return await client.public_catalog.get_transit_feed(
+                data[CONF_FEED_ID],
+                api_key=data.get(CONF_API_KEY),
+                on_progress=on_progress,
+                rt_min_interval=RT_MIN_INTERVAL,
+                skip_failed_realtime=True,
+            )
         return await client.get_transit_feed_from_urls(
             data[CONF_STATIC_URL],
             trip_updates_urls=_urls(data, CONF_TRIP_UPDATES_URL),
@@ -133,12 +103,11 @@ async def _async_check_listed(catalog: PublicCatalog, feed_id: str) -> None:
     longer lists as one isn't listed: ``MobilityDatabaseNotFoundError``,
     also for an id now a GTFS Realtime feed's, and ``WrongFeedTypeError``
     for a GBFS system's. ``StaticDataUnavailableError`` for a feed without
-    a hosted copy, ``CatalogUnreadableError`` for an export that can't be
+    a hosted copy, ``PublicCatalogParseError`` for an export that can't be
     read, and whatever else reading the catalog raises.
     """
     try:
-        with _export_unreadable_passes():
-            feed = await catalog.get_gtfs_feed(feed_id)
+        feed = await catalog.get_gtfs_feed(feed_id)
     except MobilityDatabaseNotFoundError as err:
         # Looked up by type: a GBFS system's id isn't found either.
         if not await _async_lists_gbfs(catalog, feed_id):
