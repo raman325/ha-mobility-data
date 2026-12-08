@@ -557,9 +557,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         board_alerts = await self._async_board_alerts(
             departures,
             [*boards, *trips],
-            # Only after a feed-wide read finding alerts, no source failing.
-            scoped=bool(alerts)
-            and self.handle.realtime_errors.get(EntityType.SERVICE_ALERTS) is None,
+            scoped=bool(alerts),
         )
         now = dt_util.utcnow()
         self._poll_again_by(
@@ -650,10 +648,15 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         objects: an alert's id is unique only within its source. None apply
         without a service alerts source.
 
-        Without ``scoped`` (the feed-wide read found no alerts, or a source
-        failed in it), the scoped reads are skipped, so a failing source
-        isn't asked again for each board and trip; the alerts on the
-        departures are still kept.
+        Without ``scoped`` (the feed-wide read found no alerts: none are
+        published, or every source failed), the scoped reads are skipped,
+        so a failing source isn't asked again for each board and trip; the
+        alerts on the departures are still kept. When some source works,
+        each board and trip reads its scoped alerts, so an alert naming
+        only its stops, station or routes shows even with no departure to
+        carry it; a failing source beside it is then asked again in each of
+        those reads, since the library shares a failure only within one
+        call.
         """
         if EntityType.SERVICE_ALERTS not in self.layers:
             return dict.fromkeys(departures, ())
