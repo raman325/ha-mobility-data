@@ -569,10 +569,14 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         return read.needs_read(kept.station_ids)
 
     async def _async_start(self) -> None:
-        """Poll the first time, then add the entities."""
+        """Follow what moves circles, poll the first time, then add the entities.
+
+        Following first means a move during the first poll is a refresh
+        asked for while it runs, which the poll's end check reads.
+        """
         self.update_interval = self._interval
-        await self.async_refresh()
         self._async_follow_circles()
+        await self.async_refresh()
         for action in self._when_ready:
             action()
         self._when_ready.clear()
@@ -769,10 +773,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Ask for another poll if this one may be stale as it ends.
 
         The debouncer drops a refresh asked for while a poll runs when its
-        cooldown ends before the poll does, and no move is followed until
-        the first poll ends. So the poll asks again as it ends when a
-        refresh was asked for while it ran, or what it read moved: a nearby
-        board keeps stations other than those it read (see
+        cooldown ends before the poll does. So the poll asks again as it
+        ends when a refresh was asked for while it ran, or what it read
+        moved: a nearby board keeps stations other than those it read (see
         :meth:`NearbyRead.needs_read`), kept again here from where its
         tracker is now, or on-demand service's circle is no longer the one
         it read. The poll holds the lock now, so the debouncer calls a

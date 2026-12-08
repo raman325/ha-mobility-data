@@ -327,8 +327,8 @@ async def test_move_during_a_poll(
     The poll reads Main St's and Central Station's stops; meanwhile Alex
     moves where only Central Station is in range. The move's own refresh
     is lost when the poll outlasts the refresh cooldown (10 s); the poll
-    asks for another as it ends, which the cooldown holds back. Held 3 s,
-    the debouncer alone reads it. That holds for a poll requested, one
+    asks for another as it ends, which the cooldown holds back, whether
+    it's held 3 s or 11 s. That holds for a poll requested, one
     refreshed outright (as at setup) and one on the interval, and with the
     entry's polling turned off. Nothing more is read after.
     """
@@ -381,8 +381,8 @@ async def test_move_during_the_first_poll(
 ) -> None:
     """Test a move during the first poll is read within the cooldown after it.
 
-    The tracker isn't followed until the first poll ends, so no move tells
-    the board; the poll finds the stations moved as it ends.
+    The tracker is followed before the first poll, so the move is a refresh
+    asked for while it runs; the poll asks again as it ends.
     """
     serve_schedule(aioclient_mock, STATIC_URL)
     _place(hass, MAIN_ST)
@@ -414,6 +414,58 @@ async def test_move_during_the_first_poll(
     assert hass.states.get(f"{ALEX_700}_second_departure").attributes["station_id"] == (
         "CENTRAL"
     )
+
+
+@pytest.mark.parametrize("polling", [True, False], ids=["polling", "no_polling"])
+async def test_move_just_after_the_first_end_check(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    polling: bool,
+) -> None:
+    """Test a move just after the first poll's end check is read after it.
+
+    The poll has checked whether it's stale but not yet returned; the
+    tracker is already followed, so the move asks for a refresh, which
+    comes once the cooldown ends.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place(hass, MAIN_ST)
+    entry = url_feed(nearby_board("alex", "person.alex", 700, 5))
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=not polling)
+    check = GtfsRealtimeCoordinator._async_read_again_if_stale
+    checks = 0
+
+    def check_then_move(coordinator: GtfsRealtimeCoordinator, *args: Any) -> None:
+        nonlocal checks
+        checks += 1
+        check(coordinator, *args)
+        if checks == 1:
+            _place(hass, (41.006, -87.006))
+
+    asked: list[list[Sequence[str]]] = []
+    read = TransitFeedHandle.get_arrivals
+
+    async def get_arrivals(
+        handle: TransitFeedHandle, queries: list[ArrivalsQuery], **kwargs: Any
+    ) -> Any:
+        asked.append([query.stop_ids for query in queries])
+        return await read(handle, queries, **kwargs)
+
+    with (
+        patch.object(TransitFeedHandle, "get_arrivals", get_arrivals),
+        patch.object(
+            GtfsRealtimeCoordinator, "_async_read_again_if_stale", check_then_move
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert asked == [[("S1", "C1", "C2")]]
+        for _ in range(4):
+            await _tick(hass, freezer, 10)
+    assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
+    assert hass.states.get(f"{ALEX_700}_nearest_station").state == "Central Station"
 
 
 async def test_moving_during_every_poll(
