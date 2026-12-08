@@ -353,6 +353,42 @@ async def test_trip_routes_read_once_per_schedule(
     ]
 
 
+async def test_trip_routes_read_while_the_schedule_updates(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a trip's routes read as the schedule updates aren't kept.
+
+    They may be the old schedule's: the next poll reads them again, and
+    keeps those.
+    """
+    serve_alerts(aioclient_mock)
+    entry = url_feed(*BOARDS, **REALTIME)
+    asked: list[list[str]] = []
+    read = TransitFeedHandle.get_routes_serving_stops
+
+    async def routes_serving_stops(
+        self: TransitFeedHandle, stop_ids: Sequence[str]
+    ) -> Any:
+        asked.append(list(stop_ids))
+        routes = await read(self, stop_ids)
+        if asked == [["S1"], ["C1", "C2"]]:
+            # The schedule updates between the trip's reads and their use.
+            entry.runtime_data.realtime.async_static_updated()
+        return routes
+
+    with patch.object(
+        TransitFeedHandle, "get_routes_serving_stops", routes_serving_stops
+    ):
+        await setup_feed(hass, entry)
+        for _ in range(2):
+            freezer.tick(timedelta(seconds=61))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+    assert asked == [["S1"], ["C1", "C2"], ["S1"], ["C1", "C2"]]
+
+
 async def test_board_removed_during_a_poll(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,

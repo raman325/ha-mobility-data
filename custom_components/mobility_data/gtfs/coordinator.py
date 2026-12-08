@@ -491,6 +491,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         # scope its alerts, and are read again when the schedule updates. A
         # trip reconfigured reloads the entry, starting this afresh.
         self._trip_routes: dict[str, list[str]] = {}
+        # Counts the schedule's opens and updates, so that routes read across
+        # one aren't kept.
+        self._schedule_generation = 0
 
     @callback
     def async_when_ready(self, action: CALLBACK_TYPE) -> None:
@@ -504,6 +507,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     @callback
     def async_static_updated(self) -> None:
         """Start polling once the schedule opens; poll again when it changes."""
+        self._schedule_generation += 1
         self._trip_routes.clear()
         if self._started:
             self.config_entry.async_create_background_task(
@@ -996,6 +1000,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         destination = subentry.data[CONF_DESTINATION_STOP_IDS]
         if (route_ids := self._trip_routes.get(subentry.subentry_id)) is None:
             handle = self.handle
+            schedule = self._schedule_generation
             route_ids = sorted(
                 {route.id for route in await handle.get_routes_serving_stops(origin)}
                 & {
@@ -1003,7 +1008,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
                     for route in await handle.get_routes_serving_stops(destination)
                 }
             )
-            self._trip_routes[subentry.subentry_id] = route_ids
+            # Read from the old schedule if it updated meanwhile: used for
+            # this poll only.
+            if self._schedule_generation == schedule:
+                self._trip_routes[subentry.subentry_id] = route_ids
         if not route_ids:
             return None
         return AlertsQuery(stop_ids=[*origin, *destination], route_ids=route_ids)
