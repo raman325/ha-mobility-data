@@ -40,6 +40,32 @@ def _has_credentials(url: str) -> bool:
     return parsed.raw_user is not None or parsed.raw_password is not None
 
 
+def _origin(url: URL) -> tuple[str, str | None, int | None]:
+    """Return a URL's RFC 6454 origin as the library compares origins.
+
+    Scheme, host and port, a default port named or not being the same.
+    """
+    return url.scheme, url.raw_host, url.port
+
+
+def _is_listed_file_at_origin(refused_url: str | None, url: str) -> bool:
+    """Return whether a refused request was for a listed file at the URL's origin.
+
+    ``refused_url`` is the URL the refused request asked for, as the
+    library gives it: without credentials, query or fragment. The
+    discovery document itself is not a listed file: refused without the
+    URL's credentials, a redirect to another origin left them behind.
+    A listed file at the URL's origin is sent them unless the system gives
+    it credentials of its own, or it redirects to another origin.
+    """
+    discovery = URL(url).with_user(None).with_query(None).with_fragment(None)
+    return (
+        refused_url is not None
+        and (asked := URL(refused_url)) != discovery
+        and _origin(asked) == _origin(discovery)
+    )
+
+
 async def async_open_system(hass: HomeAssistant, url: str) -> GbfsFeedHandle:
     """Open a GBFS system by its auto-discovery URL, with the URL's credentials.
 
@@ -76,12 +102,14 @@ async def async_read_system(hass: HomeAssistant, url: str) -> GbfsSystemInfo:
     except SourceAuthenticationError as err:
         if err.credentials_sent:
             raise CannotAddSystem("credentials_refused") from err
+        if not _has_credentials(url):
+            # A listed file's own credentials refused can't be told from
+            # none sent: the library says neither are the caller's.
+            raise CannotAddSystem("authentication_required") from err
+        if _is_listed_file_at_origin(err.url, url):
+            raise CannotAddSystem("file_credentials_refused") from err
         # The URL's credentials don't go to another origin than its own.
-        raise CannotAddSystem(
-            "credentials_not_sent"
-            if _has_credentials(url)
-            else "authentication_required"
-        ) from err
+        raise CannotAddSystem("credentials_not_sent") from err
     except SourceConnectionError as err:
         raise CannotAddSystem("cannot_connect") from err
     except FeedParseError as err:

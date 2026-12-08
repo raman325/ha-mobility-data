@@ -14,6 +14,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_load_fixture,
+    async_load_json_object_fixture,
     get_schema_suggested_value,
     load_fixture,
 )
@@ -158,6 +159,33 @@ async def test_a_files_own_credentials_win(
     )
     assert sent["/v3/station_information.json"]["Authorization"] == (
         encode_basic_auth("rider", "secret")
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_a_files_own_credentials_refused(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a listed file at the URL's origin refusing its own credentials.
+
+    The URL's credentials weren't sent there: the system gives the file
+    credentials of its own, and those were refused.
+    """
+    document = await async_load_json_object_fixture(hass, "gbfs/v3/gbfs.json", DOMAIN)
+    for feed in document["data"]["feeds"]:
+        if feed["name"] == "system_information":
+            feed["url"] = feed["url"].replace("https://", "https://feed:own@")
+    aioclient_mock.get(V3_URL, json=document)
+    aioclient_mock.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED)
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: V3_URL.replace("https://", "https://rider:secret@")},
+    )
+    assert result["errors"] == {"base": "file_credentials_refused"}
+    sent = {str(url): headers for _, url, _, headers in aioclient_mock.mock_calls}
+    assert sent[SYSTEM_INFORMATION_URL]["Authorization"] == encode_basic_auth(
+        "feed", "own"
     )
 
 
