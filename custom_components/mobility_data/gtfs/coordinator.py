@@ -45,6 +45,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -273,6 +274,11 @@ class NearbyRead:
         return tuple(
             stop_id for kept in self.stations for stop_id in kept.station.stop_ids
         )
+
+
+def nearby_signal(subentry_id: str) -> str:
+    """Return the signal telling a nearby board's entities its stations moved."""
+    return f"{DOMAIN}_nearby_{subentry_id}"
 
 
 def nearby_read(
@@ -510,8 +516,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     def _async_keep_stations(self, board: ConfigSubentry) -> bool:
         """Keep the stations near a board's tracker now, if it moved.
 
-        Return whether they are other stations than those kept so far: the
-        same ones nearer or farther, in any order, need no new departures.
+        The board's entities are told (see :func:`nearby_signal`). Return
+        whether they are other stations than those kept so far: the same
+        ones nearer or farther, in any order, need no new departures.
         """
         kept = self.nearby[board.subentry_id]
         if subentry_circle(self.hass, board) == kept.circle:
@@ -519,6 +526,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         read = self.nearby[board.subentry_id] = nearby_read(
             self.hass, self.handle, board
         )
+        # The board's entities show the new distances, or no position, now.
+        async_dispatcher_send(self.hass, nearby_signal(board.subentry_id))
         return read.station_ids != kept.station_ids
 
     async def _async_start(self) -> None:

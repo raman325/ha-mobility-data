@@ -554,6 +554,9 @@
         "name": "Mopeds",
         "unit_of_measurement": "mopeds"
       },
+      "nearest_station": {
+        "name": "Nearest station"
+      },
       "nearest_vehicle": {
         "name": "Nearest vehicle"
       },

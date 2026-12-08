@@ -1,0 +1,251 @@
+# serializer version: 1
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_nearest_station-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='nearby' title='alex nearby (1000 m)'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_alex')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.alex_nearby_1000_m_nearest_station',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Nearest station',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Nearest station',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'nearest_station',
+    'unique_id': 'https://transit.example.com/gtfs.zip_alex_nearest_station',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_nearest_station-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'distance_m': 0,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'alex nearby (1000 m) Nearest station',
+      'station_id': 'S1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.alex_nearby_1000_m_nearest_station',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Main St',
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_next_departure-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='nearby' title='alex nearby (1000 m)'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_alex')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.alex_nearby_1000_m_next_departure',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next departure',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Next departure',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_departure',
+    'unique_id': 'https://transit.example.com/gtfs.zip_alex_next_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_next_departure-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
+      'canceled': False,
+      'delay_seconds': None,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      'distance_m': 0,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'alex nearby (1000 m) Next departure',
+      'headsign': 'Depot',
+      'predicted_departure': None,
+      'realtime': False,
+      'route_id': 'DEV',
+      'route_name': '1 Deviated Line',
+      'scheduled_departure': HAFakeDatetime(2026, 12, 7, 14, 0, tzinfo=datetime.timezone.utc),
+      'service_date': HAFakeDate(2026, 12, 7),
+      'station_id': 'S1',
+      'station_name': 'Main St',
+      'trip_id': 'DEV1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.alex_nearby_1000_m_next_departure',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-07T14:00:00+00:00',
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_second_departure-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='nearby' title='alex nearby (1000 m)'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_alex')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.alex_nearby_1000_m_second_departure',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Second departure',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Second departure',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'second_departure',
+    'unique_id': 'https://transit.example.com/gtfs.zip_alex_second_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_second_departure-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
+      'canceled': False,
+      'delay_seconds': None,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      'distance_m': 0,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'alex nearby (1000 m) Second departure',
+      'headsign': 'Central & Depot',
+      'predicted_departure': None,
+      'realtime': False,
+      'route_id': 'LOC',
+      'route_name': '3 Local',
+      'scheduled_departure': HAFakeDatetime(2026, 12, 7, 14, 5, tzinfo=datetime.timezone.utc),
+      'service_date': HAFakeDate(2026, 12, 7),
+      'station_id': 'S1',
+      'station_name': 'Main St',
+      'trip_id': 'LOC1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.alex_nearby_1000_m_second_departure',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-07T14:05:00+00:00',
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_third_departure-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='nearby' title='alex nearby (1000 m)'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_alex')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.alex_nearby_1000_m_third_departure',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Third departure',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Third departure',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'third_departure',
+    'unique_id': 'https://transit.example.com/gtfs.zip_alex_third_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_nearby_entities[sensor.alex_nearby_1000_m_third_departure-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
+      'canceled': False,
+      'delay_seconds': None,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      'distance_m': 683,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'alex nearby (1000 m) Third departure',
+      'headsign': 'Depot',
+      'predicted_departure': None,
+      'realtime': False,
+      'route_id': 'EXP',
+      'route_name': '2 Express',
+      'scheduled_departure': HAFakeDatetime(2026, 12, 7, 14, 10, tzinfo=datetime.timezone.utc),
+      'service_date': HAFakeDate(2026, 12, 7),
+      'station_id': 'CENTRAL',
+      'station_name': 'Central Station',
+      'trip_id': 'EXP1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.alex_nearby_1000_m_third_departure',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-07T14:10:00+00:00',
+  })
+# ---

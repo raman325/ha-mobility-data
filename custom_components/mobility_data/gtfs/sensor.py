@@ -6,7 +6,12 @@ from datetime import datetime
 from typing import Any, override
 
 from aiomobilitydatabase import EntityType
-from aiomobilitydatabase.feeds import OnDemandWindow, ServiceAlert, UpcomingTrip
+from aiomobilitydatabase.feeds import (
+    OnDemandWindow,
+    ServiceAlert,
+    StopArrival,
+    UpcomingTrip,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -17,12 +22,19 @@ from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import SUBENTRY_TYPE_ON_DEMAND, SUBENTRY_TYPE_STOP, SUBENTRY_TYPE_TRIP
-from .coordinator import Departure, GtfsConfigEntry, subentries_of_type
+from .const import (
+    SUBENTRY_TYPE_NEARBY,
+    SUBENTRY_TYPE_ON_DEMAND,
+    SUBENTRY_TYPE_STOP,
+    SUBENTRY_TYPE_TRIP,
+)
+from .coordinator import Departure, GtfsConfigEntry, KeptStation, subentries_of_type
 from .entity import (
     GtfsFeedEntity,
+    GtfsNearbyEntity,
     GtfsOnDemandEntity,
     GtfsSubentryEntity,
+    nearby_rows,
     shown_headsign,
     vocabulary,
 )
@@ -65,6 +77,9 @@ SERVICE_ALERTS = SensorEntityDescription(
 ACTIVE_ALERTS = SensorEntityDescription(
     key="active_alerts", translation_key="active_alerts"
 )
+NEAREST_STATION = SensorEntityDescription(
+    key="nearest_station", translation_key="nearest_station"
+)
 NEXT_WINDOW = SensorEntityDescription(
     key="next_window",
     translation_key="next_window",
@@ -97,6 +112,15 @@ def async_setup_sensors(
                     GtfsServiceAlertsSensor(coordinator, subentry, SERVICE_ALERTS)
                 )
             async_add_entities(entities, config_subentry_id=subentry.subentry_id)
+        for subentry in subentries_of_type(entry, SUBENTRY_TYPE_NEARBY):
+            nearby: list[SensorEntity] = [
+                GtfsNearbyDepartureSensor(coordinator, subentry, description)
+                for description in DEPARTURE_SENSORS
+            ]
+            nearby.append(
+                GtfsNearestStationSensor(coordinator, subentry, NEAREST_STATION)
+            )
+            async_add_entities(nearby, config_subentry_id=subentry.subentry_id)
         for subentry in subentries_of_type(entry, SUBENTRY_TYPE_ON_DEMAND):
             async_add_entities(
                 [GtfsNextWindowSensor(coordinator, subentry, NEXT_WINDOW)],
@@ -171,6 +195,72 @@ class GtfsDepartureSensor(GtfsSubentryEntity, SensorEntity):
         """Return what the departure is."""
         row = self._row()
         return departure_attributes(row) if row is not None else None
+
+
+def station_attributes(kept: KeptStation) -> dict[str, Any]:
+    """Return the state attributes of a nearby board's station.
+
+    How far it is: from the tracker to its nearest stop in the board's
+    circle, in whole meters.
+    """
+    return {
+        "station_name": kept.station.name,
+        "station_id": kept.station.id,
+        "distance_m": round(kept.distance_m),
+    }
+
+
+class GtfsNearbyDepartureSensor(GtfsNearbyEntity, GtfsDepartureSensor):
+    """One of a nearby board's next departures, and the station it leaves from."""
+
+    def _station_row(self) -> tuple[StopArrival, KeptStation] | None:
+        """Return the departure and its station, or None when the board has fewer."""
+        rows = nearby_rows(
+            self._read, self.coordinator.data.departures[self._subentry.subentry_id]
+        )
+        index = self.entity_description.index
+        return rows[index] if index < len(rows) else None
+
+    @override
+    def _row(self) -> Departure | None:
+        """Return the departure, or None when the board has fewer."""
+        row = self._station_row()
+        return row[0] if row is not None else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return what the departure is, and where it leaves from."""
+        if (row := self._station_row()) is None:
+            return None
+        departure, kept = row
+        return {**departure_attributes(departure), **station_attributes(kept)}
+
+
+class GtfsNearestStationSensor(GtfsNearbyEntity, SensorEntity):
+    """The nearest station a nearby board keeps, and how far it is."""
+
+    def _nearest(self) -> KeptStation | None:
+        """Return the nearest station, or None without one in range."""
+        stations = self._read.stations
+        return stations[0] if stations else None
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the station's name."""
+        nearest = self._nearest()
+        return nearest.station.name if nearest is not None else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the station's id and how far it is."""
+        if (nearest := self._nearest()) is None:
+            return None
+        attributes = station_attributes(nearest)
+        del attributes["station_name"]
+        return attributes
 
 
 def active(alerts: Iterable[ServiceAlert]) -> list[ServiceAlert]:
