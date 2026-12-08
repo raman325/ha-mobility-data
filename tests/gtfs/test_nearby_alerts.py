@@ -18,6 +18,8 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.mobility_data.gtfs.coordinator import GtfsRealtimeCoordinator
+
 from . import (
     MAIN_ST,
     NOW,
@@ -57,6 +59,15 @@ def get_alerts() -> Generator[MagicMock]:
         side_effect=TransitFeedHandle.get_alerts,
     ) as spy:
         yield spy
+
+
+@pytest.fixture
+def requests() -> Generator[MagicMock]:
+    """Count the refreshes the departures' coordinator is asked for, doing none."""
+    with patch.object(
+        GtfsRealtimeCoordinator, "async_request_refresh", autospec=True
+    ) as request:
+        yield request
 
 
 async def _setup(
@@ -142,3 +153,45 @@ async def test_no_alerts_source(
     await setup_feed(hass, url_feed(ALEX))
     assert hass.states.get("sensor.alex_nearby_1000_m_next_departure") is not None
     assert hass.states.get(SERVICE_ALERTS) is None
+
+
+async def test_unknown_until_a_dropped_station_is_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, requests: MagicMock
+) -> None:
+    """Test a move dropping a station shows the alerts unknown until its poll.
+
+    The alerts read are Main St's and Central Station's; past Central
+    Station only it is in range.
+    """
+    _place(hass, MAIN_ST)
+    entry = await _setup(hass, aioclient_mock)
+    assert hass.states.get(SERVICE_ALERTS).state == "4"
+    _place(hass, (41.01, -87.01))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    requests.assert_called_once()
+    state = hass.states.get(SERVICE_ALERTS)
+    assert state.state == STATE_UNKNOWN
+    assert "alerts" not in state.attributes
+
+    await entry.runtime_data.realtime.async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.get(SERVICE_ALERTS)
+    assert "Main St stop closed" not in [
+        alert["header"] for alert in state.attributes["alerts"]
+    ]
+    assert state.state == "3"
+
+
+async def test_unknown_until_new_stations_are_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, requests: MagicMock
+) -> None:
+    """Test a move in range of stations shows the alerts unknown until their poll.
+
+    Not 0: none were read for them.
+    """
+    _place(hass, (40.7, -74.0))
+    await _setup(hass, aioclient_mock)
+    _place(hass, MAIN_ST)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    requests.assert_called_once()
+    assert hass.states.get(SERVICE_ALERTS).state == STATE_UNKNOWN

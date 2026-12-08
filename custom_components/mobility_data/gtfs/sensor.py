@@ -308,20 +308,31 @@ class GtfsServiceAlertsSensor(GtfsSubentryEntity, SensorEntity):
 class GtfsNearbyServiceAlertsSensor(GtfsNearbyEntity, GtfsServiceAlertsSensor):
     """How many alerts active now apply to a nearby board, and what they say.
 
-    Unknown while the board keeps no station.
+    Unknown while the board keeps no station, and while it keeps other
+    stations than the alerts were read for (after a move, until its poll).
     """
+
+    @property
+    def _known(self) -> bool:
+        """Return if the board keeps stations and its alerts were read for them."""
+        station_ids = self._read.station_ids
+        return (
+            bool(station_ids)
+            and station_ids
+            == (self.coordinator.data.nearby_station_ids[self._subentry.subentry_id])
+        )
 
     @property
     @override
     def native_value(self) -> int | None:
-        """Return how many alerts apply, None without a station."""
-        return super().native_value if self._read.stations else None
+        """Return how many alerts apply, None while unknown."""
+        return super().native_value if self._known else None
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return what each alert says, None without a station."""
-        return super().extra_state_attributes if self._read.stations else None
+        """Return what each alert says, None while unknown."""
+        return super().extra_state_attributes if self._known else None
 
 
 class GtfsActiveAlertsSensor(GtfsFeedEntity, SensorEntity):

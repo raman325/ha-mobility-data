@@ -320,12 +320,15 @@ class GtfsRealtimeData:
     Each board's and trip's departures and the alerts that apply to it, and
     each on-demand service's windows; the feed's alerts, None without a
     service alerts source. Alerts keep every period, active now or not.
+    ``nearby_station_ids`` are the stations each nearby board's departures
+    and alerts were read for.
     """
 
     departures: dict[str, Sequence[Departure]]
     board_alerts: dict[str, Sequence[ServiceAlert]]
     on_demand: dict[str, OnDemandRead]
     alerts: Sequence[ServiceAlert] | None
+    nearby_station_ids: dict[str, frozenset[str]]
 
 
 def board_filter(ids: Sequence[str]) -> Sequence[str] | None:
@@ -724,6 +727,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             board_alerts=board_alerts,
             on_demand=on_demand,
             alerts=alerts,
+            nearby_station_ids={
+                subentry_id: read.station_ids for subentry_id, read in nearby.items()
+            },
         )
 
     async def _async_departures(
