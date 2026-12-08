@@ -318,7 +318,8 @@
     "stop": {
       "abort": {
         "already_configured": "This board is already added.",
-        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
+        "nothing_to_change": "No route or headsign serves this board's station now, and none is stored, so there's nothing to change."
       },
       "entry_type": "Stop",
       "error": {

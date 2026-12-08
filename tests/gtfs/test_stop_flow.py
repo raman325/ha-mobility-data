@@ -619,12 +619,13 @@ async def test_reconfigure_keeps_headsigns_while_a_route_is_gone(
     assert init_url_entry.subentries["central"].data == data
 
 
-async def test_reconfigure_shows_headsigns_with_none_to_offer(
+async def test_reconfigure_skips_headsigns_with_none_to_offer(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a reconfigure shows the headsigns form even with none to offer.
+    """Test a reconfigure with no headsign to offer skips their form.
 
-    A reconfigure never saves headsigns the user didn't see.
+    The offer holds every stored headsign, so with none offered there's
+    none stored to keep: the board is saved after its routes.
     """
     await add_subentry(
         hass,
@@ -633,16 +634,48 @@ async def test_reconfigure_shows_headsigns_with_none_to_offer(
         {
             CONF_STOP_IDS: ["H1"],
             CONF_NAME: "Hospital East",
-            CONF_ROUTE_IDS: [],
+            CONF_ROUTE_IDS: ["DEV"],
             CONF_HEADSIGNS: [],
         },
+        subentry_id="hospital",
+        title="Hospital East",
+        unique_id='[["H1"],["DEV"],[]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
+    assert result["step_id"] == "routes"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["hospital"].data[CONF_ROUTE_IDS] == []
+    assert init_url_entry.subentries["hospital"].data[CONF_HEADSIGNS] == []
+
+
+async def test_reconfigure_with_nothing_to_change(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a reconfigure with no route or headsign to offer aborts.
+
+    Nothing serves the station and nothing is stored: the flow says so
+    instead of ending without showing anything.
+    """
+    data = {
+        CONF_STOP_IDS: ["H1"],
+        CONF_NAME: "Hospital East",
+        CONF_ROUTE_IDS: [],
+        CONF_HEADSIGNS: [],
+    }
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        data,
         subentry_id="hospital",
         title="Hospital East",
         unique_id='[["H1"],[],[]]',
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
-    assert result["step_id"] == "headsigns"
-    assert _options(result, CONF_HEADSIGNS) == []
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "nothing_to_change"
+    assert init_url_entry.subentries["hospital"].data == data
 
 
 # The Central fixture: what each route serving the station shows there.

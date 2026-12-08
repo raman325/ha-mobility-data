@@ -231,6 +231,8 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         self._name = ""
         self._route_ids: list[str] = []
         self._headsigns: list[str] = []
+        # Whether the routes step showed its form.
+        self._routes_shown = False
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -296,6 +298,7 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
             # being reconfigured is still offered its stored headsigns.
             self._route_ids = []
             return await self.async_step_headsigns()
+        self._routes_shown = True
         return self.async_show_form(
             step_id="routes",
             data_schema=self.add_suggested_values_to_schema(
@@ -309,10 +312,11 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """Optionally narrow the board to headsigns shown at the station.
 
-        Offered and picked as :func:`headsign_choices` says. A board being
-        reconfigured always shows the form, so it never saves headsigns
-        the user didn't see; a new board with none to offer shows every
-        headsign.
+        Offered and picked as :func:`headsign_choices` says. With none to
+        offer, the form is skipped and the board shows every headsign: the
+        offer holds every stored one, so a reconfigure has none to keep. A
+        reconfigure that showed no routes either aborts instead, rather
+        than end without showing anything.
         """
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
@@ -343,7 +347,9 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         offered, picked = headsign_choices(
             shown, anywhere, serving, self._route_ids, self._headsigns
         )
-        if not offered and self.source != SOURCE_RECONFIGURE:
+        if not offered:
+            if self.source == SOURCE_RECONFIGURE and not self._routes_shown:
+                return self.async_abort(reason="nothing_to_change")
             return self._async_finish([])
         return self.async_show_form(
             step_id="headsigns",
