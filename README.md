@@ -169,7 +169,9 @@ leave either empty for all. **Change routes and headsigns** narrows it
 differently later. The routes and headsigns it has stay on offer and
 picked, also those the station no longer has. A headsign is unpicked only
 when the station shows it just on routes you leave out, while every route
-you keep serves the station.
+you keep serves the station. With no headsign ticked, the board shows all
+of them, also when a route change leaves none ticked; with nothing to
+change, it says so.
 
 Each stop gets these entities:
 
