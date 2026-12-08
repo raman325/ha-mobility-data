@@ -8,8 +8,10 @@ from aiomobilitydatabase.feeds import ServiceAlert, TransitFeedHandle
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
+    MockConfigEntry,
     async_fire_time_changed,
     get_fixture_path,
+    load_fixture,
     snapshot_platform,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -19,11 +21,13 @@ from homeassistant.const import CONF_ZONE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.mobility_data.const import DOMAIN
+from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gtfs.const import (
+    CONF_FEED_ID,
     CONF_SERVICE_ALERTS_URL,
     CONF_TRIP_UPDATES_URL,
 )
+from tests import CATALOG_URL
 
 from . import (
     ALERTS_URL,
@@ -337,3 +341,63 @@ async def test_board_removed_during_a_poll(
     assert "Unexpected error" not in caplog.text
     assert hass.states.get("sensor.central_station_service_alerts") is None
     assert hass.states.get("sensor.main_st_service_alerts").state == "3"
+
+
+# Lakeside Transit (mdb-4) with two service alerts sources, buses and rail.
+LAKESIDE_ALERTS = (
+    "mdb-7,gtfs_rt,sa,CA,Ontario,Toronto,Lakeside Transit,True,Alerts,,,mdb-4,"
+    "https://lakeside.example.com/alerts.pb,0,,,,,,,,,,active,,,\n"
+    "mdb-8,gtfs_rt,sa,CA,Ontario,Toronto,Lakeside Transit,True,Alerts (rail),,,"
+    "mdb-4,https://lakeside.example.com/rail-alerts.pb,0,,,,,,,,,,active,,,\n"
+)
+
+
+async def test_alert_ids_shared_by_two_sources(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a board counts only the alert that applies when two share an id.
+
+    Alert ids are unique only within a source: the rail source's alert 1,
+    at a stop the board doesn't have, isn't the bus source's alert 1.
+    """
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN) + LAKESIDE_ALERTS,
+        headers={"ETag": '"v1"', "Cache-Control": "max-age=3600"},
+    )
+    serve_schedule(
+        aioclient_mock, "https://files.mobilitydatabase.org/mdb-4/latest.zip"
+    )
+    aioclient_mock.get(
+        "https://lakeside.example.com/trip-updates.pb", content=trip_updates_message()
+    )
+    aioclient_mock.get(
+        "https://lakeside.example.com/rail-trip-updates.pb",
+        content=trip_updates_message(),
+    )
+    aioclient_mock.get(
+        "https://lakeside.example.com/alerts.pb",
+        content=service_alerts_message(
+            Alert(id="1", header="Main St stop closed", stop_id="S1")
+        ),
+    )
+    aioclient_mock.get(
+        "https://lakeside.example.com/rail-alerts.pb",
+        content=service_alerts_message(
+            Alert(id="1", header="Depot platform closed", stop_id="S2")
+        ),
+    )
+    await setup_feed(
+        hass,
+        MockConfigEntry(
+            domain=DOMAIN,
+            title="Lakeside Transit – Buses",
+            unique_id="mdb-4",
+            data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-4"},
+            subentries_data=[stop_board("main_st", "Main St", ["S1"])],
+        ),
+    )
+    assert _service_alerts(hass, "sensor.main_st_service_alerts") == [
+        "Main St stop closed"
+    ]
+    assert hass.states.get("sensor.lakeside_transit_buses_active_alerts").state == "2"

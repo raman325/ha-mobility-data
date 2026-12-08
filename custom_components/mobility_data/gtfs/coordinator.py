@@ -552,9 +552,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             if EntityType.SERVICE_ALERTS in self.layers
             else None
         )
-        board_alerts = await self._async_board_alerts(
-            alerts or (), departures, [*boards, *trips]
-        )
+        board_alerts = await self._async_board_alerts(departures, [*boards, *trips])
         now = dt_util.utcnow()
         self._poll_again_by(
             [
@@ -632,30 +630,35 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     async def _async_board_alerts(
         self,
-        alerts: Sequence[ServiceAlert],
         departures: dict[str, Sequence[Departure]],
         subentries: Sequence[ConfigSubentry],
     ) -> dict[str, Sequence[ServiceAlert]]:
-        """Return the alerts that apply to each board and trip, in feed order.
+        """Return the alerts that apply to each board and trip.
 
-        Those on its departures, and those the library scopes to it (see
-        :meth:`_async_scoped_alert_ids`).
+        Those the library scopes to it (see :meth:`_async_scoped_alerts`),
+        then those on its departures, each once. Alerts are matched as
+        objects: an alert's id is unique only within its source. None apply
+        without a service alerts source.
         """
-        if not alerts:
+        if EntityType.SERVICE_ALERTS not in self.layers:
             return dict.fromkeys(departures, ())
         board_alerts: dict[str, Sequence[ServiceAlert]] = {}
         for subentry in subentries:
-            subentry_id = subentry.subentry_id
-            rows = departures[subentry_id]
-            scoped = await self._async_scoped_alert_ids(subentry)
-            on_rows = {alert.id for row in rows for alert in row.alerts}
-            board_alerts[subentry_id] = [
-                alert for alert in alerts if alert.id in scoped or alert.id in on_rows
-            ]
+            rows = departures[subentry.subentry_id]
+            found: list[ServiceAlert] = []
+            for alert in (
+                *await self._async_scoped_alerts(subentry),
+                *(alert for row in rows for alert in row.alerts),
+            ):
+                if alert not in found:
+                    found.append(alert)
+            board_alerts[subentry.subentry_id] = found
         return board_alerts
 
-    async def _async_scoped_alert_ids(self, subentry: ConfigSubentry) -> set[str]:
-        """Return the ids of the alerts for a board or trip, as the library scopes them.
+    async def _async_scoped_alerts(
+        self, subentry: ConfigSubentry
+    ) -> Sequence[ServiceAlert]:
+        """Return the alerts for a board or trip, as the library scopes them.
 
         A board passes its stops and its routes (None: every route); a trip
         both ends' stops and the routes serving both ends, and gets none when
@@ -678,11 +681,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
                 }
             )
             if not route_ids:
-                return set()
-        return {
-            alert.id
-            for alert in await handle.get_alerts(stop_ids=stop_ids, route_ids=route_ids)
-        }
+                return ()
+        return await handle.get_alerts(stop_ids=stop_ids, route_ids=route_ids)
 
     async def _async_on_demand(
         self, services: Sequence[ConfigSubentry]
