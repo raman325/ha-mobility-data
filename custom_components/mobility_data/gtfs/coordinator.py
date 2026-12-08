@@ -8,7 +8,7 @@ from enum import Enum, auto
 import logging
 import math
 import sqlite3
-from typing import Any, override
+from typing import override
 
 from aiomobilitydatabase import (
     Circle,
@@ -337,8 +337,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self._interval = SCHEDULE_INTERVAL
         self._started = False
         self._when_ready: list[CALLBACK_TYPE] = []
-        # The task running a poll, while one runs.
-        self._poll: asyncio.Task[Any] | None = None
+        # The task running a poll's reads, while one runs.
+        self._poll: asyncio.Task[GtfsRealtimeData] | None = None
         # The realtime layers whose last fetch failed, as last logged.
         self._down: set[EntityType] = set()
 
@@ -435,7 +435,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     async def async_shutdown(self) -> None:
         """Stop polling, and end a poll that is running.
 
-        Its reads would fail once the feed closes, which comes next.
+        Its reads would fail once the feed closes, which comes next. Only
+        the reads' own task is cancelled: the task that asked for the poll,
+        such as an entity update someone awaits, sees the poll end without
+        data and goes on.
         """
         await super().async_shutdown()
         if (poll := self._poll) is not None:
@@ -450,9 +453,13 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         each source refusing requests calls for is decided the same way
         whether or not the poll raised (see :meth:`_async_refusals`).
         """
-        self._poll = asyncio.current_task()
+        # Read in a task of its own, which shutting down can cancel without
+        # cancelling the caller.
+        poll = self._poll = self.config_entry.async_create_background_task(
+            self.hass, self._async_poll(), f"{DOMAIN} read {self.config_entry.title}"
+        )
         try:
-            data = await self._async_poll()
+            data = await poll
         except SourceAuthenticationError as err:
             # The library raises only when credentials the entry gave were
             # refused, which a source's refusal always fails the poll for.

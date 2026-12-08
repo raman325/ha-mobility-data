@@ -170,6 +170,50 @@ async def test_unload_ends_a_running_poll(
     assert "Unexpected error" not in caplog.text
 
 
+async def test_unload_leaves_a_waiting_caller_running(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test unloading ends a poll's reads, not the caller waiting on the poll.
+
+    Here the caller is a blocking update of the board: it returns once the
+    poll ends, instead of being cancelled with it.
+    """
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    serve_schedule(aioclient_mock, STATIC_URL)
+    # The first poll's download fails, so the next one downloads again.
+    aioclient_mock.get(TRIP_UPDATES_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    entry = url_feed(stop_board("depot", "Depot", ["S2"]), **REALTIME)
+    await setup_feed(hass, entry)
+    requested = asyncio.Event()
+    respond = asyncio.Event()
+
+    async def stall(method: str, url: URL, data: object) -> AiohttpClientMockResponse:
+        requested.set()
+        await respond.wait()
+        return AiohttpClientMockResponse(method, url, content=trip_updates_message())
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(TRIP_UPDATES_URL, side_effect=stall)
+    update = hass.async_create_task(
+        hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            SERVICE_UPDATE_ENTITY,
+            {ATTR_ENTITY_ID: "sensor.depot_next_departure"},
+            blocking=True,
+        )
+    )
+    await requested.wait()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    respond.set()
+    await update
+    assert not update.cancelled()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "Unexpected error" not in caplog.text
+
+
 async def test_realtime_down_and_back_logged_once(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
