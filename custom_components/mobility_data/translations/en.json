@@ -470,6 +470,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "available_now": {
+        "name": "Available now"
+      }
+    },
     "sensor": {
       "cargo_bikes": {
         "name": "Cargo bikes",
@@ -500,6 +505,9 @@
       },
       "next_departure": {
         "name": "Next departure"
+      },
+      "next_window": {
+        "name": "Next window"
       },
       "other_vehicles": {
         "name": "Other vehicles",

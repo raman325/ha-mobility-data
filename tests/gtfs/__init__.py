@@ -1,11 +1,13 @@
 """Tests for GTFS feeds."""
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 import io
 import json
 from types import MappingProxyType
 from typing import Any
+from unittest.mock import patch
 import zipfile
 
 from google.transit import gtfs_realtime_pb2
@@ -25,9 +27,10 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryDataWithId,
 )
-from homeassistant.const import CONF_NAME, EntityStateAttribute
+from homeassistant.const import CONF_NAME, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 
+from custom_components.mobility_data import PLATFORMS
 from custom_components.mobility_data.const import (
     CONF_FEED_TYPE,
     CONF_TITLE,
@@ -46,6 +49,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_ROUTE_IDS,
     CONF_STATIC_URL,
     CONF_STOP_IDS,
+    SUBENTRY_TYPE_ON_DEMAND,
     SUBENTRY_TYPE_STOP,
     SUBENTRY_TYPE_TRIP,
 )
@@ -278,6 +282,19 @@ def trip(
     )
 
 
+def on_demand(
+    subentry_id: str, title: str, circle: dict[str, Any], unique_id: str
+) -> ConfigSubentryDataWithId:
+    """Return an on-demand subentry of every route, in circle data."""
+    return ConfigSubentryDataWithId(
+        data={**circle, CONF_ROUTE_IDS: []},
+        subentry_id=subentry_id,
+        subentry_type=SUBENTRY_TYPE_ON_DEMAND,
+        title=title,
+        unique_id=json.dumps([unique_id, []], separators=(",", ":")),
+    )
+
+
 def url_feed(
     *subentries: ConfigSubentryDataWithId, **realtime_urls: str
 ) -> MockConfigEntry:
@@ -300,3 +317,10 @@ async def setup_feed(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@contextmanager
+def only_platform(platform: Platform) -> Generator[None]:
+    """Set up GTFS feeds with one platform, as a platform's snapshot needs."""
+    with patch.dict(PLATFORMS, {FeedType.GTFS: [platform]}):
+        yield

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, override
 
-from aiomobilitydatabase.feeds import UpcomingTrip
+from aiomobilitydatabase.feeds import OnDemandWindow, UpcomingTrip
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -14,9 +14,9 @@ from homeassistant.components.sensor import (
 from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import SUBENTRY_TYPE_STOP, SUBENTRY_TYPE_TRIP
+from .const import SUBENTRY_TYPE_ON_DEMAND, SUBENTRY_TYPE_STOP, SUBENTRY_TYPE_TRIP
 from .coordinator import Departure, GtfsConfigEntry, subentries_of_type
-from .entity import GtfsSubentryEntity
+from .entity import GtfsOnDemandEntity, GtfsSubentryEntity, vocabulary
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -50,12 +50,18 @@ DEPARTURE_SENSORS = (
     ),
 )
 
+NEXT_WINDOW = SensorEntityDescription(
+    key="next_window",
+    translation_key="next_window",
+    device_class=SensorDeviceClass.TIMESTAMP,
+)
+
 
 @callback
 def async_setup_sensors(
     entry: GtfsConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    """Add each board's and trip's sensors once the feed was first polled."""
+    """Add the sensors of each subentry once the feed was first polled."""
     coordinator = entry.runtime_data.realtime
 
     @callback
@@ -69,6 +75,11 @@ def async_setup_sensors(
                     GtfsDepartureSensor(coordinator, subentry, description)
                     for description in DEPARTURE_SENSORS
                 ),
+                config_subentry_id=subentry.subentry_id,
+            )
+        for subentry in subentries_of_type(entry, SUBENTRY_TYPE_ON_DEMAND):
+            async_add_entities(
+                [GtfsNextWindowSensor(coordinator, subentry, NEXT_WINDOW)],
                 config_subentry_id=subentry.subentry_id,
             )
 
@@ -123,3 +134,68 @@ class GtfsDepartureSensor(GtfsSubentryEntity, SensorEntity):
         """Return what the departure is."""
         row = self._row()
         return departure_attributes(row) if row is not None else None
+
+
+def window_attributes(window: OnDemandWindow) -> dict[str, Any]:
+    """Return the state attributes of a window of on-demand service.
+
+    Its route, whether and how it picks up and drops off, and how to book
+    each where it must be booked.
+    """
+    service = window.service
+    attributes: dict[str, Any] = {
+        "window_end": window.window_end,
+        "route_id": service.route_id,
+        "route_name": service.route.display_name if service.route else None,
+        "pickup_type": vocabulary(service.pickup_type),
+        "drop_off_type": vocabulary(service.drop_off_type),
+    }
+    for side, booking, side_message in (
+        (
+            "pickup",
+            window.pickup_booking,
+            window.pickup_booking and window.pickup_booking.rule.pickup_message,
+        ),
+        (
+            "drop_off",
+            window.drop_off_booking,
+            window.drop_off_booking and window.drop_off_booking.rule.drop_off_message,
+        ),
+    ):
+        if booking is None:
+            continue
+        rule = booking.rule
+        attributes.update(
+            {
+                f"{side}_booking_earliest": booking.earliest,
+                f"{side}_booking_latest": booking.latest,
+                f"{side}_phone_number": rule.phone_number,
+                f"{side}_booking_url": rule.booking_url,
+                f"{side}_info_url": rule.info_url,
+                f"{side}_message": side_message or rule.message,
+            }
+        )
+    return attributes
+
+
+class GtfsNextWindowSensor(GtfsOnDemandEntity, SensorEntity):
+    """When on-demand service is next available, or was since it is now."""
+
+    def _window(self) -> OnDemandWindow | None:
+        """Return the next window, or the open one; None without any."""
+        windows = self._read.windows
+        return windows[0] if windows else None
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Return when the window opens, or opened."""
+        window = self._window()
+        return window.window_start if window is not None else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return when the window closes, its route and how to book it."""
+        window = self._window()
+        return window_attributes(window) if window is not None else None

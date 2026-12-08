@@ -1,0 +1,119 @@
+# serializer version: 1
+# name: test_on_demand_entities[binary_sensor][binary_sensor.downtown_available_now-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='on_demand' title='Downtown'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_downtown')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.downtown_available_now',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Available now',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Available now',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'available_now',
+    'unique_id': 'https://transit.example.com/gtfs.zip_downtown_available_now',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_on_demand_entities[binary_sensor][binary_sensor.downtown_available_now-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Downtown Available now',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.downtown_available_now',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_on_demand_entities[sensor][sensor.downtown_next_window-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='on_demand' title='Downtown'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_downtown')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.downtown_next_window',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next window',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Next window',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_window',
+    'unique_id': 'https://transit.example.com/gtfs.zip_downtown_next_window',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_on_demand_entities[sensor][sensor.downtown_next_window-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      'drop_off_booking_earliest': None,
+      'drop_off_booking_latest': HAFakeDatetime(2026, 12, 7, 14, 25, tzinfo=datetime.timezone.utc),
+      'drop_off_booking_url': None,
+      'drop_off_info_url': 'https://flex.example/info',
+      'drop_off_message': 'Call when ready',
+      'drop_off_phone_number': '555-0100',
+      'drop_off_type': 'phone_agency',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Downtown Next window',
+      'pickup_booking_earliest': None,
+      'pickup_booking_latest': HAFakeDatetime(2026, 12, 7, 14, 25, tzinfo=datetime.timezone.utc),
+      'pickup_booking_url': None,
+      'pickup_info_url': 'https://flex.example/info',
+      'pickup_message': 'Call when ready',
+      'pickup_phone_number': '555-0100',
+      'pickup_type': 'phone_agency',
+      'route_id': 'DEV',
+      'route_name': '1 Deviated Line',
+      'window_end': HAFakeDatetime(2026, 12, 7, 14, 25, tzinfo=datetime.timezone.utc),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.downtown_next_window',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-07T14:05:00+00:00',
+  })
+# ---

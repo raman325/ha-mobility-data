@@ -24,8 +24,10 @@ RT_MIN_INTERVAL = timedelta(seconds=30)
 # How often departures are read, with and without a realtime source.
 REALTIME_INTERVAL = timedelta(seconds=60)
 SCHEDULE_INTERVAL = timedelta(minutes=5)
-# How many departures a board shows.
+# How many departures a board shows, and how many windows of on-demand
+# service are read.
 DEPARTURES = 3
+WINDOWS = 3
 
 SUBENTRY_TYPE_STOP = "stop"
 SUBENTRY_TYPE_TRIP = "trip"

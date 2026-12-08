@@ -1,4 +1,7 @@
-"""Base entity of a GTFS subentry."""
+"""Base entities of a GTFS subentry."""
+
+from enum import Enum
+from typing import override
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -7,7 +10,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.mobility_data.const import DOMAIN
 
-from .coordinator import GtfsRealtimeCoordinator
+from .coordinator import GtfsRealtimeCoordinator, OnDemandRead
+
+
+def vocabulary(value: Enum | None) -> str | None:
+    """Return a GTFS vocabulary value as a state attribute: its name, lowercase."""
+    return value.name.lower() if value is not None else None
 
 
 class GtfsSubentryEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
@@ -33,3 +41,18 @@ class GtfsSubentryEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
             name=subentry.title,
             entry_type=DeviceEntryType.SERVICE,
         )
+
+
+class GtfsOnDemandEntity(GtfsSubentryEntity):
+    """An entity of on-demand service, unavailable while its circle is unknown."""
+
+    @property
+    def _read(self) -> OnDemandRead:
+        """Return the service's windows, as last read."""
+        return self.coordinator.data.on_demand[self._subentry.subentry_id]
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the windows were read in the service's circle."""
+        return super().available and self._read.circle is not None

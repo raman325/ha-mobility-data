@@ -1,4 +1,4 @@
-"""Coordinators of a GTFS feed: its schedule, and its departures."""
+"""Coordinators of a GTFS feed: its schedule, and its departures and windows."""
 
 import asyncio
 from collections.abc import Iterable, Sequence
@@ -9,22 +9,37 @@ import math
 import sqlite3
 from typing import Any, override
 
-from aiomobilitydatabase import EntityType, MobilityDatabaseError
+from aiomobilitydatabase import Circle, EntityType, MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
     ArrivalsQuery,
+    OnDemandWindow,
     StopArrival,
     TransitFeedHandle,
     TripQuery,
     UpcomingTrip,
 )
 
+from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.client import failure_text
 from custom_components.mobility_data.const import DOMAIN
+from custom_components.mobility_data.zones import (
+    CircleKind,
+    circle_kind,
+    followed_entity_id,
+    subentry_circle,
+)
 
 from .const import (
     CONF_DESTINATION_STOP_IDS,
@@ -37,8 +52,10 @@ from .const import (
     SCHEDULE_INTERVAL,
     STATIC_RETRY_INTERVAL,
     STATIC_UPDATE_INTERVAL,
+    SUBENTRY_TYPE_ON_DEMAND,
     SUBENTRY_TYPE_STOP,
     SUBENTRY_TYPE_TRIP,
+    WINDOWS,
 )
 from .feed import async_open_feed
 
@@ -115,10 +132,25 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
 
 
 @dataclass(frozen=True, kw_only=True)
+class OnDemandRead:
+    """The windows of on-demand service in a circle, and the circle read.
+
+    No circle when its zone is gone or its tracker has no position.
+    """
+
+    circle: Circle | None
+    windows: Sequence[OnDemandWindow]
+
+
+@dataclass(frozen=True, kw_only=True)
 class GtfsRealtimeData:
-    """One poll of a feed: each board's and trip's departures, by subentry ID."""
+    """One poll of a feed, by subentry ID.
+
+    Each board's and trip's departures, and each on-demand service's windows.
+    """
 
     departures: dict[str, Sequence[Departure]]
+    on_demand: dict[str, OnDemandRead]
 
 
 def board_filter(ids: Sequence[str]) -> Sequence[str] | None:
@@ -142,7 +174,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     """Poll a feed's departures once its schedule is open.
 
     Every minute when the feed has a realtime source, else every 5 minutes;
-    and sooner when a board's first departure leaves before then.
+    and sooner when a board's first departure leaves, or on-demand service's
+    first window opens or closes, before then. On-demand service is read
+    again when its zone or tracker moves.
     """
 
     config_entry: GtfsConfigEntry
@@ -194,10 +228,58 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             self.hass, self._async_start(), f"{DOMAIN} poll {self.config_entry.title}"
         )
 
+    @callback
+    def _async_follow_circles(self) -> None:
+        """Follow the zones and trackers that move on-demand service's circles.
+
+        A tracker that lists only the zones it's in is placed at one of them,
+        so a tracker circle also follows every zone.
+        """
+        services = subentries_of_type(self.config_entry, SUBENTRY_TYPE_ON_DEMAND)
+        followed = {
+            entity_id
+            for service in services
+            if (entity_id := followed_entity_id(service)) is not None
+        }
+        if not followed:
+            return
+        domains = (
+            {ZONE_DOMAIN}
+            if any(circle_kind(service) is CircleKind.TRACKER for service in services)
+            else set()
+        )
+        tracked = async_track_state_change_filtered(
+            self.hass,
+            TrackStates(False, followed, domains),
+            self._async_followed_changed,
+        )
+        self.config_entry.async_on_unload(tracked.async_remove)
+
+    @callback
+    def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Read on-demand service again when one of its circles moved.
+
+        Other changes (who is in a zone, a tracker's battery, a zone the
+        tracker isn't placed in) don't move a circle. Without a poll that
+        worked, any change is a reason to try again.
+        """
+        data = self.data_or_none
+        if data is None or any(
+            subentry_circle(self.hass, service) != data.on_demand[subentry_id].circle
+            for subentry_id, service in self.config_entry.subentries.items()
+            if subentry_id in data.on_demand
+        ):
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self.async_request_refresh(),
+                f"{DOMAIN} read on-demand service {self.config_entry.title}",
+            )
+
     async def _async_start(self) -> None:
         """Poll the first time, then add the entities."""
         self.update_interval = self._interval
         await self.async_refresh()
+        self._async_follow_circles()
         for action in self._when_ready:
             action()
         self._when_ready.clear()
@@ -232,12 +314,26 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self.update_interval = self._interval
         departures = await self._async_departures()
         departures.update(await self._async_trips())
+        on_demand = await self._async_on_demand()
+        now = dt_util.utcnow()
         self._poll_again_by(
-            first
-            for rows in departures.values()
-            if rows and (first := rows[0].effective_departure) is not None
+            [
+                *(
+                    first
+                    for rows in departures.values()
+                    if rows and (first := rows[0].effective_departure) is not None
+                ),
+                *(
+                    window.window_start
+                    if window.window_start > now
+                    else window.window_end
+                    for read in on_demand.values()
+                    for window in read.windows[:1]
+                ),
+            ],
+            now,
         )
-        return GtfsRealtimeData(departures=departures)
+        return GtfsRealtimeData(departures=departures, on_demand=on_demand)
 
     async def _async_departures(self) -> dict[str, Sequence[Departure]]:
         """Read the next departures of each stop board."""
@@ -287,11 +383,28 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             trip.subentry_id: rows for trip, rows in zip(trips, results, strict=True)
         }
 
-    def _poll_again_by(self, changes: Iterable[datetime]) -> None:
+    async def _async_on_demand(self) -> dict[str, OnDemandRead]:
+        """Read the next windows of each on-demand service, in its circle now."""
+        reads: dict[str, OnDemandRead] = {}
+        for service in subentries_of_type(self.config_entry, SUBENTRY_TYPE_ON_DEMAND):
+            circle = subentry_circle(self.hass, service)
+            windows = (
+                await self.handle.get_on_demand_windows(
+                    circle,
+                    limit=WINDOWS,
+                    route_ids=board_filter(service.data[CONF_ROUTE_IDS]),
+                )
+                if circle is not None
+                else []
+            )
+            reads[service.subentry_id] = OnDemandRead(circle=circle, windows=windows)
+        return reads
+
+    def _poll_again_by(self, changes: Iterable[datetime], now: datetime) -> None:
         """Poll again just after the first change, if sooner than the interval."""
         if (first := min(changes, default=None)) is None:
             return
-        wait = math.ceil((first - dt_util.utcnow()).total_seconds())
+        wait = math.ceil((first - now).total_seconds())
         self.update_interval = min(
             self._interval, max(timedelta(seconds=wait), timedelta()) + _PASSED
         )
