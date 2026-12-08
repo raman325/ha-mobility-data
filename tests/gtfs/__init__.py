@@ -123,6 +123,29 @@ def trip_updates_message(*delays: tuple[str, str, int]) -> bytes:
     return message.SerializeToString()
 
 
+def vehicle_positions_message(*vehicles: tuple[str, str, float, float]) -> bytes:
+    """Return the positions of (vehicle, trip, latitude, longitude).
+
+    Each has many seats available, and is on its way to its trip's first stop
+    (stop_sequence 1).
+    """
+    message = _message()
+    for vehicle_id, trip_id, latitude, longitude in vehicles:
+        position = message.entity.add(id=vehicle_id).vehicle
+        position.vehicle.id = vehicle_id
+        position.trip.trip_id = trip_id
+        position.current_stop_sequence = 1
+        position.position.latitude = latitude
+        position.position.longitude = longitude
+        position.occupancy_status = (
+            gtfs_realtime_pb2.VehiclePosition.OccupancyStatus.MANY_SEATS_AVAILABLE
+        )
+        position.current_status = (
+            gtfs_realtime_pb2.VehiclePosition.VehicleStopStatus.IN_TRANSIT_TO
+        )
+    return message.SerializeToString()
+
+
 @dataclass(frozen=True, kw_only=True)
 class Alert:
     """A service alert to serve: what it names, and when it is active.

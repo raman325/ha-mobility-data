@@ -475,6 +475,11 @@
         "name": "Available now"
       }
     },
+    "device_tracker": {
+      "next_vehicle": {
+        "name": "Next vehicle"
+      }
+    },
     "sensor": {
       "active_alerts": {
         "name": "Active alerts",

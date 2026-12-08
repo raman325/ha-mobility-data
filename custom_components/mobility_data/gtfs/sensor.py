@@ -103,7 +103,8 @@ def async_setup_sensors(
 def departure_attributes(row: Departure) -> dict[str, Any]:
     """Return the state attributes of a departure.
 
-    Its alerts are the headers of those active when it leaves.
+    Its alerts are the headers of those active when it leaves; its vehicle,
+    where realtime places one, where it is and how full.
     """
     leaves = row.effective_departure or dt_util.utcnow()
     attributes: dict[str, Any] = {
@@ -123,6 +124,13 @@ def departure_attributes(row: Departure) -> dict[str, Any]:
             if alert.header is not None and alert.is_active(leaves)
         ],
     }
+    if (vehicle := row.vehicle) is not None:
+        attributes.update(
+            vehicle_latitude=vehicle.latitude,
+            vehicle_longitude=vehicle.longitude,
+            occupancy_status=vocabulary(vehicle.occupancy_status),
+            current_status=vocabulary(vehicle.current_status),
+        )
     if isinstance(row, UpcomingTrip):
         attributes.update(
             scheduled_arrival=row.scheduled_arrival,
