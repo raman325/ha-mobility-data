@@ -14,10 +14,12 @@ from aiomobilitydatabase.feeds import (
     ArrivalsQuery,
     OnDemandWindow,
     ServiceAlert,
+    SourceAuthenticationError,
     StopArrival,
     TransitFeedHandle,
     TripQuery,
     UpcomingTrip,
+    takes_api_key,
 )
 
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
@@ -29,6 +31,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -44,6 +47,7 @@ from custom_components.mobility_data.zones import (
 
 from .const import (
     CONF_DESTINATION_STOP_IDS,
+    CONF_FEED_ID,
     CONF_HEADSIGNS,
     CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
@@ -59,6 +63,7 @@ from .const import (
     WINDOWS,
 )
 from .feed import async_open_feed
+from .repairs import async_set_realtime_auth_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +71,13 @@ _LOGGER = logging.getLogger(__name__)
 _PASSED = timedelta(seconds=1)
 # A board's departure, or a trip's.
 type Departure = StopArrival | UpcomingTrip
+
+# Each realtime layer, as logs name it.
+_LAYER_NAMES = {
+    EntityType.TRIP_UPDATES: "Trip updates",
+    EntityType.VEHICLE_POSITIONS: "Vehicle positions",
+    EntityType.SERVICE_ALERTS: "Service alerts",
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -208,6 +220,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self._when_ready: list[CALLBACK_TYPE] = []
         # The task running a poll, while one runs.
         self._poll: asyncio.Task[Any] | None = None
+        # The realtime layers whose last fetch failed, as last logged.
+        self._down: set[EntityType] = set()
 
     @callback
     def async_when_ready(self, action: CALLBACK_TYPE) -> None:
@@ -307,15 +321,73 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     @override
     async def _async_update_data(self) -> GtfsRealtimeData:
-        """Read each board's next departures."""
+        """Poll the feed, then tell how its realtime fared.
+
+        A realtime source that fails is skipped, showing the schedule. Only
+        the entry's own credentials being refused fails the poll: a catalog
+        feed's API key, which is asked for again; or credentials in a
+        realtime URL of a feed added by its URLs, which has no reauth, so a
+        repair issue says so.
+        """
         self._poll = asyncio.current_task()
         try:
-            return await self._async_poll()
+            data = await self._async_poll()
+        except SourceAuthenticationError as err:
+            if CONF_FEED_ID in self.config_entry.data:
+                raise ConfigEntryAuthFailed(
+                    f"The realtime feed refused the API key: {err}"
+                ) from err
+            async_set_realtime_auth_issue(self.hass, self.config_entry, True)
+            raise UpdateFailed(
+                f"Error reading departures: {failure_text(err)}"
+            ) from err
+        except MobilityDatabaseError as err:
+            raise UpdateFailed(f"Error reading departures: {err}") from err
         finally:
             self._poll = None
+        self._async_realtime_fared()
+        return data
+
+    @callback
+    def _async_realtime_fared(self) -> None:
+        """Log a realtime layer going down or coming back, once each.
+
+        A source refusing requests without the entry's credentials asks for
+        an API key when one would reach it: a catalog feed's source that
+        takes one (the catalog listed a key after the feed was added).
+        Any other refusal (a catalog source that takes no key, any source of
+        a feed added by its URLs) raises a repair issue until none is left.
+        """
+        handle = self.handle
+        title = self.config_entry.title
+        for layer, error in handle.realtime_errors.items():
+            if error is not None and layer not in self._down:
+                self._down.add(layer)
+                _LOGGER.info(
+                    "%s of %s are unavailable, showing the schedule: %s",
+                    _LAYER_NAMES[layer],
+                    title,
+                    error,
+                )
+            elif error is None and layer in self._down:
+                self._down.discard(layer)
+                _LOGGER.info("%s of %s are back", _LAYER_NAMES[layer], title)
+        # Decided per source: a layer's error is only its last failing source's.
+        errors = handle.realtime_source_errors
+        catalog = CONF_FEED_ID in self.config_entry.data
+        # For each source refusing requests, whether a key would reach it.
+        keyed = [
+            catalog and takes_api_key(feed)
+            for feed in handle.rt_feeds
+            if feed.id is not None
+            and isinstance(errors.get(feed.id), SourceAuthenticationError)
+        ]
+        if any(keyed):
+            self.config_entry.async_start_reauth(self.hass)
+        async_set_realtime_auth_issue(self.hass, self.config_entry, not all(keyed))
 
     async def _async_poll(self) -> GtfsRealtimeData:
-        """Read each board's next departures, and when to poll again."""
+        """Read departures, windows and alerts, and when to poll again."""
         self.update_interval = self._interval
         departures = await self._async_departures()
         departures.update(await self._async_trips())

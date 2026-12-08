@@ -3,10 +3,18 @@
 import asyncio
 from datetime import timedelta
 from http import HTTPStatus
+import logging
+from unittest.mock import patch
 
+from aiomobilitydatabase import EntityType
+from aiomobilitydatabase.feeds import (
+    FeedParseError,
+    SourceAuthenticationError,
+    TransitFeedHandle,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
@@ -14,16 +22,27 @@ from pytest_homeassistant.test_util.aiohttp import (
 from yarl import URL
 
 from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY, STATE_UNAVAILABLE
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
-from custom_components.mobility_data.gtfs.const import CONF_TRIP_UPDATES_URL
+from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
+from custom_components.mobility_data.gtfs.const import (
+    CONF_FEED_ID,
+    CONF_TRIP_UPDATES_URL,
+)
+from tests import serve_catalog
 
 from . import (
+    ALERTS_URL,
+    LATEST_URL,
     NOW,
     STATIC_URL,
     TRIP_UPDATES_URL,
+    alerts_message,
     serve_schedule,
     setup_feed,
     stop_board,
@@ -34,6 +53,13 @@ from . import (
 pytestmark = pytest.mark.freeze_time(NOW)
 
 REALTIME = {CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL}
+
+# Lakeside Transit (mdb-4 in feeds_v2.csv) is the fixture feed again, with
+# two trip updates feeds (mdb-5, mdb-6) that the catalog lists without an API
+# key.
+LAKESIDE_LATEST_URL = "https://files.mobilitydatabase.org/mdb-4/latest.zip"
+LAKESIDE_TRIP_UPDATES_URL = "https://lakeside.example.com/trip-updates.pb"
+LAKESIDE_RAIL_TRIP_UPDATES_URL = "https://lakeside.example.com/rail-trip-updates.pb"
 
 
 def _requests(aioclient_mock: AiohttpClientMocker, url: str) -> int:
@@ -140,3 +166,295 @@ async def test_unload_ends_a_running_poll(
     respond.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert "Unexpected error" not in caplog.text
+
+
+async def test_realtime_down_and_back_logged_once(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test realtime going down, and coming back, is each logged once.
+
+    Meanwhile the board shows the schedule.
+    """
+    caplog.set_level(logging.INFO)
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    await setup_feed(hass, url_feed(stop_board("depot", "Depot", ["S2"]), **REALTIME))
+    await _tick(hass, freezer, timedelta(seconds=61))
+    assert hass.states.get("sensor.depot_next_departure").state == (
+        "2026-12-07T14:20:00+00:00"
+    )
+    assert caplog.text.count("Trip updates of Flex Transit are unavailable") == 1
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
+    await _tick(hass, freezer, timedelta(seconds=61))
+    await _tick(hass, freezer, timedelta(seconds=61))
+    assert caplog.text.count("Trip updates of Flex Transit are unavailable") == 1
+    assert caplog.text.count("Trip updates of Flex Transit are back") == 1
+
+
+async def test_refused_api_key_starts_reauth(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test realtime refusing a catalog feed's API key asks for a new one."""
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    aioclient_mock.get(ALERTS_URL, status=HTTPStatus.UNAUTHORIZED)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={
+            CONF_FEED_TYPE: FeedType.GTFS,
+            CONF_FEED_ID: "mdb-1",
+            CONF_API_KEY: "old",
+        },
+    )
+    await setup_feed(hass, entry)
+    [flow] = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert flow["context"]["source"] == SOURCE_REAUTH
+    assert flow["context"]["entry_id"] == entry.entry_id
+
+
+async def test_realtime_needing_a_key_repair(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test realtime added by URL that wants a key raises a repair issue.
+
+    The schedule is shown meanwhile, and the issue goes once realtime works.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, status=HTTPStatus.FORBIDDEN)
+    entry = url_feed(stop_board("depot", "Depot", ["S2"]), **REALTIME)
+    await setup_feed(hass, entry)
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert issue.translation_placeholders == {"name": "Flex Transit"}
+    assert hass.states.get("sensor.depot_next_departure").state == (
+        "2026-12-07T14:20:00+00:00"
+    )
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
+    await _tick(hass, freezer, timedelta(seconds=61))
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+
+
+async def test_removing_the_feed_deletes_its_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test removing a feed whose realtime wants a key deletes the issue."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, status=HTTPStatus.FORBIDDEN)
+    entry = url_feed(stop_board("depot", "Depot", ["S2"]), **REALTIME)
+    await setup_feed(hass, entry)
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+
+
+def _lakeside_entry() -> MockConfigEntry:
+    """Return Lakeside Transit added from the catalog, with Depot's board."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Lakeside Transit – Buses",
+        unique_id="mdb-4",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-4"},
+        subentries_data=[stop_board("depot", "Depot", ["S2"])],
+    )
+
+
+@pytest.mark.parametrize("status", [HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN])
+async def test_catalog_realtime_needing_a_key_repair(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    status: HTTPStatus,
+) -> None:
+    """Test a catalog feed's realtime wanting a key it isn't listed with.
+
+    No key would reach it, so none is asked for: a repair issue is raised
+    instead, the schedule is shown meanwhile, and the issue goes once
+    realtime works.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LAKESIDE_LATEST_URL)
+    aioclient_mock.get(LAKESIDE_TRIP_UPDATES_URL, status=status)
+    aioclient_mock.get(LAKESIDE_RAIL_TRIP_UPDATES_URL, content=trip_updates_message())
+    entry = _lakeside_entry()
+    await setup_feed(hass, entry)
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert issue.translation_placeholders == {"name": "Lakeside Transit – Buses"}
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert hass.states.get("sensor.depot_next_departure").state == (
+        "2026-12-07T14:20:00+00:00"
+    )
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(LAKESIDE_TRIP_UPDATES_URL, content=trip_updates_message())
+    aioclient_mock.get(LAKESIDE_RAIL_TRIP_UPDATES_URL, content=trip_updates_message())
+    await _tick(hass, freezer, timedelta(seconds=61))
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+
+
+async def test_refusal_among_failing_sources(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a source's refusal counts while another of its layer fails after it.
+
+    The layer's error is only the last failing source's, here the rail feed's
+    server error; the refusal is still found, by source.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LAKESIDE_LATEST_URL)
+    aioclient_mock.get(LAKESIDE_TRIP_UPDATES_URL, status=HTTPStatus.FORBIDDEN)
+    aioclient_mock.get(
+        LAKESIDE_RAIL_TRIP_UPDATES_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR
+    )
+    entry = _lakeside_entry()
+    await setup_feed(hass, entry)
+    handle = entry.runtime_data.static.data
+    assert not isinstance(
+        handle.realtime_errors[EntityType.TRIP_UPDATES], SourceAuthenticationError
+    )
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_realtime_url_credentials_refused(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test credentials in a realtime URL being refused fail the poll.
+
+    A feed added by its URLs has no reauth: a repair issue says to add it
+    again, and the board is unavailable meanwhile.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, status=HTTPStatus.UNAUTHORIZED)
+    entry = url_feed(
+        stop_board("depot", "Depot", ["S2"]),
+        **{
+            CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL.replace(
+                "https://", "https://rider:secret@"
+            )
+        },
+    )
+    await setup_feed(hass, entry)
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.depot_next_departure").state == STATE_UNAVAILABLE
+    assert (
+        f"Error reading departures: {TRIP_UPDATES_URL} refused the credentials in "
+        "the feed's URL (401)"
+    ) in caplog.text
+    assert "secret" not in caplog.text
+
+
+async def test_catalog_feed_without_a_key_asks_for_one(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test realtime that takes a key asks for one the feed was added without.
+
+    The catalog can start listing a key for a feed added without one. The
+    schedule is shown meanwhile, no repair issue is raised, and the key
+    entered is kept.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    aioclient_mock.get(ALERTS_URL, status=HTTPStatus.UNAUTHORIZED)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-1"},
+        subentries_data=[stop_board("depot", "Depot", ["S2"])],
+    )
+    await setup_feed(hass, entry)
+    [flow] = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert flow["context"]["source"] == SOURCE_REAUTH
+    assert flow["step_id"] == "reauth_api_key"
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    assert hass.states.get("sensor.depot_next_departure").state == (
+        "2026-12-07T14:20:00+00:00"
+    )
+
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    aioclient_mock.get(ALERTS_URL, content=alerts_message())
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_API_KEY: "new"}
+    )
+    # The key is checked while the schedule builds.
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.data[CONF_API_KEY] == "new"
+    assert entry.state is ConfigEntryState.LOADED
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_schedule_unreadable(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the board is unavailable while its departures can't be read."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    await setup_feed(hass, url_feed(stop_board("depot", "Depot", ["S2"])))
+    with patch.object(
+        TransitFeedHandle,
+        "get_arrivals",
+        side_effect=FeedParseError("The schedule index is damaged"),
+    ):
+        await _tick(hass, freezer, timedelta(minutes=5, seconds=1))
+        assert hass.states.get("sensor.depot_next_departure").state == (
+            STATE_UNAVAILABLE
+        )
+    assert "Error reading departures: The schedule index is damaged" in caplog.text
+    await _tick(hass, freezer, timedelta(minutes=5, seconds=1))
+    assert hass.states.get("sensor.depot_next_departure").state == (
+        "2026-12-07T14:20:00+00:00"
+    )

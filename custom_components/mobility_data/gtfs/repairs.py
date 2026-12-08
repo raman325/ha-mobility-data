@@ -1,0 +1,37 @@
+"""Repair issues of GTFS feeds."""
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.mobility_data.const import DOMAIN
+
+
+def realtime_auth_issue_id(entry: ConfigEntry) -> str:
+    """Return the ID of a feed's issue that its realtime wants a key."""
+    return f"realtime_auth_required_{entry.entry_id}"
+
+
+@callback
+def async_set_realtime_auth_issue(
+    hass: HomeAssistant, entry: ConfigEntry, needed: bool
+) -> None:
+    """Raise, or delete, the issue that realtime wants a key it can't get.
+
+    A feed added by its URLs carries no key, and a catalog feed's key only
+    goes to realtime feeds that say where it belongs. The issue is the
+    entry's: removing the entry deletes it.
+    """
+    if not needed:
+        ir.async_delete_issue(hass, DOMAIN, realtime_auth_issue_id(entry))
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        realtime_auth_issue_id(entry),
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="realtime_auth_required",
+        translation_placeholders={"name": entry.title},
+    )

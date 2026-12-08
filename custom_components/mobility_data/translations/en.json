@@ -108,7 +108,7 @@
         "data_description": {
           "api_key": "The key the producer gave you for its realtime updates."
         },
-        "description": "The realtime updates of {name} need a new API key. Enter it below. The feed's page lists its realtime feeds and how to get a key: {url}",
+        "description": "The realtime updates of {name} refuse requests without a valid API key. Enter one. The feed's page lists its realtime feeds and how to get a key: {url}",
         "title": "New API key"
       },
       "reconfigure": {
@@ -545,6 +545,12 @@
   "exceptions": {
     "system_changed": {
       "message": "{url} now serves a different GBFS system ({system_id}, not {expected_system_id}). Use Reconfigure to point this entry at its system's URL, or remove it."
+    }
+  },
+  "issues": {
+    "realtime_auth_required": {
+      "title": "Realtime updates of {name} are refused",
+      "description": "A realtime feed of {name} refuses its requests, and asking for an API key can't fix that: a feed added by its URLs never gets one, and the catalog doesn't say how this realtime feed takes one. Its departures show the schedule meanwhile, or are unavailable while the credentials in a realtime URL you entered are refused. This issue goes away once the realtime feed answers again.\n\nFor a feed added by its URLs, delete {name} and add it again with working credentials in that realtime URL, or without it."
     }
   }
 }
