@@ -4,6 +4,7 @@ from collections.abc import Generator
 from unittest.mock import PropertyMock, patch
 
 from aiomobilitydatabase.feeds import TransitFeedHandle
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -39,10 +40,15 @@ def mock_catalog_feed(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocke
 @pytest.fixture
 async def init_catalog_entry(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     catalog_entry: MockConfigEntry,
     mock_catalog_feed: AiohttpClientMocker,
 ) -> MockConfigEntry:
-    """Set up mdb-1 and wait until its feed opened."""
+    """Set up mdb-1 and wait until its feed opened.
+
+    Time freezes first: freezing moves the loop's clock, so a poll timer
+    set before it would fire at once, in the middle of the test.
+    """
     catalog_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(catalog_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -63,10 +69,15 @@ def url_entry() -> MockConfigEntry:
 @pytest.fixture
 async def init_url_entry(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     aioclient_mock: AiohttpClientMocker,
     url_entry: MockConfigEntry,
 ) -> MockConfigEntry:
-    """Set up the feed added by URL and wait until it opened."""
+    """Set up the feed added by URL and wait until it opened.
+
+    Time freezes first: freezing moves the loop's clock, so a poll timer
+    set before it would fire at once, in the middle of the test.
+    """
     serve_schedule(aioclient_mock, STATIC_URL)
     url_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(url_entry.entry_id)
