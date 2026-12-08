@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Generator, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -25,6 +25,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.gtfs.coordinator import GtfsRealtimeCoordinator
 
@@ -273,27 +274,59 @@ def _hold_first_read(asked: list[list[Sequence[str]]], release: asyncio.Event) -
     return patch.object(TransitFeedHandle, "get_arrivals", get_arrivals)
 
 
+async def _tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    """Move time on and run what was due."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _setup_without_polling(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, radius: float
+) -> MockConfigEntry:
+    """Set up a board with the entry's polling turned off."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    entry = url_feed(nearby_board("alex", "person.alex", radius, 5))
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return entry
+
+
 @pytest.mark.parametrize("held", [3, 11])
+@pytest.mark.parametrize("refresh", ["async_request_refresh", "async_refresh"])
+@pytest.mark.parametrize("polling", [True, False], ids=["polling", "no_polling"])
 async def test_move_during_a_poll(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
     held: int,
+    refresh: str,
+    polling: bool,
 ) -> None:
-    """Test a move while a poll runs is read just after it, however long it runs.
+    """Test a move while a poll runs is read within the cooldown after it.
 
     The poll reads Main St's and Central Station's stops; meanwhile Alex
-    moves where only Central Station is in range. A refresh asked for
-    while a poll runs past the refresh cooldown (10 s) would be dropped.
+    moves where only Central Station is in range. The move's own refresh
+    is lost when the poll outlasts the refresh cooldown (10 s); the poll
+    asks for another as it ends, which the cooldown holds back. That
+    holds for a requested poll and one on the interval, and with the
+    entry's polling turned off. Nothing more is read after.
     """
     _place(hass, MAIN_ST)
-    entry = await _setup(hass, aioclient_mock, radius=700)
+    entry = (
+        await _setup(hass, aioclient_mock, radius=700)
+        if polling
+        else await _setup_without_polling(hass, aioclient_mock, 700)
+    )
+    coordinator = entry.runtime_data.realtime
     release = asyncio.Event()
     asked: list[list[Sequence[str]]] = []
     with _hold_first_read(asked, release):
-        poll = hass.async_create_task(
-            entry.runtime_data.realtime.async_request_refresh()
-        )
+        poll = hass.async_create_task(getattr(coordinator, refresh)())
         await _let_run()
         _place(hass, (41.006, -87.006))
         await _let_run()
@@ -302,15 +335,49 @@ async def test_move_during_a_poll(
         await _let_run()
         release.set()
         await poll
-        await hass.async_block_till_done()
-        assert hass.states.get(f"{ALEX_700}_second_departure").state == (STATE_UNKNOWN)
-        freezer.tick(timedelta(seconds=1))
-        async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
-    assert asked[:2] == [[("S1", "C1", "C2")], [("C1", "C2")]]
-    second = hass.states.get(f"{ALEX_700}_second_departure")
-    assert second.attributes["trip_id"] == "LOC1"
-    assert second.attributes["station_id"] == "CENTRAL"
+        assert len(asked) == 1
+        assert hass.states.get(f"{ALEX_700}_second_departure").state == (STATE_UNKNOWN)
+        await _tick(hass, freezer, 10)
+        assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
+        second = hass.states.get(f"{ALEX_700}_second_departure")
+        assert second.attributes["trip_id"] == "LOC1"
+        assert second.attributes["station_id"] == "CENTRAL"
+        for _ in range(3):
+            await _tick(hass, freezer, 10)
+    assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
+
+
+async def test_moving_during_every_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tracker changing stations during every poll is read once a cooldown.
+
+    Each poll ends stale and asks for another, which the 10 s cooldown
+    holds back.
+    """
+    _place(hass, MAIN_ST)
+    entry = await _setup(hass, aioclient_mock, radius=700)
+    read = TransitFeedHandle.get_arrivals
+    spots = [MAIN_ST, (41.006, -87.006)]
+    reads: list[datetime] = []
+
+    async def get_arrivals(
+        handle: TransitFeedHandle, queries: list[ArrivalsQuery], **kwargs: Any
+    ) -> Any:
+        reads.append(dt_util.utcnow())
+        _place(hass, spots[len(reads) % 2])
+        return await read(handle, queries, **kwargs)
+
+    with patch.object(TransitFeedHandle, "get_arrivals", get_arrivals):
+        await entry.runtime_data.realtime.async_refresh()
+        for _ in range(30):
+            await _tick(hass, freezer, 1)
+    assert [read - reads[0] for read in reads] == [
+        timedelta(seconds=seconds) for seconds in (0, 10, 20, 30)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -333,7 +400,7 @@ async def test_move_during_a_poll_reading_nothing_new(
     freezer: FrozenDateTimeFactory,
     state: dict[str, Any],
 ) -> None:
-    """Test a move during a poll keeping the same stations, or none, polls no sooner."""
+    """Test a move during a poll keeping the same stations, or none, reads nothing."""
     _place(hass, MAIN_ST)
     entry = await _setup(hass, aioclient_mock, radius=700)
     release = asyncio.Event()
@@ -345,9 +412,11 @@ async def test_move_during_a_poll_reading_nothing_new(
         await _let_run()
         hass.states.async_set("person.alex", **state)
         await _let_run()
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        await _let_run()
         release.set()
         await poll
-        freezer.tick(timedelta(seconds=1))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-    assert len(asked) == 1
+        for _ in range(4):
+            await _tick(hass, freezer, 10)
+    assert asked == [[("S1", "C1", "C2")]]

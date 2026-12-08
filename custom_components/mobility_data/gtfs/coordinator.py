@@ -400,7 +400,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     and sooner when a board's first departure leaves, or on-demand service's
     first window opens or closes, before then. On-demand service is read
     again when its zone or tracker moves, and a nearby board when its
-    tracker moves to other stations (just after the poll running then).
+    tracker moves to other stations: at once, or once the refresh cooldown
+    (10 s) ends, after the poll running then.
     """
 
     config_entry: GtfsConfigEntry
@@ -665,8 +666,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         The subentries are those the poll starts with: one removed meanwhile
         is still read, and the reload its removal starts polls again. A
         nearby board's stations are those kept when the poll starts; when
-        its tracker moves to other stations meanwhile, the next poll comes
-        just after this one.
+        its tracker moves to other stations meanwhile, another poll is
+        asked for as this one ends (see :meth:`_async_read_again_if_moved`).
         """
         self.update_interval = self._interval
         subentries = list(self.config_entry.subentries.values())
@@ -697,16 +698,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             scoped=bool(alerts),
         )
         now = dt_util.utcnow()
-        # A board whose tracker moved to other stations while the poll ran
-        # is read again just after: the refresh the move asked for is lost
-        # when the poll outlasts the refresh cooldown.
-        moved = any(
-            self.nearby[subentry_id].needs_read(read.station_ids)
-            for subentry_id, read in nearby.items()
-        )
         self._poll_again_by(
             [
-                *((now,) if moved else ()),
                 *(
                     first
                     for rows in departures.values()
@@ -722,6 +715,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             ],
             now,
         )
+        self._async_read_again_if_moved(nearby)
         return GtfsRealtimeData(
             departures=departures,
             board_alerts=board_alerts,
@@ -731,6 +725,30 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
                 subentry_id: read.station_ids for subentry_id, read in nearby.items()
             },
         )
+
+    @callback
+    def _async_read_again_if_moved(self, nearby: Mapping[str, NearbyRead]) -> None:
+        """Ask for another poll if a board's tracker moved while this one ran.
+
+        A move asks for a refresh itself, but the debouncer drops it when
+        its cooldown ends while a poll still holds its lock. So the poll
+        asks again as it ends, if a board keeps stations other than those
+        it read (see :meth:`NearbyRead.needs_read`). The poll holds the
+        lock now, so the debouncer calls a refresh once a cooldown from now
+        ends, rate-limited as any requested refresh, whether this poll was
+        requested or on the interval, and with the entry's polling turned
+        off. A later poll that ends stale asks again.
+        """
+        if not any(
+            self.nearby[subentry_id].needs_read(read.station_ids)
+            for subentry_id, read in nearby.items()
+        ):
+            return
+        debouncer = self._debounced_refresh
+        # The call a move scheduled may come due before the lock is free,
+        # and be dropped: the cooldown starts again from now.
+        debouncer.async_cancel()
+        debouncer.async_schedule_call()
 
     async def _async_departures(
         self, boards: Sequence[ConfigSubentry], nearby: Mapping[str, NearbyRead]
