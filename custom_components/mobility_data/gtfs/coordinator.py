@@ -518,9 +518,12 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
         The board's entities are told (see :func:`nearby_signal`). Return
         whether they are other stations than those kept so far: the same
-        ones nearer or farther, in any order, need no new departures.
+        ones nearer or farther, in any order, need no new departures. A
+        board added since the last poll has none kept yet: the reload its
+        addition starts keeps them.
         """
-        kept = self.nearby[board.subentry_id]
+        if (kept := self.nearby.get(board.subentry_id)) is None:
+            return False
         if subentry_circle(self.hass, board) == kept.circle:
             return False
         read = self.nearby[board.subentry_id] = nearby_read(

@@ -1,6 +1,7 @@
 """Tests for the stations nearby boards keep, where their trackers are."""
 
 from collections.abc import Generator
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -10,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
     STATE_HOME,
     STATE_NOT_HOME,
@@ -366,3 +368,31 @@ async def test_following_its_zone(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _kept(_read(entry)) == [("S2", ("S2",), 0)]
     requests.assert_called_once()
+
+
+async def test_move_before_a_new_board_is_built(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    requests: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a move between adding a board and the reload building it.
+
+    The new board is skipped (the reload keeps its stations); the board
+    already there still keeps the stations near it now and asks for a poll.
+    """
+    _place(hass, "person.alex", MAIN_ST)
+    entry = await _setup(
+        hass, aioclient_mock, nearby_board("alex", "person.alex", 500, 5)
+    )
+    requests.reset_mock()
+    with patch.object(hass.config_entries, "async_reload", autospec=True):
+        hass.config_entries.async_add_subentry(
+            entry, ConfigSubentry(**nearby_board("bo", "person.bo", 500, 5))
+        )
+        _place(hass, "person.alex", PLATFORM_2)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert "bo" not in entry.runtime_data.realtime.nearby
+    assert [kept.station.id for kept in _read(entry).stations] == ["CENTRAL"]
+    requests.assert_called_once()
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
