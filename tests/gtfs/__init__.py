@@ -2,6 +2,7 @@
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import io
 import json
@@ -119,6 +120,53 @@ def trip_updates_message(*delays: tuple[str, str, int]) -> bytes:
         entity.trip_update.trip.trip_id = trip_id
         update = entity.trip_update.stop_time_update.add(stop_id=stop_id)
         update.departure.delay = delay
+    return message.SerializeToString()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Alert:
+    """A service alert to serve: what it names, and when it is active.
+
+    ``effect`` is a GTFS Realtime effect name, such as ``DETOUR``.
+    """
+
+    id: str
+    header: str
+    agency_id: str | None = None
+    route_id: str | None = None
+    direction_id: int | None = None
+    stop_id: str | None = None
+    trip_id: str | None = None
+    start: datetime | None = None
+    end: datetime | None = None
+    effect: str | None = None
+
+
+def service_alerts_message(*alerts: Alert) -> bytes:
+    """Return a GTFS Realtime message with the alerts."""
+    message = _message()
+    for alert in alerts:
+        entity = message.entity.add(id=alert.id)
+        entity.alert.header_text.translation.add(text=alert.header)
+        informed = entity.alert.informed_entity.add()
+        if alert.agency_id:
+            informed.agency_id = alert.agency_id
+        if alert.route_id:
+            informed.route_id = alert.route_id
+        if alert.direction_id is not None:
+            informed.direction_id = alert.direction_id
+        if alert.stop_id:
+            informed.stop_id = alert.stop_id
+        if alert.trip_id:
+            informed.trip.trip_id = alert.trip_id
+        if alert.start or alert.end:
+            period = entity.alert.active_period.add()
+            if alert.start:
+                period.start = int(alert.start.timestamp())
+            if alert.end:
+                period.end = int(alert.end.timestamp())
+        if alert.effect:
+            entity.alert.effect = gtfs_realtime_pb2.Alert.Effect.Value(alert.effect)
     return message.SerializeToString()
 
 

@@ -476,6 +476,10 @@
       }
     },
     "sensor": {
+      "active_alerts": {
+        "name": "Active alerts",
+        "unit_of_measurement": "alerts"
+      },
       "cargo_bikes": {
         "name": "Cargo bikes",
         "unit_of_measurement": "bikes"
@@ -519,6 +523,10 @@
       },
       "second_departure": {
         "name": "Second departure"
+      },
+      "service_alerts": {
+        "name": "Service alerts",
+        "unit_of_measurement": "alerts"
       },
       "third_departure": {
         "name": "Third departure"

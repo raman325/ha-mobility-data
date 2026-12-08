@@ -39,6 +39,8 @@
 # name: test_board_sensors[sensor.central_station_next_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -100,6 +102,8 @@
 # name: test_board_sensors[sensor.central_station_second_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -161,6 +165,8 @@
 # name: test_board_sensors[sensor.central_station_third_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -222,6 +228,8 @@
 # name: test_board_sensors[sensor.main_st_next_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -283,6 +291,8 @@
 # name: test_board_sensors[sensor.main_st_second_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': 120,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -344,6 +354,8 @@
 # name: test_board_sensors[sensor.main_st_third_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -405,6 +417,8 @@
 # name: test_trip_sensors[sensor.main_st_central_next_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': 120,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -470,6 +484,8 @@
 # name: test_trip_sensors[sensor.main_st_central_second_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
@@ -535,6 +551,8 @@
 # name: test_trip_sensors[sensor.main_st_central_third_departure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'alerts': list([
+      ]),
       'canceled': False,
       'delay_seconds': None,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',

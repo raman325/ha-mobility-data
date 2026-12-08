@@ -18,6 +18,26 @@ def vocabulary(value: Enum | None) -> str | None:
     return value.name.lower() if value is not None else None
 
 
+class GtfsFeedEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
+    """An entity of the whole feed, on the feed's device."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self, coordinator: GtfsRealtimeCoordinator, description: EntityDescription
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        entry = coordinator.config_entry
+        self._attr_unique_id = f"{entry.unique_id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.unique_id}")},
+            name=entry.title,
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+
 class GtfsSubentryEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
     """An entity of a board, a trip or on-demand service, on its own device."""
 

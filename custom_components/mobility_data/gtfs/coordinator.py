@@ -1,4 +1,4 @@
-"""Coordinators of a GTFS feed: its schedule, and its departures and windows."""
+"""Coordinators of a GTFS feed: its schedule; its departures, windows and alerts."""
 
 import asyncio
 from collections.abc import Iterable, Sequence
@@ -13,6 +13,7 @@ from aiomobilitydatabase import Circle, EntityType, MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
     ArrivalsQuery,
     OnDemandWindow,
+    ServiceAlert,
     StopArrival,
     TransitFeedHandle,
     TripQuery,
@@ -146,11 +147,15 @@ class OnDemandRead:
 class GtfsRealtimeData:
     """One poll of a feed, by subentry ID.
 
-    Each board's and trip's departures, and each on-demand service's windows.
+    Each board's and trip's departures and the alerts that apply to it, and
+    each on-demand service's windows; the feed's alerts, None without a
+    service alerts source. Alerts keep every period, active now or not.
     """
 
     departures: dict[str, Sequence[Departure]]
+    board_alerts: dict[str, Sequence[ServiceAlert]]
     on_demand: dict[str, OnDemandRead]
+    alerts: Sequence[ServiceAlert] | None
 
 
 def board_filter(ids: Sequence[str]) -> Sequence[str] | None:
@@ -315,6 +320,12 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         departures = await self._async_departures()
         departures.update(await self._async_trips())
         on_demand = await self._async_on_demand()
+        alerts = (
+            await self.handle.get_alerts()
+            if EntityType.SERVICE_ALERTS in self.layers
+            else None
+        )
+        board_alerts = await self._async_board_alerts(alerts or (), departures)
         now = dt_util.utcnow()
         self._poll_again_by(
             [
@@ -333,7 +344,12 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             ],
             now,
         )
-        return GtfsRealtimeData(departures=departures, on_demand=on_demand)
+        return GtfsRealtimeData(
+            departures=departures,
+            board_alerts=board_alerts,
+            on_demand=on_demand,
+            alerts=alerts,
+        )
 
     async def _async_departures(self) -> dict[str, Sequence[Departure]]:
         """Read the next departures of each stop board."""
@@ -381,6 +397,59 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
         return {
             trip.subentry_id: rows for trip, rows in zip(trips, results, strict=True)
+        }
+
+    async def _async_board_alerts(
+        self,
+        alerts: Sequence[ServiceAlert],
+        departures: dict[str, Sequence[Departure]],
+    ) -> dict[str, Sequence[ServiceAlert]]:
+        """Return the alerts that apply to each board and trip, in feed order.
+
+        Those on its departures, and those the library scopes to it (see
+        :meth:`_async_scoped_alert_ids`).
+        """
+        if not alerts:
+            return dict.fromkeys(departures, ())
+        board_alerts: dict[str, Sequence[ServiceAlert]] = {}
+        for subentry_id, rows in departures.items():
+            scoped = await self._async_scoped_alert_ids(
+                self.config_entry.subentries[subentry_id]
+            )
+            on_rows = {alert.id for row in rows for alert in row.alerts}
+            board_alerts[subentry_id] = [
+                alert for alert in alerts if alert.id in scoped or alert.id in on_rows
+            ]
+        return board_alerts
+
+    async def _async_scoped_alert_ids(self, subentry: ConfigSubentry) -> set[str]:
+        """Return the ids of the alerts for a board or trip, as the library scopes them.
+
+        A board passes its stops and its routes (None: every route); a trip
+        both ends' stops and the routes serving both ends, and gets none when
+        no route serves both.
+        """
+        handle = self.handle
+        route_ids: Sequence[str] | None
+        if subentry.subentry_type == SUBENTRY_TYPE_STOP:
+            stop_ids = subentry.data[CONF_STOP_IDS]
+            route_ids = board_filter(subentry.data[CONF_ROUTE_IDS])
+        else:
+            origin = subentry.data[CONF_ORIGIN_STOP_IDS]
+            destination = subentry.data[CONF_DESTINATION_STOP_IDS]
+            stop_ids = [*origin, *destination]
+            route_ids = sorted(
+                {route.id for route in await handle.get_routes_serving_stops(origin)}
+                & {
+                    route.id
+                    for route in await handle.get_routes_serving_stops(destination)
+                }
+            )
+            if not route_ids:
+                return set()
+        return {
+            alert.id
+            for alert in await handle.get_alerts(stop_ids=stop_ids, route_ids=route_ids)
         }
 
     async def _async_on_demand(self) -> dict[str, OnDemandRead]:

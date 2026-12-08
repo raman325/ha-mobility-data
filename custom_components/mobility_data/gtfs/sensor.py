@@ -1,10 +1,12 @@
 """Sensors of a GTFS feed."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, override
 
-from aiomobilitydatabase.feeds import OnDemandWindow, UpcomingTrip
+from aiomobilitydatabase import EntityType
+from aiomobilitydatabase.feeds import OnDemandWindow, ServiceAlert, UpcomingTrip
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -13,10 +15,11 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import SUBENTRY_TYPE_ON_DEMAND, SUBENTRY_TYPE_STOP, SUBENTRY_TYPE_TRIP
 from .coordinator import Departure, GtfsConfigEntry, subentries_of_type
-from .entity import GtfsOnDemandEntity, GtfsSubentryEntity, vocabulary
+from .entity import GtfsFeedEntity, GtfsOnDemandEntity, GtfsSubentryEntity, vocabulary
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -50,6 +53,12 @@ DEPARTURE_SENSORS = (
     ),
 )
 
+SERVICE_ALERTS = SensorEntityDescription(
+    key="service_alerts", translation_key="service_alerts"
+)
+ACTIVE_ALERTS = SensorEntityDescription(
+    key="active_alerts", translation_key="active_alerts"
+)
 NEXT_WINDOW = SensorEntityDescription(
     key="next_window",
     translation_key="next_window",
@@ -66,17 +75,22 @@ def async_setup_sensors(
 
     @callback
     def add_entities() -> None:
+        has_alerts = EntityType.SERVICE_ALERTS in coordinator.layers
+        if has_alerts:
+            async_add_entities([GtfsActiveAlertsSensor(coordinator, ACTIVE_ALERTS)])
         for subentry in (
             *subentries_of_type(entry, SUBENTRY_TYPE_STOP),
             *subentries_of_type(entry, SUBENTRY_TYPE_TRIP),
         ):
-            async_add_entities(
-                (
-                    GtfsDepartureSensor(coordinator, subentry, description)
-                    for description in DEPARTURE_SENSORS
-                ),
-                config_subentry_id=subentry.subentry_id,
-            )
+            entities: list[SensorEntity] = [
+                GtfsDepartureSensor(coordinator, subentry, description)
+                for description in DEPARTURE_SENSORS
+            ]
+            if has_alerts:
+                entities.append(
+                    GtfsServiceAlertsSensor(coordinator, subentry, SERVICE_ALERTS)
+                )
+            async_add_entities(entities, config_subentry_id=subentry.subentry_id)
         for subentry in subentries_of_type(entry, SUBENTRY_TYPE_ON_DEMAND):
             async_add_entities(
                 [GtfsNextWindowSensor(coordinator, subentry, NEXT_WINDOW)],
@@ -87,7 +101,11 @@ def async_setup_sensors(
 
 
 def departure_attributes(row: Departure) -> dict[str, Any]:
-    """Return the state attributes of a departure."""
+    """Return the state attributes of a departure.
+
+    Its alerts are the headers of those active when it leaves.
+    """
+    leaves = row.effective_departure or dt_util.utcnow()
     attributes: dict[str, Any] = {
         "route_id": row.route_id,
         "route_name": row.route.display_name if row.route is not None else None,
@@ -99,6 +117,11 @@ def departure_attributes(row: Departure) -> dict[str, Any]:
         "canceled": row.canceled,
         "trip_id": row.trip_id,
         "service_date": row.service_date,
+        "alerts": [
+            alert.header
+            for alert in row.alerts
+            if alert.header is not None and alert.is_active(leaves)
+        ],
     }
     if isinstance(row, UpcomingTrip):
         attributes.update(
@@ -134,6 +157,83 @@ class GtfsDepartureSensor(GtfsSubentryEntity, SensorEntity):
         """Return what the departure is."""
         row = self._row()
         return departure_attributes(row) if row is not None else None
+
+
+def active(alerts: Iterable[ServiceAlert]) -> list[ServiceAlert]:
+    """Return the alerts active now."""
+    now = dt_util.utcnow()
+    return [alert for alert in alerts if alert.is_active(now)]
+
+
+class GtfsServiceAlertsSensor(GtfsSubentryEntity, SensorEntity):
+    """How many alerts active now apply to a board or trip, and what they say."""
+
+    _unrecorded_attributes = frozenset({"alerts"})
+
+    def _alerts(self) -> list[ServiceAlert]:
+        """Return the board's alerts active now."""
+        return active(self.coordinator.data.board_alerts[self._subentry.subentry_id])
+
+    @property
+    @override
+    def native_value(self) -> int:
+        """Return how many alerts apply."""
+        return len(self._alerts())
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return what each alert says."""
+        return {
+            "alerts": [
+                {
+                    "header": alert.header,
+                    "effect": vocabulary(alert.effect),
+                    "severity": vocabulary(alert.severity),
+                    "url": alert.url,
+                }
+                for alert in self._alerts()
+            ]
+        }
+
+
+class GtfsActiveAlertsSensor(GtfsFeedEntity, SensorEntity):
+    """How many of the feed's alerts are active now, and each in full."""
+
+    _unrecorded_attributes = frozenset({"alerts"})
+
+    def _alerts(self) -> list[ServiceAlert]:
+        """Return the feed's alerts active now."""
+        return active(self.coordinator.data.alerts or ())
+
+    @property
+    @override
+    def native_value(self) -> int:
+        """Return how many alerts are active."""
+        return len(self._alerts())
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return each alert active now."""
+        return {
+            "alerts": [
+                {
+                    "id": alert.id,
+                    "header": alert.header,
+                    "description": alert.description,
+                    "cause": vocabulary(alert.cause),
+                    "effect": vocabulary(alert.effect),
+                    "severity": vocabulary(alert.severity),
+                    "url": alert.url,
+                    "active_periods": [
+                        {"start": start, "end": end}
+                        for start, end in alert.active_periods
+                    ],
+                }
+                for alert in self._alerts()
+            ]
+        }
 
 
 def window_attributes(window: OnDemandWindow) -> dict[str, Any]:
