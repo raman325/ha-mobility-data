@@ -1,5 +1,6 @@
 """Fixtures for the GBFS tests."""
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -47,10 +48,15 @@ def mock_config_entry() -> MockConfigEntry:
 @pytest.fixture
 async def init_integration(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_v3_feed: AiohttpClientMocker,
 ) -> MockConfigEntry:
-    """Set up the v3 system."""
+    """Set up the v3 system.
+
+    Time freezes first: freezing moves the loop's clock, so a poll timer
+    set before it would fire at once, in the middle of the test.
+    """
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -78,10 +84,15 @@ def dockless_entry() -> MockConfigEntry:
 @pytest.fixture
 async def init_dockless(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     dockless_entry: MockConfigEntry,
     mock_dockless_feed: AiohttpClientMocker,
 ) -> MockConfigEntry:
-    """Set up the dockless system."""
+    """Set up the dockless system.
+
+    Time freezes first: freezing moves the loop's clock, so a poll timer
+    set before it would fire at once, in the middle of the test.
+    """
     dockless_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(dockless_entry.entry_id)
     await hass.async_block_till_done()
