@@ -279,16 +279,20 @@ Each board gets these entities:
 - Service alerts, when the feed publishes service alerts: as on a stop
   showing every route, for the board's stations.
 
-The board follows the tracker as an area does (a tracker reporting only
-the zone it's in is placed at that zone's center). When it moves, the
-distances update at once; departures are read again only when the stations
-it keeps change, and until then those of a station it no longer keeps
-aren't shown. While the tracker can't be placed, every entity of the board
-is unavailable. With stations in range but no departures, the departure
-sensors are unknown and the nearest station still shows; with no station
-in range, all its entities are unknown. A nearby board has no route or
-headsign filter and no next vehicle tracker. Positions never leave Home
-Assistant: the schedule and realtime feeds are downloaded whole.
+The board follows the tracker as an area does (a tracker reporting only the
+zone it's in is placed at that zone's center). When it moves, the distances
+update at once. Its departures and service alerts are read with every
+regular poll (see [Data](#data)), and between polls only when it keeps
+other stations than before. Until that read lands, departures of a station
+it no longer keeps aren't shown, and service alerts are unknown. Losing the
+tracker's position, or moving out of range of every station, reads nothing:
+the departures are hidden at once. While the tracker can't be placed, every
+entity of the board is unavailable. With stations in range but no
+departures, the departure sensors are unknown and the nearest station still
+shows; with no station in range, all its entities are unknown. A nearby
+board has no route or headsign filter and no next vehicle tracker.
+Positions never leave Home Assistant: the schedule and realtime feeds are
+downloaded whole.
 
 ## Alerts
 
@@ -310,19 +314,19 @@ sensors become unavailable.
 
 Transit departures are read every minute when the feed has realtime, else
 every 5 minutes, and again just after a board's first departure leaves or
-on-demand service starts or stops, so the sensors move on at once, and when
-a nearby board's tracker moves to other stations (at most once every 10
-seconds). If a
-realtime feed can't be read, departures show the schedule until it can,
-and the log says once when it stops working and once when it's back. If
-a catalog feed's realtime refuses its API key, or wants one the feed was
-added without, Home Assistant asks for a key. A realtime feed refusing
-requests a key can't fix (one added by its URL, one the catalog lists
-without saying how it takes a key, or one the key never reaches because
-it sends the request on to another server) raises a repair issue instead;
-departures show the schedule meanwhile, or are unavailable while a
-realtime URL refuses the user name and password in it, and the issue goes
-once the feed answers again.
+on-demand service starts or stops, so the sensors move on at once, and
+when a nearby board's tracker moves to other stations: right away, or
+within 10 seconds of the last such read, or a second after a read that was
+running when it moved. If a realtime feed can't be read, departures show
+the schedule until it can, and the log says once when it stops working and
+once when it's back. If a catalog feed's realtime refuses its API key, or
+wants one the feed was added without, Home Assistant asks for a key. A
+realtime feed refusing requests a key can't fix (one added by its URL, one
+the catalog lists without saying how it takes a key, or one the key never
+reaches because it sends the request on to another server) raises a repair
+issue instead; departures show the schedule meanwhile, or are unavailable
+while a realtime URL refuses the user name and password in it, and the
+issue goes once the feed answers again.
 
 When a new schedule no longer has a stop's or trip's stations, its entities
 become unavailable and a repair issue names it; it clears if the stations
