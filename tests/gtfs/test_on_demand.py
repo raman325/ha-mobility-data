@@ -1,7 +1,13 @@
 """Tests for the entities of on-demand service."""
 
+import asyncio
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
 
+from aiomobilitydatabase import Circle
+from aiomobilitydatabase.feeds import TransitFeedHandle
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
@@ -210,3 +216,93 @@ async def test_following_a_tracker(
     assert hass.states.get("sensor.alex_500_m_next_window").state == (
         "2026-12-07T14:05:00+00:00"
     )
+
+
+async def _let_run() -> None:
+    """Let the tasks that can run go on, while a read is held."""
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+def _place_alex(hass: HomeAssistant, place: tuple[float, float]) -> None:
+    """Set Alex's state at a place, away from home."""
+    hass.states.async_set(
+        "person.alex",
+        STATE_NOT_HOME,
+        {
+            EntityStateAttribute.LATITUDE: place[0],
+            EntityStateAttribute.LONGITUDE: place[1],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("service", "move", "next_window"),
+    [
+        (
+            ALEX,
+            lambda hass, place: _place_alex(hass, place),
+            "sensor.alex_500_m_next_window",
+        ),
+        (
+            TOWN,
+            lambda hass, place: set_zone(hass, "zone.town", place, 500),
+            "sensor.town_next_window",
+        ),
+    ],
+    ids=["tracker", "zone"],
+)
+async def test_move_during_a_long_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    service: Any,
+    move: Callable[[HomeAssistant, tuple[float, float]], None],
+    next_window: str,
+) -> None:
+    """Test a move while a poll runs past the cooldown is read within the next.
+
+    The circle moves from far away to Main St while the poll reads the old
+    one; the poll asks for another as it ends. Nothing more is read after.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    move(hass, (40.7, -74.0))
+    entry = url_feed(service)
+    await setup_feed(hass, entry)
+    assert hass.states.get(next_window).state == STATE_UNKNOWN
+    read = TransitFeedHandle.get_on_demand_windows
+    release = asyncio.Event()
+    circles: list[Circle] = []
+
+    async def get_on_demand_windows(
+        handle: TransitFeedHandle, circle: Circle, **kwargs: Any
+    ) -> Any:
+        circles.append(circle)
+        if len(circles) == 1:
+            await release.wait()
+        return await read(handle, circle, **kwargs)
+
+    with patch.object(
+        TransitFeedHandle, "get_on_demand_windows", get_on_demand_windows
+    ):
+        poll = hass.async_create_task(
+            entry.runtime_data.realtime.async_request_refresh()
+        )
+        await _let_run()
+        move(hass, MAIN_ST)
+        await _let_run()
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        await _let_run()
+        release.set()
+        await poll
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(next_window).state == STATE_UNKNOWN
+        await _tick(hass, freezer, timedelta(seconds=10))
+        assert hass.states.get(next_window).state == "2026-12-07T14:05:00+00:00"
+        for _ in range(3):
+            await _tick(hass, freezer, timedelta(seconds=10))
+    assert [(circle.latitude, circle.longitude) for circle in circles] == [
+        (40.7, -74.0),
+        MAIN_ST,
+    ]

@@ -400,8 +400,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     and sooner when a board's first departure leaves, or on-demand service's
     first window opens or closes, before then. On-demand service is read
     again when its zone or tracker moves, and a nearby board when its
-    tracker moves to other stations: at once, or once the refresh cooldown
-    (10 s) ends, after the poll running then.
+    tracker moves to other stations: each at once, or once the refresh
+    cooldown (10 s) ends, even when a poll was running at the move.
     """
 
     config_entry: GtfsConfigEntry
@@ -665,9 +665,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
         The subentries are those the poll starts with: one removed meanwhile
         is still read, and the reload its removal starts polls again. A
-        nearby board's stations are those kept when the poll starts; when
-        its tracker moves to other stations meanwhile, another poll is
-        asked for as this one ends (see :meth:`_async_read_again_if_moved`).
+        nearby board's stations are those kept when the poll starts, and
+        on-demand service's circle is where it is when read; when either
+        moves meanwhile, another poll is asked for as this one ends (see
+        :meth:`_async_read_again_if_moved`).
         """
         self.update_interval = self._interval
         subentries = list(self.config_entry.subentries.values())
@@ -683,9 +684,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         trips = of_type(subentries, SUBENTRY_TYPE_TRIP)
         departures = await self._async_departures(boards, nearby)
         departures.update(await self._async_trips(trips))
-        on_demand = await self._async_on_demand(
-            of_type(subentries, SUBENTRY_TYPE_ON_DEMAND)
-        )
+        services = of_type(subentries, SUBENTRY_TYPE_ON_DEMAND)
+        on_demand = await self._async_on_demand(services)
         alerts = (
             await self.handle.get_alerts()
             if EntityType.SERVICE_ALERTS in self.layers
@@ -715,7 +715,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             ],
             now,
         )
-        self._async_read_again_if_moved(nearby)
+        self._async_read_again_if_moved(nearby, services, on_demand)
         return GtfsRealtimeData(
             departures=departures,
             board_alerts=board_alerts,
@@ -727,13 +727,19 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
 
     @callback
-    def _async_read_again_if_moved(self, nearby: Mapping[str, NearbyRead]) -> None:
-        """Ask for another poll if a board's tracker moved while this one ran.
+    def _async_read_again_if_moved(
+        self,
+        nearby: Mapping[str, NearbyRead],
+        services: Sequence[ConfigSubentry],
+        on_demand: Mapping[str, OnDemandRead],
+    ) -> None:
+        """Ask for another poll if what this one read moved while it ran.
 
         A move asks for a refresh itself, but the debouncer drops it when
         its cooldown ends while a poll still holds its lock. So the poll
-        asks again as it ends, if a board keeps stations other than those
-        it read (see :meth:`NearbyRead.needs_read`). The poll holds the
+        asks again as it ends, if a nearby board keeps stations other than
+        those it read (see :meth:`NearbyRead.needs_read`), or on-demand
+        service's circle is no longer the one it read. The poll holds the
         lock now, so the debouncer calls a refresh once a cooldown from now
         ends, rate-limited as any requested refresh, whether this poll was
         requested or on the interval, and with the entry's polling turned
@@ -742,6 +748,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         if not any(
             self.nearby[subentry_id].needs_read(read.station_ids)
             for subentry_id, read in nearby.items()
+        ) and all(
+            subentry_circle(self.hass, service) == on_demand[service.subentry_id].circle
+            for service in services
         ):
             return
         debouncer = self._debounced_refresh
