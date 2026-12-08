@@ -1,5 +1,6 @@
 """Tests for adding and reconfiguring GTFS on-demand service."""
 
+import json
 from types import MappingProxyType
 
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
@@ -292,37 +293,66 @@ async def test_reconfigure_nothing_to_pick(
     assert result["reason"] == "no_on_demand_in_zone"
 
 
+async def _add_unplaceable(
+    hass: HomeAssistant, entry: MockConfigEntry, routes: list[str]
+) -> None:
+    """Add a tracker without a position and a deleted zone, storing the routes."""
+    hass.states.async_set("person.alex", STATE_UNKNOWN)
+    stored = json.dumps(routes, separators=(",", ":"))
+    await add_subentry(
+        hass,
+        entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_ROUTE_IDS: routes},
+        subentry_id="alex",
+        title="alex (500 m)",
+        unique_id=f'["person.alex,500",{stored}]',
+    )
+    await add_subentry(
+        hass,
+        entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ZONE: "zone.gone", CONF_ROUTE_IDS: routes},
+        subentry_id="gone",
+        title="gone",
+        unique_id=f'["zone.gone",{stored}]',
+    )
+
+
 async def test_reconfigure_circle_unavailable(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test routes can't be picked while the zone or tracker can't be placed.
+    """Test a zone or tracker that can't be placed, with no route stored.
 
     A deleted zone, or a tracker without a position, says so: not that
     there is no on-demand service.
     """
-    hass.states.async_set("person.alex", STATE_UNKNOWN)
-    await add_subentry(
-        hass,
-        init_url_entry,
-        SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_ROUTE_IDS: ["DEV"]},
-        subentry_id="alex",
-        title="alex (500 m)",
-        unique_id='["person.alex,500",["DEV"]]',
-    )
-    await add_subentry(
-        hass,
-        init_url_entry,
-        SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.gone", CONF_ROUTE_IDS: ["DEV"]},
-        subentry_id="gone",
-        title="gone",
-        unique_id='["zone.gone",["DEV"]]',
-    )
+    await _add_unplaceable(hass, init_url_entry, [])
     for subentry_id in ("alex", "gone"):
         result = await init_url_entry.start_subentry_reconfigure_flow(hass, subentry_id)
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "circle_unavailable"
+
+
+async def test_reconfigure_unplaced_keeps_the_stored_routes(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone or tracker that can't be placed offers its stored routes.
+
+    They are offered alone and picked, so saving unchanged keeps them.
+    """
+    await _add_unplaceable(hass, init_url_entry, ["DEV"])
+    for subentry_id in ("alex", "gone"):
+        result = await init_url_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+        assert result["step_id"] == "routes"
+        assert _options(result) == [("DEV", "1 Deviated Line")]
+        schema = result["data_schema"].schema
+        assert get_schema_suggested_value(schema, CONF_ROUTE_IDS) == ["DEV"]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_ROUTE_IDS: ["DEV"]}
+        )
+        assert result["reason"] == "reconfigure_successful"
+        assert init_url_entry.subentries[subentry_id].data[CONF_ROUTE_IDS] == ["DEV"]
 
 
 async def test_feed_closed_during_the_flow(

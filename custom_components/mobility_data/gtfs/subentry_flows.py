@@ -472,8 +472,9 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """Narrow the service to other routes: those near the circle now, or kept.
 
-        The routes stored stay offered, so a tracker away from service, or
-        a zone moved, keeps them; with neither, there's nothing to pick.
+        The routes stored stay offered, so a tracker away from service or
+        without a position, or a zone moved or deleted, keeps them; with
+        neither, there's nothing to pick.
         """
         data = self._get_reconfigure_subentry().data
         self._circle = {
@@ -481,15 +482,16 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         }
         self._route_ids = list(data[CONF_ROUTE_IDS])
         with self._reading() as handle:
-            if (circle := data_circle(self.hass, self._circle)) is None:
-                return self.async_abort(reason="circle_unavailable")
-            services = await handle.get_on_demand_services(circle)
-        self._routes = labelled_options(
-            {
-                **stored_route_labels(handle, self._route_ids),
-                **service_route_labels(services),
-            }
-        )
+            circle = data_circle(self.hass, self._circle)
+            services = (
+                await handle.get_on_demand_services(circle)
+                if circle is not None
+                else ()
+            )
+            stored = stored_route_labels(handle, self._route_ids)
+        if circle is None and not stored:
+            return self.async_abort(reason="circle_unavailable")
+        self._routes = labelled_options({**stored, **service_route_labels(services)})
         if not self._routes:
             return self.async_abort(reason="no_on_demand_in_zone")
         return await self.async_step_routes()
