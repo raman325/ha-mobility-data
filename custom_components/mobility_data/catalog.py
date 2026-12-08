@@ -4,12 +4,13 @@ from collections import Counter, defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from aiomobilitydatabase import BoundingBox, Circle, FeedStatus
+from aiomobilitydatabase import BoundingBox, Circle
 from aiomobilitydatabase.feeds import (
     PublicCatalog,
     PublicGtfsFeed,
     PublicGtfsRtFeed,
     feed_url_problem,
+    is_live,
     takes_api_key,
 )
 
@@ -88,7 +89,8 @@ async def async_find_gbfs_feeds(
         and url_without_credentials(feed.source_info.producer_url)
         == feed.source_info.producer_url
         and feed.source_info.authentication_type in (None, 0)
-        and not any(redirect.target_id for redirect in feed.redirects or ())
+        # A GBFS record has no status: only a redirect counts.
+        and is_live(feed)
     ]
 
 
@@ -170,10 +172,9 @@ async def async_find_gtfs_feeds(
     found = [
         feed
         for feed in await catalog.get_gtfs_feeds_in(circle)
-        if feed.status in (None, FeedStatus.ACTIVE)
+        if is_live(feed)
         and feed.latest_url is not None
         and feed_url_problem(feed.latest_url) is None
-        and not any(redirect.target_id for redirect in feed.redirects)
     ]
     if not found:
         # Another read of the export, which can be a request.

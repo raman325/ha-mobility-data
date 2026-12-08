@@ -4,10 +4,14 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
 from contextlib import contextmanager
 import json
-import sqlite3
 from typing import Any
 
-from aiomobilitydatabase.feeds import OnDemandService, StationGroup, TransitFeedHandle
+from aiomobilitydatabase.feeds import (
+    FeedClosedError,
+    OnDemandService,
+    StationGroup,
+    TransitFeedHandle,
+)
 import probatio
 
 from homeassistant.config_entries import (
@@ -209,13 +213,13 @@ class GtfsCircleFlow(CircleSubentryFlow):
         """Read the entry's open feed, or abort while there is none.
 
         Reloading the entry closes the feed, and a read it closes under
-        raises ``sqlite3.ProgrammingError``: the flow aborts as it would
-        before the feed opened.
+        raises ``FeedClosedError``: the flow aborts as it would before the
+        feed opened.
         """
         handle = self._feed()
         try:
             yield handle
-        except sqlite3.ProgrammingError as err:
+        except FeedClosedError as err:
             raise AbortFlow("not_ready") from err
 
 

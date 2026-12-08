@@ -1,6 +1,7 @@
 """Tests for adding and reconfiguring GTFS stop boards."""
 
 from http import HTTPStatus
+import sqlite3
 from types import MappingProxyType
 from unittest.mock import patch
 
@@ -838,6 +839,34 @@ async def test_feed_closed_before_the_headsigns(
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ready"
+
+
+async def test_other_index_error_is_not_a_closed_feed(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test an index error other than the feed being closed isn't read as one.
+
+    Only the library's closed-feed error aborts the flow as not ready.
+    """
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    with (
+        patch.object(
+            TransitFeedHandle,
+            "get_routes_serving_stops",
+            side_effect=sqlite3.ProgrammingError("Incorrect number of bindings"),
+        ),
+        pytest.raises(sqlite3.ProgrammingError),
+    ):
+        await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
 
 
 async def test_reconfigure_not_ready(
