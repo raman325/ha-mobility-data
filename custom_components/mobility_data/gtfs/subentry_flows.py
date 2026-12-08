@@ -1,8 +1,10 @@
 """Subentry flows of a GTFS feed: stop boards, trips and on-demand service."""
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 import json
+import sqlite3
 from typing import Any
 
 from aiomobilitydatabase.feeds import (
@@ -162,6 +164,20 @@ class GtfsCircleFlow(CircleSubentryFlow):
             raise AbortFlow("not_ready")
         return handle
 
+    @contextmanager
+    def _reading(self) -> Iterator[TransitFeedHandle]:
+        """Read the entry's open feed, or abort while there is none.
+
+        Reloading the entry closes the feed, and a read it closes under
+        raises ``sqlite3.ProgrammingError``: the flow aborts as it would
+        before the feed opened.
+        """
+        handle = self._feed()
+        try:
+            yield handle
+        except sqlite3.ProgrammingError as err:
+            raise AbortFlow("not_ready") from err
+
 
 class StopSubentryFlowHandler(GtfsCircleFlow):
     """Handle adding a stop board: a station's departures, optionally narrowed."""
@@ -222,8 +238,9 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         if user_input is not None:
             self._route_ids = user_input.get(CONF_ROUTE_IDS, [])
             return await self.async_step_headsigns()
-        handle = self._feed()
-        options = route_options(await handle.get_routes_serving_stops(self._stop_ids))
+        with self._reading() as handle:
+            routes = await handle.get_routes_serving_stops(self._stop_ids)
+        options = route_options(routes)
         if not options:
             # Nothing to narrow: a new board shows every route. A board
             # being reconfigured keeps its filters rather than losing them.
@@ -250,17 +267,19 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         """Optionally narrow the board to headsigns shown at the station."""
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
-        handle = self._feed()
         # No route picked: the headsigns of every route.
         route_ids: list[str | None] = [*self._route_ids] or [None]
-        headsigns = sorted(
-            {
-                headsign
-                for stop_id in self._stop_ids
-                for route_id in route_ids
-                for headsign in await handle.get_headsigns_serving(stop_id, route_id)
-            }
-        )
+        with self._reading() as handle:
+            headsigns = sorted(
+                {
+                    headsign
+                    for stop_id in self._stop_ids
+                    for route_id in route_ids
+                    for headsign in await handle.get_headsigns_serving(
+                        stop_id, route_id
+                    )
+                }
+            )
         if not headsigns:
             return self._async_finish([])
         return self.async_show_form(
@@ -436,14 +455,15 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         The routes stored stay offered, so a tracker away from service, or
         a zone moved, keeps them; with neither, there's nothing to pick.
         """
-        handle = self._feed()
         data = self._get_reconfigure_subentry().data
         self._circle = {
             key: value for key, value in data.items() if key != CONF_ROUTE_IDS
         }
         self._route_ids = list(data[CONF_ROUTE_IDS])
-        if (circle := data_circle(self.hass, self._circle)) is None:
-            return self.async_abort(reason="circle_unavailable")
+        with self._reading() as handle:
+            if (circle := data_circle(self.hass, self._circle)) is None:
+                return self.async_abort(reason="circle_unavailable")
+            services = await handle.get_on_demand_services(circle)
         routes = handle.routes_by_id
         self._routes = labelled_options(
             {
@@ -453,7 +473,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
                     else route_id
                     for route_id in self._route_ids
                 },
-                **service_route_labels(await handle.get_on_demand_services(circle)),
+                **service_route_labels(services),
             }
         )
         if not self._routes:
@@ -479,12 +499,11 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
 
     async def _async_route_options(self) -> list[SelectOptionDict]:
         """Return the routes of the on-demand service in the circle now."""
-        handle = self._feed()
-        if (circle := data_circle(self.hass, self._circle)) is None:
-            return []
-        return labelled_options(
-            service_route_labels(await handle.get_on_demand_services(circle))
-        )
+        with self._reading() as handle:
+            if (circle := data_circle(self.hass, self._circle)) is None:
+                return []
+            services = await handle.get_on_demand_services(circle)
+        return labelled_options(service_route_labels(services))
 
     async def async_step_routes(
         self, user_input: dict[str, Any] | None = None

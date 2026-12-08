@@ -321,3 +321,40 @@ async def test_reconfigure_circle_unavailable(
         result = await init_url_entry.start_subentry_reconfigure_flow(hass, subentry_id)
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "circle_unavailable"
+
+
+async def test_feed_closed_during_the_flow(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed a reload closes under the flow's reads aborts as not ready."""
+    result = await _start(hass, init_url_entry, "location")
+    init_url_entry.runtime_data.static.data.close()
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Downtown",
+            CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]},
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
+
+
+async def test_feed_closed_before_reconfiguring(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed a reload closed aborts a route change as not ready."""
+    set_zone(hass, "zone.town", MAIN_ST, 500)
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["DEV"]},
+        subentry_id="town",
+        title="town",
+        unique_id='["zone.town",["DEV"]]',
+    )
+    init_url_entry.runtime_data.static.data.close()
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
