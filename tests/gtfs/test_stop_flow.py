@@ -3,6 +3,7 @@
 from http import HTTPStatus
 from types import MappingProxyType
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
@@ -503,6 +504,53 @@ async def test_reconfigure_keeps_a_headsign_no_longer_served(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert init_url_entry.subentries["central"].data == data
+
+
+@pytest.mark.parametrize(
+    ("stored_routes", "unique_id"),
+    [
+        pytest.param(["EXP"], '[["C1","C2"],["EXP"],["Main St"]]', id="other_route"),
+        pytest.param([], '[["C1","C2"],[],["Main St"]]', id="every_route"),
+    ],
+)
+async def test_reconfigure_drops_a_headsign_of_an_unpicked_route(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    stored_routes: list[str],
+    unique_id: str,
+) -> None:
+    """Test a stored headsign only an unpicked route shows is left out.
+
+    Main St is shown on the Express only: narrowed to the Local, it is
+    neither offered nor picked, so saving unchanged doesn't store a filter
+    matching nothing.
+    """
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        {
+            CONF_STOP_IDS: ["C1", "C2"],
+            CONF_NAME: "Central Station",
+            CONF_ROUTE_IDS: stored_routes,
+            CONF_HEADSIGNS: ["Main St"],
+        },
+        subentry_id="central",
+        title="Central Station",
+        unique_id=unique_id,
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "central")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["LOC"]}
+    )
+    assert result["step_id"] == "headsigns"
+    assert _options(result, CONF_HEADSIGNS) == [("Depot", "Depot")]
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_HEADSIGNS) == []
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["central"].data[CONF_HEADSIGNS] == []
 
 
 async def test_feed_closed_during_the_flow(
