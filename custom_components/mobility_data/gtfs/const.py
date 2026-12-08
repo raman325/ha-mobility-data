@@ -24,9 +24,11 @@ RT_MIN_INTERVAL = timedelta(seconds=30)
 
 SUBENTRY_TYPE_STOP = "stop"
 SUBENTRY_TYPE_TRIP = "trip"
+SUBENTRY_TYPE_ON_DEMAND = "on_demand"
 
 # Subentry data of a stop board: the station's stops, and the routes and
-# headsigns it shows (none: all).
+# headsigns it shows (none: all). On-demand service stores its circle and
+# routes.
 CONF_STOP_IDS = "stop_ids"
 CONF_ROUTE_IDS = "route_ids"
 CONF_HEADSIGNS = "headsigns"

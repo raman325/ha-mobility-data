@@ -1,11 +1,16 @@
-"""Subentry flows of a GTFS feed: stop boards and trips."""
+"""Subentry flows of a GTFS feed: stop boards, trips and on-demand service."""
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import json
 from typing import Any
 
-from aiomobilitydatabase.feeds import Route, StationGroup, TransitFeedHandle
+from aiomobilitydatabase.feeds import (
+    OnDemandService,
+    Route,
+    StationGroup,
+    TransitFeedHandle,
+)
 import probatio
 
 from homeassistant.config_entries import (
@@ -24,9 +29,12 @@ from homeassistant.helpers.selector import (
 )
 
 from custom_components.mobility_data.zones import (
+    CircleKind,
     CircleRejected,
     CircleSubentryFlow,
+    circle_unique_id,
     data_circle,
+    data_circle_kind,
 )
 
 from .const import (
@@ -100,15 +108,33 @@ def choices_schema(key: str, options: Sequence[SelectOptionDict]) -> probatio.Sc
     )
 
 
-def route_options(routes: Iterable[Route]) -> list[SelectOptionDict]:
-    """Offer each route once, by its display name."""
-    unique = {route.id: route for route in routes}
+def labelled_options(labels: Mapping[str, str]) -> list[SelectOptionDict]:
+    """Offer each id once, by its label, in the labels' order."""
     return [
-        SelectOptionDict(value=route.id, label=route.display_name)
-        for route in sorted(
-            unique.values(), key=lambda route: (route.display_name.casefold(), route.id)
+        SelectOptionDict(value=value, label=label)
+        for value, label in sorted(
+            labels.items(), key=lambda item: (item[1].casefold(), item[0])
         )
     ]
+
+
+def route_options(routes: Iterable[Route]) -> list[SelectOptionDict]:
+    """Offer each route once, by its display name."""
+    return labelled_options({route.id: route.display_name for route in routes})
+
+
+def service_route_options(
+    services: Iterable[OnDemandService],
+) -> list[SelectOptionDict]:
+    """Offer the routes of on-demand services, by name; by id without a record."""
+    return labelled_options(
+        {
+            service.route_id: service.route.display_name
+            if service.route is not None
+            else service.route_id
+            for service in services
+        }
+    )
 
 
 class GtfsCircleFlow(CircleSubentryFlow):
@@ -368,4 +394,98 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
             step_id="destination_station",
             data_schema=station_schema(self._stations.values()),
             errors=errors,
+        )
+
+
+class OnDemandSubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding on-demand (GTFS-Flex) service in a circle."""
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._title = ""
+        self._circle: dict[str, Any] = {}
+        self._routes: list[SelectOptionDict] = []
+        self._route_ids: list[str] = []
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle."""
+        self._feed()
+        return self.async_show_menu(
+            step_id="user", menu_options=["zone", "tracker", "location"]
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Narrow the service to other routes near the circle now."""
+        data = self._get_reconfigure_subentry().data
+        self._circle = {
+            key: value for key, value in data.items() if key != CONF_ROUTE_IDS
+        }
+        self._route_ids = list(data[CONF_ROUTE_IDS])
+        self._routes = await self._async_route_options()
+        if not self._routes:
+            return self.async_abort(reason="no_on_demand_in_zone")
+        return await self.async_step_routes()
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """List the routes of the on-demand service in the circle.
+
+        A tracker is taken without them, away from service or without a
+        position: it moves, and service may be where it goes.
+        """
+        self._title = title
+        self._circle = data
+        self._routes = await self._async_route_options()
+        if self._routes:
+            return await self.async_step_routes()
+        if data_circle_kind(data) is CircleKind.TRACKER:
+            return self._async_finish([])
+        raise CircleRejected("no_on_demand_in_zone")
+
+    async def _async_route_options(self) -> list[SelectOptionDict]:
+        """Return the routes of the on-demand service in the circle now."""
+        handle = self._feed()
+        if (circle := data_circle(self.hass, self._circle)) is None:
+            return []
+        return service_route_options(await handle.get_on_demand_services(circle))
+
+    async def async_step_routes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Optionally narrow the service to some of its routes."""
+        if user_input is not None:
+            return self._async_finish(user_input.get(CONF_ROUTE_IDS, []))
+        offered = {option["value"] for option in self._routes}
+        return self.async_show_form(
+            step_id="routes",
+            data_schema=self.add_suggested_values_to_schema(
+                choices_schema(CONF_ROUTE_IDS, self._routes),
+                {
+                    CONF_ROUTE_IDS: [
+                        route_id for route_id in self._route_ids if route_id in offered
+                    ]
+                },
+            ),
+        )
+
+    def _async_finish(self, route_ids: list[str]) -> SubentryFlowResult:
+        """Add the service, or update the one being reconfigured."""
+        data = {**self._circle, CONF_ROUTE_IDS: route_ids}
+        unique_id = json.dumps(
+            [circle_unique_id(self._circle), sorted(route_ids)], separators=(",", ":")
+        )
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(
+            title=self._title, data=data, unique_id=unique_id
         )

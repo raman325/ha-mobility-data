@@ -64,7 +64,7 @@ def gtfs_zip(replace: Mapping[str, str] | None = None) -> bytes:
         for path in sorted(
             path
             for path in get_fixture_path("gtfs/flex", DOMAIN).iterdir()
-            if path.suffix == ".txt"
+            if path.suffix in {".txt", ".geojson"}
         ):
             info = zipfile.ZipInfo(path.name, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED

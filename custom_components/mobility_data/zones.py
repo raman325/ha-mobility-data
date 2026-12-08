@@ -259,6 +259,18 @@ def location_unique_id(data: Mapping[str, float]) -> str:
     )
 
 
+def circle_unique_id(data: Mapping[str, Any]) -> str:
+    """Identify circle data: its zone, its tracker and radius, or its spot."""
+    match data_circle_kind(data):
+        case CircleKind.ZONE:
+            zone_id: str = data[CONF_ZONE]
+            return zone_id
+        case CircleKind.TRACKER:
+            return tracker_unique_id(data)
+        case CircleKind.LOCATION:
+            return location_unique_id(data)
+
+
 def radius_is_valid(radius: float) -> bool:
     """Return whether a radius is a finite number above 0."""
     return math.isfinite(radius) and radius > 0

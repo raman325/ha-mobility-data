@@ -224,6 +224,71 @@
         }
       }
     },
+    "on_demand": {
+      "abort": {
+        "already_configured": "This on-demand service is already added.",
+        "no_on_demand_in_zone": "There's no on-demand service here right now, so there are no routes to pick.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+      },
+      "entry_type": "On-demand service",
+      "error": {
+        "entity_not_found": "That person or device tracker doesn't exist.",
+        "invalid_radius": "The radius must be greater than 0.",
+        "no_on_demand_in_zone": "There's no on-demand service here. This feed may have none at all.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "reconfigure": "Change routes",
+        "user": "Add on-demand service"
+      },
+      "step": {
+        "location": {
+          "data": {
+            "location": "Location",
+            "name": "Name"
+          },
+          "data_description": {
+            "location": "On-demand service picking up or dropping off inside the circle is shown.",
+            "name": "Shown as the service's device name."
+          }
+        },
+        "routes": {
+          "data": {
+            "route_ids": "Routes"
+          },
+          "data_description": {
+            "route_ids": "Show only these routes' service. Leave empty for all."
+          },
+          "title": "Narrow by route"
+        },
+        "tracker": {
+          "data": {
+            "entity_id": "Person or device tracker",
+            "radius": "Radius"
+          },
+          "data_description": {
+            "entity_id": "The service shown moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
+            "radius": "On-demand service within this distance of it is shown."
+          }
+        },
+        "user": {
+          "menu_options": {
+            "location": "A spot on the map",
+            "tracker": "A person or device tracker",
+            "zone": "A zone"
+          },
+          "title": "Where should on-demand service be shown?"
+        },
+        "zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "The service shown follows the zone when you move or resize it."
+          }
+        }
+      }
+    },
     "station": {
       "abort": {
         "already_configured": "This station is already added.",
