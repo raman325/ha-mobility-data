@@ -1,7 +1,7 @@
 """Subentry flows of a GTFS feed: stop boards, trips and on-demand service."""
 
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
 from contextlib import contextmanager
 import json
 import sqlite3
@@ -52,6 +52,41 @@ from .coordinator import GtfsConfigEntry
 def unique_id_of(*parts: Iterable[str]) -> str:
     """Identify a subentry by sorted lists of ids, unambiguously."""
     return json.dumps([sorted(part) for part in parts], separators=(",", ":"))
+
+
+def headsign_choices(
+    headsigns_by_route: Mapping[str, AbstractSet[str]],
+    route_ids: Sequence[str],
+    stored: Sequence[str],
+) -> tuple[set[str], list[str]]:
+    """Return the headsigns a board offers, and those of them it picks.
+
+    ``headsigns_by_route``: the headsigns each route serving the station
+    now shows there; ``route_ids``: the routes picked (none: every route);
+    ``stored``: the headsigns the board has (none for a new one).
+
+    Offered: those the picked routes show now, and every stored one. Picked:
+    the stored ones, but for those known to match nothing on the picked
+    routes: shown at the station now only by unpicked routes, while every
+    picked route serves it (so what they show is known). While a picked
+    route doesn't serve the station now, none is dropped: it may show them
+    when it's back.
+    """
+    picked = route_ids or list(headsigns_by_route)
+    shown = {
+        headsign
+        for route_id in picked
+        for headsign in headsigns_by_route.get(route_id, ())
+    }
+    anywhere = {
+        headsign for headsigns in headsigns_by_route.values() for headsign in headsigns
+    }
+    known = all(route_id in headsigns_by_route for route_id in picked)
+    return shown | set(stored), [
+        headsign
+        for headsign in stored
+        if not (known and headsign in anywhere and headsign not in shown)
+    ]
 
 
 def stations_in(
@@ -280,51 +315,39 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """Optionally narrow the board to headsigns shown at the station.
 
-        A board being reconfigured keeps a stored headsign offered and
-        picked while a picked route (any, with none picked) still shows it,
-        or while no route at the station does: the schedule dropped it, and
-        unpicking it would widen the board. One only an unpicked route
-        shows is left out, so the board doesn't end up matching nothing.
-        With none to offer, the board shows every headsign: a new one has
-        no filter, and one being reconfigured keeps none.
+        Offered and picked as :func:`headsign_choices` says. A board being
+        reconfigured always shows the form, so it never saves headsigns
+        the user didn't see; a new board with none to offer shows every
+        headsign.
         """
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
         with self._reading() as handle:
-            # No route picked: the headsigns of every route.
-            shown = await self._async_headsigns(handle, self._route_ids)
-            anywhere = (
-                await self._async_headsigns(handle, [])
-                if self._route_ids and self._headsigns
-                else shown
-            )
-        kept = [
-            headsign
-            for headsign in self._headsigns
-            if headsign in shown or headsign not in anywhere
-        ]
-        options = labelled_options({headsign: headsign for headsign in [*kept, *shown]})
-        if not options:
+            headsigns_by_route = {
+                route.id: {
+                    headsign
+                    for stop_id in self._stop_ids
+                    for headsign in await handle.get_headsigns_serving(
+                        stop_id, route.id
+                    )
+                }
+                for route in await handle.get_routes_serving_stops(self._stop_ids)
+            }
+        offered, picked = headsign_choices(
+            headsigns_by_route, self._route_ids, self._headsigns
+        )
+        if not offered and self.source != SOURCE_RECONFIGURE:
             return self._async_finish([])
         return self.async_show_form(
             step_id="headsigns",
             data_schema=self.add_suggested_values_to_schema(
-                choices_schema(CONF_HEADSIGNS, options),
-                {CONF_HEADSIGNS: kept},
+                choices_schema(
+                    CONF_HEADSIGNS,
+                    labelled_options({headsign: headsign for headsign in offered}),
+                ),
+                {CONF_HEADSIGNS: picked},
             ),
         )
-
-    async def _async_headsigns(
-        self, handle: TransitFeedHandle, route_ids: list[str]
-    ) -> set[str]:
-        """Return the headsigns the routes show at the station; none: every route."""
-        picked: list[str | None] = [*route_ids] or [None]
-        return {
-            headsign
-            for stop_id in self._stop_ids
-            for route_id in picked
-            for headsign in await handle.get_headsigns_serving(stop_id, route_id)
-        }
 
     def _async_finish(self, headsigns: list[str]) -> SubentryFlowResult:
         """Add the board, or update the one being reconfigured."""

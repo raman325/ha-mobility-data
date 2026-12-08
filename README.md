@@ -166,9 +166,10 @@ platforms is one choice, and its board shows every platform, also those
 outside the circle. You can then narrow the board to some routes, and to
 some headsigns (where the vehicle is going, as shown at the station);
 leave either empty for all. **Change routes and headsigns** narrows it
-differently later. The routes and headsigns it has stay on offer, picked,
-also those the station no longer has, except a headsign only routes you
-leave out show.
+differently later. The routes and headsigns it has stay on offer and
+picked, also those the station no longer has. A headsign is unpicked only
+when the station shows it just on routes you leave out, while every route
+you keep serves the station.
 
 Each stop gets these entities:
 

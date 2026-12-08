@@ -26,6 +26,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_STOP_IDS,
     SUBENTRY_TYPE_STOP,
 )
+from custom_components.mobility_data.gtfs.subentry_flows import headsign_choices
 from tests import serve_catalog
 
 from . import (
@@ -521,17 +522,17 @@ async def test_reconfigure_keeps_a_headsign_no_longer_served(
         pytest.param([], '[["C1","C2"],[],["Main St"]]', id="every_route"),
     ],
 )
-async def test_reconfigure_drops_a_headsign_of_an_unpicked_route(
+async def test_reconfigure_unpicks_a_headsign_of_an_unpicked_route(
     hass: HomeAssistant,
     init_url_entry: MockConfigEntry,
     stored_routes: list[str],
     unique_id: str,
 ) -> None:
-    """Test a stored headsign only an unpicked route shows is left out.
+    """Test a stored headsign only an unpicked route shows isn't picked.
 
-    Main St is shown on the Express only: narrowed to the Local, it is
-    neither offered nor picked, so saving unchanged doesn't store a filter
-    matching nothing.
+    Main St is shown on the Express only: narrowed to the Local, which
+    serves the station, it is still offered but not picked, so saving
+    unchanged doesn't store a filter matching nothing.
     """
     await add_subentry(
         hass,
@@ -552,13 +553,138 @@ async def test_reconfigure_drops_a_headsign_of_an_unpicked_route(
         result["flow_id"], {CONF_ROUTE_IDS: ["LOC"]}
     )
     assert result["step_id"] == "headsigns"
-    assert _options(result, CONF_HEADSIGNS) == [("Depot", "Depot")]
+    assert _options(result, CONF_HEADSIGNS) == [
+        ("Depot", "Depot"),
+        ("Main St", "Main St"),
+    ]
     schema = result["data_schema"].schema
     assert get_schema_suggested_value(schema, CONF_HEADSIGNS) == []
 
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["reason"] == "reconfigure_successful"
     assert init_url_entry.subentries["central"].data[CONF_HEADSIGNS] == []
+
+
+@pytest.mark.parametrize(
+    ("route_ids", "unique_id"),
+    [
+        pytest.param(["DEV"], '[["C1","C2"],["DEV"],["Main St"]]', id="gone"),
+        pytest.param(
+            ["DEV", "LOC"], '[["C1","C2"],["DEV","LOC"],["Main St"]]', id="mixed"
+        ),
+    ],
+)
+async def test_reconfigure_keeps_headsigns_while_a_route_is_gone(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    route_ids: list[str],
+    unique_id: str,
+) -> None:
+    """Test a picked route that doesn't serve the station keeps the headsigns.
+
+    The Deviated Line doesn't serve Central now, so what it shows there
+    when it's back isn't known: Main St stays offered and picked, the form
+    is shown, and saving unchanged keeps it.
+    """
+    data = {
+        CONF_STOP_IDS: ["C1", "C2"],
+        CONF_NAME: "Central Station",
+        CONF_ROUTE_IDS: route_ids,
+        CONF_HEADSIGNS: ["Main St"],
+    }
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        data,
+        subentry_id="central",
+        title="Central Station",
+        unique_id=unique_id,
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "central")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: route_ids}
+    )
+    assert result["step_id"] == "headsigns"
+    assert ("Main St", "Main St") in _options(result, CONF_HEADSIGNS)
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_HEADSIGNS) == ["Main St"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_HEADSIGNS: ["Main St"]}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["central"].data == data
+
+
+async def test_reconfigure_shows_headsigns_with_none_to_offer(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a reconfigure shows the headsigns form even with none to offer.
+
+    A reconfigure never saves headsigns the user didn't see.
+    """
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        {
+            CONF_STOP_IDS: ["H1"],
+            CONF_NAME: "Hospital East",
+            CONF_ROUTE_IDS: [],
+            CONF_HEADSIGNS: [],
+        },
+        subentry_id="hospital",
+        title="Hospital East",
+        unique_id='[["H1"],[],[]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
+    assert result["step_id"] == "headsigns"
+    assert _options(result, CONF_HEADSIGNS) == []
+
+
+# The Central fixture: what each route serving the station shows there.
+CENTRAL_HEADSIGNS = {"EXP": {"Depot", "Main St"}, "LOC": {"Depot"}}
+
+
+@pytest.mark.parametrize(
+    ("route_ids", "stored", "offered", "picked"),
+    [
+        pytest.param(
+            [],
+            ["Main St", "Airport"],
+            {"Depot", "Main St", "Airport"},
+            ["Main St", "Airport"],
+            id="every_route",
+        ),
+        pytest.param(["DEV"], ["Main St"], {"Main St"}, ["Main St"], id="gone"),
+        pytest.param(
+            ["DEV", "LOC"],
+            ["Main St"],
+            {"Depot", "Main St"},
+            ["Main St"],
+            id="gone_and_serving",
+        ),
+        pytest.param(
+            ["LOC"], ["Depot"], {"Depot"}, ["Depot"], id="picked_and_unpicked"
+        ),
+        pytest.param(
+            ["LOC"], ["Main St"], {"Depot", "Main St"}, [], id="unpicked_only"
+        ),
+        pytest.param(
+            ["LOC"], ["Airport"], {"Depot", "Airport"}, ["Airport"], id="none_shows"
+        ),
+        pytest.param(["EXP"], [], {"Depot", "Main St"}, [], id="new_board"),
+    ],
+)
+def test_headsign_choices(
+    route_ids: list[str],
+    stored: list[str],
+    offered: set[str],
+    picked: list[str],
+) -> None:
+    """Test which headsigns a board offers and picks."""
+    assert headsign_choices(CENTRAL_HEADSIGNS, route_ids, stored) == (offered, picked)
 
 
 async def test_feed_closed_during_the_flow(
