@@ -66,8 +66,9 @@ name and password (HTTP Basic authentication): add it by its URL with them
 in it, as `https://user:password@host/…`. They are sent to each of the
 system's files at that URL's address (scheme, host and port), through a
 redirect too while it stays there, and never to another address: a system
-whose files elsewhere refuse access can't be added. They are kept out of
-the entry's ID and title.
+whose files elsewhere refuse access can't be added. A file the system
+lists with a user name and password of its own gets those instead. They
+are kept out of the entry's ID and title.
 
 The search lists transit feeds too, under **Transit schedules (GTFS)**.
 Feeds the catalog gives a status other than active (inactive, deprecated,
@@ -226,29 +227,30 @@ it and add another.
 ## On-demand service
 
 **Add on-demand service** shows when on-demand service (GTFS-Flex: dial-a-
-ride, or a route that leaves its path on request) picks up or drops off in
-a circle. Choose a zone, a person or device tracker and a radius, or a spot
-on the map, a radius and a name, as for an area; you can then narrow it to
-some routes. A tracker is accepted even when no service is near it now,
-since it may move where service is. **Change routes** narrows it
-differently later. It offers the routes there now and the ones already
-picked, so a tracker away from service or without a position, or a zone
-that moved or was deleted, keeps its choice; with no routes picked, it
-can't be used while the zone or tracker can't be placed.
+ride, or a route that leaves its path on request) picks up in a circle;
+service that only drops off there isn't shown. Choose a zone, a person or
+device tracker and a radius, or a spot on the map, a radius and a name, as
+for an area; you can then narrow it to some of the routes picking up
+there. A tracker is accepted even when no service is near it now, since it
+may move where service is. **Change routes** narrows it differently later.
+It offers the routes picking up there now and the ones already picked, so
+a tracker away from service or without a position, or a zone that moved or
+was deleted, keeps its choice; with no routes picked, it can't be used
+while the zone or tracker can't be placed.
 
 Each one gets:
 
-- Next window, a timestamp: when service next starts, or started while it
-  is running. Attributes: `window_end`, `route_id`, `route_name`,
-  `pickup_type` and `drop_off_type` (`regular`, `none` when it doesn't
-  pick up or drop off there, `phone_agency` or `coordinate_with_driver`),
-  and, for each of pickup and drop-off that must be booked:
+- Next window, a timestamp: when service next picks up, or started while
+  it is picking up. Attributes: `window_end`, `route_id`, `route_name`,
+  `pickup_type` (`regular`, `phone_agency` or `coordinate_with_driver`)
+  and `drop_off_type` (the same, or `none` when it doesn't drop off
+  there), and, for each of pickup and drop-off that must be booked:
   `*_booking_earliest`, `*_booking_latest`, `*_phone_number`,
   `*_booking_url`, `*_info_url` and `*_message`. The message is the
   booking rule's pickup or drop-off message when only that side must be
   booked, and its general message when both must be (or the side has
   none).
-- Available now, a binary sensor: on while service is running.
+- Available now, a binary sensor: on while service is picking up.
 
 They follow the zone or tracker as an area does, and are unavailable while
 it can't be placed.
@@ -314,13 +316,13 @@ sensors become unavailable.
 
 Transit departures are read every minute when the feed has realtime, else
 every 5 minutes, and again just after a board's first departure leaves or
-on-demand service starts or stops, so the sensors move on at once. They
-are also read when on-demand service's zone or tracker moves, or a nearby
-board's tracker moves to other stations: right away, or, when departures
-were read for a move less than 10 seconds before or are being read at the
-time, 10 seconds after that read. If a realtime feed can't be read,
-departures show the schedule until it can, and the log says once when it
-stops working and once when it's back. If a catalog feed's realtime
+on-demand service starts or stops picking up, so the sensors move on at
+once. They are also read when on-demand service's zone or tracker moves,
+or a nearby board's tracker moves to other stations: right away, or, when
+departures were read for a move less than 10 seconds before or are being
+read at the time, 10 seconds after that read. If a realtime feed can't be
+read, departures show the schedule until it can, and the log says once
+when it stops working and once when it's back. If a catalog feed's realtime
 refuses its API key, or wants one the feed was added without, Home
 Assistant asks for a key. A realtime feed refusing requests a key can't
 fix (one added by its URL, one the catalog lists without saying how it
