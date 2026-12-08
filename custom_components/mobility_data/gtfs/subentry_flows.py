@@ -325,22 +325,21 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
         serving = self._serving
         with self._reading() as handle:
-            anywhere = {
-                headsign
-                for stop_id in self._stop_ids
-                for headsign in await handle.get_headsigns_serving(stop_id)
-            }
-            # Only the picked routes serving the station show any there.
+            # One read each for all the station's platforms.
+            anywhere = set(await handle.get_headsigns_serving_stops(self._stop_ids))
+            # Only the picked routes serving the station show any there: none
+            # serving it is an empty filter, which shows none.
             shown = (
-                {
-                    headsign
-                    for stop_id in self._stop_ids
-                    for route_id in self._route_ids
-                    if route_id in serving
-                    for headsign in await handle.get_headsigns_serving(
-                        stop_id, route_id
+                set(
+                    await handle.get_headsigns_serving_stops(
+                        self._stop_ids,
+                        route_ids=[
+                            route_id
+                            for route_id in self._route_ids
+                            if route_id in serving
+                        ],
                     )
-                }
+                )
                 if self._route_ids
                 else anywhere
             )
