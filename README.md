@@ -134,13 +134,13 @@ A tracker area can follow another person or device tracker, or get a new
 radius. A tracker that reports only the zone it's in, such as a router-based
 tracker or a person it is the source of, is placed at that zone's center and
 follows the zone when it moves; an older scanner that reports only being
-home is placed at home. If the tracker reports neither coordinates nor a
-zone (a person away without GPS), is unknown or unavailable, or is deleted,
-the area's sensors are unavailable until it can be placed again. If the
-tracker's entity ID is renamed, the area's sensors are unavailable until a
-tracker with that entity ID exists again or you pick another tracker.
-Positions never leave Home Assistant: the system's vehicle list is
-downloaded whole and filtered locally.
+home is placed at home. If the tracker reports neither coordinates (finite
+numbers) nor a zone (a person away without GPS), is unknown or unavailable,
+or is deleted, the area's sensors are unavailable until it can be placed
+again. If the tracker's entity ID is renamed, the area's sensors are
+unavailable until a tracker with that entity ID exists again or you pick
+another tracker. Positions never leave Home Assistant: the system's vehicle
+list is downloaded whole and filtered locally.
 
 A tracker area's title includes its radius, such as "Alex (500 m)". Its
 entity IDs keep the radius from when the area was added, because Home
