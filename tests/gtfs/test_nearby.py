@@ -1,11 +1,19 @@
 """Tests for the entities of nearby boards."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Generator, Sequence
+from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock, patch
 
-from aiomobilitydatabase.feeds import great_circle_m
+from aiomobilitydatabase.feeds import ArrivalsQuery, TransitFeedHandle, great_circle_m
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
@@ -242,3 +250,104 @@ async def test_moving_out_of_range(
     requests.assert_not_called()
     for key in ENTITIES:
         assert hass.states.get(f"{ALEX}_{key}").state == STATE_UNKNOWN
+
+
+async def _let_run() -> None:
+    """Let the tasks that can run go on, while a read is held."""
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+def _hold_first_read(asked: list[list[Sequence[str]]], release: asyncio.Event) -> Any:
+    """Patch the arrivals reads to note their stops and hold the first."""
+    read = TransitFeedHandle.get_arrivals
+
+    async def get_arrivals(
+        handle: TransitFeedHandle, queries: list[ArrivalsQuery], **kwargs: Any
+    ) -> Any:
+        asked.append([query.stop_ids for query in queries])
+        if len(asked) == 1:
+            await release.wait()
+        return await read(handle, queries, **kwargs)
+
+    return patch.object(TransitFeedHandle, "get_arrivals", get_arrivals)
+
+
+@pytest.mark.parametrize("held", [3, 11])
+async def test_move_during_a_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    held: int,
+) -> None:
+    """Test a move while a poll runs is read just after it, however long it runs.
+
+    The poll reads Main St's and Central Station's stops; meanwhile Alex
+    moves where only Central Station is in range. A refresh asked for
+    while a poll runs past the refresh cooldown (10 s) would be dropped.
+    """
+    _place(hass, MAIN_ST)
+    entry = await _setup(hass, aioclient_mock, radius=700)
+    release = asyncio.Event()
+    asked: list[list[Sequence[str]]] = []
+    with _hold_first_read(asked, release):
+        poll = hass.async_create_task(
+            entry.runtime_data.realtime.async_request_refresh()
+        )
+        await _let_run()
+        _place(hass, (41.006, -87.006))
+        await _let_run()
+        freezer.tick(timedelta(seconds=held))
+        async_fire_time_changed(hass)
+        await _let_run()
+        release.set()
+        await poll
+        await hass.async_block_till_done()
+        assert hass.states.get(f"{ALEX_700}_second_departure").state == (STATE_UNKNOWN)
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert asked[:2] == [[("S1", "C1", "C2")], [("C1", "C2")]]
+    second = hass.states.get(f"{ALEX_700}_second_departure")
+    assert second.attributes["trip_id"] == "LOC1"
+    assert second.attributes["station_id"] == "CENTRAL"
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {
+            "new_state": STATE_NOT_HOME,
+            "attributes": {
+                EntityStateAttribute.LATITUDE: 41.001,
+                EntityStateAttribute.LONGITUDE: -87.001,
+            },
+        },
+        {"new_state": STATE_UNKNOWN},
+    ],
+    ids=["same_stations", "no_position"],
+)
+async def test_move_during_a_poll_reading_nothing_new(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    state: dict[str, Any],
+) -> None:
+    """Test a move during a poll keeping the same stations, or none, polls no sooner."""
+    _place(hass, MAIN_ST)
+    entry = await _setup(hass, aioclient_mock, radius=700)
+    release = asyncio.Event()
+    asked: list[list[Sequence[str]]] = []
+    with _hold_first_read(asked, release):
+        poll = hass.async_create_task(
+            entry.runtime_data.realtime.async_request_refresh()
+        )
+        await _let_run()
+        hass.states.async_set("person.alex", **state)
+        await _let_run()
+        release.set()
+        await poll
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(asked) == 1

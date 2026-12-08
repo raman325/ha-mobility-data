@@ -396,7 +396,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     Every minute when the feed has a realtime source, else every 5 minutes;
     and sooner when a board's first departure leaves, or on-demand service's
     first window opens or closes, before then. On-demand service is read
-    again when its zone or tracker moves.
+    again when its zone or tracker moves, and a nearby board when its
+    tracker moves to other stations (just after the poll running then).
     """
 
     config_entry: GtfsConfigEntry
@@ -659,7 +660,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Read departures, windows and alerts, and when to poll again.
 
         The subentries are those the poll starts with: one removed meanwhile
-        is still read, and the reload its removal starts polls again.
+        is still read, and the reload its removal starts polls again. A
+        nearby board's stations are those kept when the poll starts; when
+        its tracker moves to other stations meanwhile, the next poll comes
+        just after this one.
         """
         self.update_interval = self._interval
         subentries = list(self.config_entry.subentries.values())
@@ -690,8 +694,16 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             scoped=bool(alerts),
         )
         now = dt_util.utcnow()
+        # A board whose tracker moved to other stations while the poll ran
+        # is read again just after: the refresh the move asked for is lost
+        # when the poll outlasts the refresh cooldown.
+        moved = any(
+            self.nearby[subentry_id].needs_read(read.station_ids)
+            for subentry_id, read in nearby.items()
+        )
         self._poll_again_by(
             [
+                *((now,) if moved else ()),
                 *(
                     first
                     for rows in departures.values()
