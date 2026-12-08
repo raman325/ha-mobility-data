@@ -297,23 +297,39 @@ async def _setup_without_polling(
 
 
 @pytest.mark.parametrize("held", [3, 11])
-@pytest.mark.parametrize("refresh", ["async_request_refresh", "async_refresh"])
-@pytest.mark.parametrize("polling", [True, False], ids=["polling", "no_polling"])
+@pytest.mark.parametrize(
+    ("polling", "start"),
+    [
+        (True, "requested"),
+        (True, "refreshed"),
+        (True, "interval"),
+        (False, "requested"),
+        (False, "refreshed"),
+    ],
+    ids=[
+        "polling-requested",
+        "polling-refreshed",
+        "polling-interval",
+        "no_polling-requested",
+        "no_polling-refreshed",
+    ],
+)
 async def test_move_during_a_poll(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
     held: int,
-    refresh: str,
     polling: bool,
+    start: str,
 ) -> None:
     """Test a move while a poll runs is read within the cooldown after it.
 
     The poll reads Main St's and Central Station's stops; meanwhile Alex
     moves where only Central Station is in range. The move's own refresh
     is lost when the poll outlasts the refresh cooldown (10 s); the poll
-    asks for another as it ends, which the cooldown holds back. That
-    holds for a requested poll and one on the interval, and with the
+    asks for another as it ends, which the cooldown holds back. Held 3 s,
+    the debouncer alone reads it. That holds for a poll requested, one
+    refreshed outright (as at setup) and one on the interval, and with the
     entry's polling turned off. Nothing more is read after.
     """
     _place(hass, MAIN_ST)
@@ -326,20 +342,28 @@ async def test_move_during_a_poll(
     release = asyncio.Event()
     asked: list[list[Sequence[str]]] = []
     with _hold_first_read(asked, release):
-        poll = hass.async_create_task(getattr(coordinator, refresh)())
-        await _let_run()
+        if start == "interval":
+            assert coordinator.update_interval is not None
+            freezer.tick(coordinator.update_interval)
+            async_fire_time_changed(hass)
+        elif start == "requested":
+            hass.async_create_task(coordinator.async_request_refresh())
+        else:
+            hass.async_create_task(coordinator.async_refresh())
+        while not asked:
+            await _let_run()
         _place(hass, (41.006, -87.006))
         await _let_run()
         freezer.tick(timedelta(seconds=held))
         async_fire_time_changed(hass)
         await _let_run()
         release.set()
-        await poll
         await hass.async_block_till_done(wait_background_tasks=True)
         assert len(asked) == 1
-        assert hass.states.get(f"{ALEX_700}_second_departure").state == (STATE_UNKNOWN)
+        assert coordinator.data.nearby_station_ids["alex"] == {"S1", "CENTRAL"}
         await _tick(hass, freezer, 10)
         assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
+        assert coordinator.data.nearby_station_ids["alex"] == {"CENTRAL"}
         second = hass.states.get(f"{ALEX_700}_second_departure")
         assert second.attributes["trip_id"] == "LOC1"
         assert second.attributes["station_id"] == "CENTRAL"
@@ -397,13 +421,14 @@ async def test_moving_during_every_poll(
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a tracker changing stations during every poll is read once a cooldown.
+    """Test a tracker changing stations during every long poll is read each cooldown.
 
-    Each poll ends stale and asks for another, which the 10 s cooldown
-    holds back.
+    Each poll takes 11 s, past the refresh cooldown, so the move's own
+    refresh is lost; the poll ends stale and asks for another, 10 s after
+    it. Polling is off, so nothing else reads.
     """
     _place(hass, MAIN_ST)
-    entry = await _setup(hass, aioclient_mock, radius=700)
+    entry = await _setup_without_polling(hass, aioclient_mock, 700)
     read = TransitFeedHandle.get_arrivals
     spots = [MAIN_ST, (41.006, -87.006)]
     reads: list[datetime] = []
@@ -413,14 +438,16 @@ async def test_moving_during_every_poll(
     ) -> Any:
         reads.append(dt_util.utcnow())
         _place(hass, spots[len(reads) % 2])
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
         return await read(handle, queries, **kwargs)
 
     with patch.object(TransitFeedHandle, "get_arrivals", get_arrivals):
         await entry.runtime_data.realtime.async_refresh()
-        for _ in range(30):
+        for _ in range(40):
             await _tick(hass, freezer, 1)
     assert [read - reads[0] for read in reads] == [
-        timedelta(seconds=seconds) for seconds in (0, 10, 20, 30)
+        timedelta(seconds=seconds) for seconds in (0, 21, 42, 63, 84)
     ]
 
 

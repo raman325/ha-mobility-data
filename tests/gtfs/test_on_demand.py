@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -30,6 +30,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.gtfs.const import CONF_ROUTE_IDS
 from custom_components.mobility_data.gtfs.coordinator import GtfsRealtimeCoordinator
@@ -391,3 +392,45 @@ async def test_tracker_without_a_finite_position(
             await _tick(hass, freezer, timedelta(seconds=10))
     assert polls.call_count == 1
     assert coordinator.last_update_success
+
+
+async def test_moving_during_every_long_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tracker moving during every long poll is read each cooldown.
+
+    Each poll takes 11 s, past the refresh cooldown, so the move's own
+    refresh is lost; the poll ends stale and asks for another, 10 s after
+    it. Polling is off, so nothing else reads.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place_alex(hass, MAIN_ST)
+    entry = url_feed(ALEX)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    read = TransitFeedHandle.get_on_demand_windows
+    spots = [MAIN_ST, HOSPITAL]
+    reads: list[datetime] = []
+
+    async def get_on_demand_windows(
+        handle: TransitFeedHandle, circle: Circle, **kwargs: Any
+    ) -> Any:
+        reads.append(dt_util.utcnow())
+        _place_alex(hass, spots[len(reads) % 2])
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        return await read(handle, circle, **kwargs)
+
+    with patch.object(
+        TransitFeedHandle, "get_on_demand_windows", get_on_demand_windows
+    ):
+        await entry.runtime_data.realtime.async_refresh()
+        for _ in range(40):
+            await _tick(hass, freezer, timedelta(seconds=1))
+    assert [read - reads[0] for read in reads] == [
+        timedelta(seconds=seconds) for seconds in (0, 21, 42, 63, 84)
+    ]
