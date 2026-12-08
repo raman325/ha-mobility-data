@@ -66,12 +66,16 @@ def stations_in(
         inside := handle.stations_in(circle)
     ):
         raise CircleRejected("no_stops_in_zone")
-    # Grouped by the library's own rule, over every stop of the schedule.
+    # Grouped by the library's own rule, over the schedule's stops of these
+    # stations only: a station's id is its stops' parent, or a lone stop's.
+    ids = {station.id for station in inside}
+    members = [
+        stop for stop in handle.stops if stop.id in ids or stop.parent_station in ids
+    ]
     whole = {
-        station.id: station
-        for station in group_stations(handle.stops, handle.stops_by_id)
+        station.id: station for station in group_stations(members, handle.stops_by_id)
     }
-    return {station.id: whole.get(station.id, station) for station in inside}
+    return {station.id: whole[station.id] for station in inside}
 
 
 def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:
