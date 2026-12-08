@@ -151,7 +151,7 @@ class GtfsCircleFlow(CircleSubentryFlow):
         entry: GtfsConfigEntry = self._get_entry()
         if (
             entry.state is not ConfigEntryState.LOADED
-            or (handle := entry.runtime_data.data_or_none) is None
+            or (handle := entry.runtime_data.static.data_or_none) is None
         ):
             raise AbortFlow("not_ready")
         return handle

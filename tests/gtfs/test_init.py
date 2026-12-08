@@ -56,11 +56,11 @@ async def test_setup_does_not_wait_for_the_schedule(
     assert await hass.config_entries.async_setup(catalog_entry.entry_id)
     await downloading.wait()
     assert catalog_entry.state is ConfigEntryState.LOADED
-    assert catalog_entry.runtime_data.data_or_none is None
+    assert catalog_entry.runtime_data.static.data_or_none is None
 
     finish.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    handle = catalog_entry.runtime_data.data
+    handle = catalog_entry.runtime_data.static.data
     assert [agency.name for agency in handle.agencies] == ["Flex Transit"]
 
 
@@ -76,7 +76,7 @@ async def test_schedule_retried_until_it_opens(
     catalog_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(catalog_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    coordinator = catalog_entry.runtime_data
+    coordinator = catalog_entry.runtime_data.static
     assert catalog_entry.state is ConfigEntryState.LOADED
     assert not coordinator.last_update_success
     assert coordinator.data_or_none is None
@@ -96,7 +96,7 @@ async def test_schedule_checked_daily(
     init_catalog_entry: MockConfigEntry,
 ) -> None:
     """Test the schedule is checked for a new dataset once a day, not sooner."""
-    coordinator = init_catalog_entry.runtime_data
+    coordinator = init_catalog_entry.runtime_data.static
     handle = coordinator.data
     aioclient_mock.clear_requests()
     serve_schedule(
@@ -121,7 +121,7 @@ async def test_failed_check_keeps_the_schedule(
     init_catalog_entry: MockConfigEntry,
 ) -> None:
     """Test a daily check that fails keeps the schedule it has."""
-    coordinator = init_catalog_entry.runtime_data
+    coordinator = init_catalog_entry.runtime_data.static
     aioclient_mock.clear_requests()
     aioclient_mock.head(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
     aioclient_mock.get(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -135,7 +135,7 @@ async def test_unload_closes_the_feed(
     hass: HomeAssistant, init_catalog_entry: MockConfigEntry
 ) -> None:
     """Test unloading closes the feed's schedule index."""
-    handle = init_catalog_entry.runtime_data.data
+    handle = init_catalog_entry.runtime_data.static.data
     assert await handle.get_routes_serving("S1")
     assert await hass.config_entries.async_unload(init_catalog_entry.entry_id)
     assert init_catalog_entry.state is ConfigEntryState.NOT_LOADED
@@ -179,7 +179,7 @@ async def test_unload_while_the_schedule_downloads(
     catalog_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(catalog_entry.entry_id)
     await downloading.wait()
-    coordinator = catalog_entry.runtime_data
+    coordinator = catalog_entry.runtime_data.static
     assert await hass.config_entries.async_unload(catalog_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert catalog_entry.state is ConfigEntryState.NOT_LOADED
@@ -204,7 +204,7 @@ async def test_disk_error_is_an_update_failure(
     catalog_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(catalog_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    coordinator = catalog_entry.runtime_data
+    coordinator = catalog_entry.runtime_data.static
     assert catalog_entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert "Unexpected error" not in caplog.text
@@ -229,7 +229,7 @@ async def test_feed_the_library_refuses_is_an_update_failure(
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.static
     assert entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert "is GBFS" in str(coordinator.last_exception)
@@ -310,7 +310,7 @@ async def test_refused_catalog_download_is_no_reauth(
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.static
     assert entry.state is ConfigEntryState.LOADED
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert str(coordinator.last_exception) == (
@@ -355,7 +355,7 @@ async def test_refused_url_schedule_is_no_reauth(
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.static
     assert entry.state is ConfigEntryState.LOADED
     assert str(coordinator.last_exception) == (
         f"Error updating the GTFS schedule: {STATIC_URL} {reason} (401)"
@@ -369,7 +369,7 @@ async def test_refused_schedule_check_keeps_the_schedule(
     init_catalog_entry: MockConfigEntry,
 ) -> None:
     """Test a daily check the host refuses fails, keeping the schedule, no reauth."""
-    coordinator = init_catalog_entry.runtime_data
+    coordinator = init_catalog_entry.runtime_data.static
     aioclient_mock.clear_requests()
     aioclient_mock.head(LATEST_URL, status=HTTPStatus.FORBIDDEN)
     aioclient_mock.get(LATEST_URL, status=HTTPStatus.FORBIDDEN)

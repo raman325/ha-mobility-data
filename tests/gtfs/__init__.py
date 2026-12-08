@@ -1,13 +1,15 @@
 """Tests for GTFS feeds."""
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 import io
+import json
 from types import MappingProxyType
 from typing import Any
 import zipfile
 
 from google.transit import gtfs_realtime_pb2
-from pytest_homeassistant.common import get_fixture_path
+from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
@@ -21,8 +23,9 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlowResult,
     ConfigSubentry,
+    ConfigSubentryDataWithId,
 )
-from homeassistant.const import EntityStateAttribute
+from homeassistant.const import CONF_NAME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data.const import (
@@ -34,7 +37,12 @@ from custom_components.mobility_data.const import (
 from custom_components.mobility_data.gtfs.const import (
     CONF_API_KEY_URL,
     CONF_FEED_ID,
+    CONF_HEADSIGNS,
     CONF_NEEDS_API_KEY,
+    CONF_ROUTE_IDS,
+    CONF_STATIC_URL,
+    CONF_STOP_IDS,
+    SUBENTRY_TYPE_STOP,
 )
 
 # The catalog's hosted copy of mdb-1's latest dataset (feeds_v2.csv).
@@ -44,6 +52,15 @@ STATIC_URL = "https://transit.example.com/gtfs.zip"
 # The service alerts of mdb-1 (mdb-2 in feeds_v2.csv), which take an API key
 # as the query parameter "key"; also a service alerts URL added by hand.
 ALERTS_URL = "https://transit.example.com/alerts.pb"
+# Realtime URLs added by hand.
+TRIP_UPDATES_URL = "https://transit.example.com/trip-updates.pb"
+VEHICLE_POSITIONS_URL = "https://transit.example.com/vehicle-positions.pb"
+
+# The instant the entity tests run at: Monday 2026-12-07, 07:58 in the
+# feed's time zone. Main St's next departures are DEV1 at 08:00, LOC1 at
+# 08:05 and EXP3 at 08:45; Central Station's (C1, C2) EXP1 at 08:10 and LOC1
+# at 08:15 and 08:17; Depot's EXP1 at 08:20, EXP3 at 08:25 and DEV1 at 08:30.
+NOW = datetime(2026, 12, 7, 13, 58, tzinfo=UTC)
 
 # Places in the fixture feed (America/Chicago): Main St (stop S1), Central
 # Station (platforms C1 and C2, 700 m from Main St), Depot (stop S2, 2.8 km
@@ -75,10 +92,30 @@ def gtfs_zip(replace: Mapping[str, str] | None = None) -> bytes:
     return buffer.getvalue()
 
 
-def alerts_message(*headers: str) -> bytes:
-    """Return a GTFS Realtime message with an alert of each header."""
+def _message() -> gtfs_realtime_pb2.FeedMessage:
+    """Return an empty GTFS Realtime message."""
     message = gtfs_realtime_pb2.FeedMessage()
     message.header.gtfs_realtime_version = "2.0"
+    return message
+
+
+def trip_updates_message(*delays: tuple[str, str, int]) -> bytes:
+    """Return trip updates delaying each (trip, stop) departure by seconds.
+
+    The delay carries on to the trip's later stops.
+    """
+    message = _message()
+    for trip_id, stop_id, delay in delays:
+        entity = message.entity.add(id=f"{trip_id}-{stop_id}")
+        entity.trip_update.trip.trip_id = trip_id
+        update = entity.trip_update.stop_time_update.add(stop_id=stop_id)
+        update.departure.delay = delay
+    return message.SerializeToString()
+
+
+def alerts_message(*headers: str) -> bytes:
+    """Return a GTFS Realtime message with an alert of each header."""
+    message = _message()
     for index, header in enumerate(headers):
         entity = message.entity.add(id=f"alert-{index}")
         entity.alert.header_text.translation.add(text=header)
@@ -185,4 +222,54 @@ async def add_subentry(
             unique_id=unique_id,
         ),
     )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def stop_board(
+    subentry_id: str,
+    name: str,
+    stop_ids: list[str],
+    route_ids: list[str] | None = None,
+    headsigns: list[str] | None = None,
+) -> ConfigSubentryDataWithId:
+    """Return a stop board's subentry, as the stop flow adds it."""
+    routes = route_ids or []
+    signs = headsigns or []
+    return ConfigSubentryDataWithId(
+        data={
+            CONF_STOP_IDS: stop_ids,
+            CONF_NAME: name,
+            CONF_ROUTE_IDS: routes,
+            CONF_HEADSIGNS: signs,
+        },
+        subentry_id=subentry_id,
+        subentry_type=SUBENTRY_TYPE_STOP,
+        title=name,
+        unique_id=json.dumps(
+            [sorted(stop_ids), sorted(routes), sorted(signs)], separators=(",", ":")
+        ),
+    )
+
+
+def url_feed(
+    *subentries: ConfigSubentryDataWithId, **realtime_urls: str
+) -> MockConfigEntry:
+    """Return the fixture feed added by URL, with realtime URLs and subentries."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Flex Transit",
+        unique_id=STATIC_URL,
+        data={
+            CONF_FEED_TYPE: FeedType.GTFS,
+            CONF_STATIC_URL: STATIC_URL,
+            **realtime_urls,
+        },
+        subentries_data=subentries,
+    )
+
+
+async def setup_feed(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Set up a feed entry and wait until its feed opened and was first polled."""
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)

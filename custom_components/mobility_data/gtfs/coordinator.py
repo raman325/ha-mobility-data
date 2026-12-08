@@ -1,24 +1,53 @@
-"""Coordinator keeping a GTFS feed's schedule."""
+"""Coordinators of a GTFS feed: its schedule, and its departures."""
 
+import asyncio
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 import logging
+import math
 import sqlite3
-from typing import override
+from typing import Any, override
 
-from aiomobilitydatabase import MobilityDatabaseError
-from aiomobilitydatabase.feeds import TransitFeedHandle
+from aiomobilitydatabase import EntityType, MobilityDatabaseError
+from aiomobilitydatabase.feeds import ArrivalsQuery, StopArrival, TransitFeedHandle
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.client import failure_text
+from custom_components.mobility_data.const import DOMAIN
 
-from .const import STATIC_RETRY_INTERVAL, STATIC_UPDATE_INTERVAL
+from .const import (
+    CONF_HEADSIGNS,
+    CONF_ROUTE_IDS,
+    CONF_STOP_IDS,
+    DEPARTURES,
+    REALTIME_INTERVAL,
+    SCHEDULE_INTERVAL,
+    STATIC_RETRY_INTERVAL,
+    STATIC_UPDATE_INTERVAL,
+    SUBENTRY_TYPE_STOP,
+)
 from .feed import async_open_feed
 
 _LOGGER = logging.getLogger(__name__)
 
-type GtfsConfigEntry = ConfigEntry[GtfsStaticCoordinator]
+# How long after a departure leaves the board is polled again.
+_PASSED = timedelta(seconds=1)
+
+
+@dataclass(frozen=True, kw_only=True)
+class GtfsRuntimeData:
+    """A GTFS feed's coordinators."""
+
+    static: GtfsStaticCoordinator
+    realtime: GtfsRealtimeCoordinator
+
+
+type GtfsConfigEntry = ConfigEntry[GtfsRuntimeData]
 
 
 class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
@@ -66,7 +95,165 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
 
     @override
     async def async_shutdown(self) -> None:
-        """Stop refreshing and close the feed."""
+        """Stop refreshing, then the departures' polls, then close the feed."""
         await super().async_shutdown()
+        # A poll still running would read the closed feed.
+        await self.config_entry.runtime_data.realtime.async_shutdown()
         if (handle := self.data_or_none) is not None:
             handle.close()
+
+
+@dataclass(frozen=True, kw_only=True)
+class GtfsRealtimeData:
+    """One poll of a feed: each board's departures, by subentry ID."""
+
+    departures: dict[str, list[StopArrival]]
+
+
+def board_filter(ids: Sequence[str]) -> Sequence[str] | None:
+    """Return a stored filter as a query takes it: none stored means all, None.
+
+    The library reads an empty filter as matching nothing.
+    """
+    return ids or None
+
+
+def subentries_of_type(entry: ConfigEntry, subentry_type: str) -> list[ConfigSubentry]:
+    """Return the entry's subentries of one type."""
+    return [
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == subentry_type
+    ]
+
+
+class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
+    """Poll a feed's departures once its schedule is open.
+
+    Every minute when the feed has a realtime source, else every 5 minutes;
+    and sooner when a board's first departure leaves before then.
+    """
+
+    config_entry: GtfsConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: GtfsConfigEntry,
+        static: GtfsStaticCoordinator,
+    ) -> None:
+        """Initialize the coordinator; it polls once the schedule opens."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{config_entry.title} departures",
+            update_interval=None,
+        )
+        self.static = static
+        # The realtime layers the feed can fetch, known once it opens.
+        self.layers: frozenset[EntityType] = frozenset()
+        self._interval = SCHEDULE_INTERVAL
+        self._started = False
+        self._when_ready: list[CALLBACK_TYPE] = []
+        # The task running a poll, while one runs.
+        self._poll: asyncio.Task[Any] | None = None
+
+    @callback
+    def async_when_ready(self, action: CALLBACK_TYPE) -> None:
+        """Run an action once the feed is open and was first polled.
+
+        Platforms add their entities then: which ones a feed has depends on
+        its realtime layers. They are set up before the feed starts opening.
+        """
+        self._when_ready.append(action)
+
+    @callback
+    def async_static_updated(self) -> None:
+        """Start polling once the schedule opens; tell entities it changed."""
+        if self._started:
+            self.async_update_listeners()
+            return
+        if (handle := self.static.data_or_none) is None:
+            return
+        self._started = True
+        self.layers = handle.realtime_layers
+        self._interval = REALTIME_INTERVAL if self.layers else SCHEDULE_INTERVAL
+        self.config_entry.async_create_background_task(
+            self.hass, self._async_start(), f"{DOMAIN} poll {self.config_entry.title}"
+        )
+
+    async def _async_start(self) -> None:
+        """Poll the first time, then add the entities."""
+        self.update_interval = self._interval
+        await self.async_refresh()
+        for action in self._when_ready:
+            action()
+        self._when_ready.clear()
+
+    @property
+    def handle(self) -> TransitFeedHandle:
+        """Return the open feed."""
+        return self.static.data
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Stop polling, and end a poll that is running.
+
+        Its reads would fail once the feed closes, which comes next.
+        """
+        await super().async_shutdown()
+        if (poll := self._poll) is not None:
+            poll.cancel()
+            await asyncio.wait([poll])
+
+    @override
+    async def _async_update_data(self) -> GtfsRealtimeData:
+        """Read each board's next departures."""
+        self._poll = asyncio.current_task()
+        try:
+            return await self._async_poll()
+        finally:
+            self._poll = None
+
+    async def _async_poll(self) -> GtfsRealtimeData:
+        """Read each board's next departures, and when to poll again."""
+        self.update_interval = self._interval
+        departures = await self._async_departures()
+        self._poll_again_by(
+            first
+            for rows in departures.values()
+            if rows and (first := rows[0].effective_departure) is not None
+        )
+        return GtfsRealtimeData(departures=departures)
+
+    async def _async_departures(self) -> dict[str, list[StopArrival]]:
+        """Read the next departures of each stop board."""
+        boards = subentries_of_type(self.config_entry, SUBENTRY_TYPE_STOP)
+        if not boards:
+            return {}
+        results = await self.handle.get_arrivals(
+            [
+                ArrivalsQuery(
+                    stop_ids=board.data[CONF_STOP_IDS],
+                    route_ids=board_filter(board.data[CONF_ROUTE_IDS]),
+                    headsigns=board_filter(board.data[CONF_HEADSIGNS]),
+                    limit=DEPARTURES,
+                )
+                for board in boards
+            ],
+            with_vehicles=EntityType.VEHICLE_POSITIONS in self.layers,
+            with_alerts=EntityType.SERVICE_ALERTS in self.layers,
+        )
+        return {
+            board.subentry_id: rows for board, rows in zip(boards, results, strict=True)
+        }
+
+    def _poll_again_by(self, changes: Iterable[datetime]) -> None:
+        """Poll again just after the first change, if sooner than the interval."""
+        if (first := min(changes, default=None)) is None:
+            return
+        wait = math.ceil((first - dt_util.utcnow()).total_seconds())
+        self.update_interval = min(
+            self._interval, max(timedelta(seconds=wait), timedelta()) + _PASSED
+        )

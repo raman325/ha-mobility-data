@@ -71,7 +71,7 @@ async def test_reauth_replaces_the_api_key(
     and the producer is asked whether it takes the key before it is saved.
     """
     aioclient_mock.get(f"{ALERTS_URL}?key=new", content=alerts_message("Detour"))
-    coordinator = init_catalog_entry.runtime_data
+    coordinator = init_catalog_entry.runtime_data.static
     result = await init_catalog_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_api_key"
@@ -86,7 +86,7 @@ async def test_reauth_replaces_the_api_key(
     assert init_catalog_entry.data[CONF_API_KEY] == "new"
     await hass.async_block_till_done(wait_background_tasks=True)
     assert init_catalog_entry.state is ConfigEntryState.LOADED
-    assert init_catalog_entry.runtime_data is not coordinator
+    assert init_catalog_entry.runtime_data.static is not coordinator
 
 
 async def test_reauth_same_api_key_reloads(
@@ -100,7 +100,7 @@ async def test_reauth_same_api_key_reloads(
     the data changed.
     """
     aioclient_mock.get(f"{ALERTS_URL}?key=old", content=alerts_message("Detour"))
-    coordinator = init_catalog_entry.runtime_data
+    coordinator = init_catalog_entry.runtime_data.static
     result = await init_catalog_entry.start_reauth_flow(hass)
     result = await _submit(hass, result, "old")
     assert result["type"] is FlowResultType.ABORT
@@ -108,7 +108,7 @@ async def test_reauth_same_api_key_reloads(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert init_catalog_entry.data[CONF_API_KEY] == "old"
     assert init_catalog_entry.state is ConfigEntryState.LOADED
-    assert init_catalog_entry.runtime_data is not coordinator
+    assert init_catalog_entry.runtime_data.static is not coordinator
 
 
 async def test_reauth_entry_not_loaded(
@@ -148,7 +148,7 @@ async def test_reauth_refused_api_key(
 ) -> None:
     """Test a key the producer refuses is asked for again, and nothing changes."""
     aioclient_mock.get(f"{ALERTS_URL}?key=wrong", status=HTTPStatus.UNAUTHORIZED)
-    coordinator = init_catalog_entry.runtime_data
+    coordinator = init_catalog_entry.runtime_data.static
     result = await init_catalog_entry.start_reauth_flow(hass)
     result = await _submit(hass, result, "wrong")
     assert result["type"] is FlowResultType.FORM
@@ -157,7 +157,7 @@ async def test_reauth_refused_api_key(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert init_catalog_entry.data[CONF_API_KEY] == "old"
     assert init_catalog_entry.state is ConfigEntryState.LOADED
-    assert init_catalog_entry.runtime_data is coordinator
+    assert init_catalog_entry.runtime_data.static is coordinator
 
 
 async def test_reauth_build_failed(

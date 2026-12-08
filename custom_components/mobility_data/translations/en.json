@@ -498,6 +498,9 @@
       "nearest_vehicle": {
         "name": "Nearest vehicle"
       },
+      "next_departure": {
+        "name": "Next departure"
+      },
       "other_vehicles": {
         "name": "Other vehicles",
         "unit_of_measurement": "vehicles"
@@ -505,6 +508,12 @@
       "scooters": {
         "name": "Scooters",
         "unit_of_measurement": "scooters"
+      },
+      "second_departure": {
+        "name": "Second departure"
+      },
+      "third_departure": {
+        "name": "Third departure"
       },
       "vehicles_available": {
         "name": "Vehicles available",

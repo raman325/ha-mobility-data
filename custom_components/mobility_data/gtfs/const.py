@@ -21,6 +21,11 @@ STATIC_UPDATE_INTERVAL = timedelta(hours=24)
 STATIC_RETRY_INTERVAL = timedelta(minutes=15)
 # Realtime calls this soon after a download share it.
 RT_MIN_INTERVAL = timedelta(seconds=30)
+# How often departures are read, with and without a realtime source.
+REALTIME_INTERVAL = timedelta(seconds=60)
+SCHEDULE_INTERVAL = timedelta(minutes=5)
+# How many departures a board shows.
+DEPARTURES = 3
 
 SUBENTRY_TYPE_STOP = "stop"
 SUBENTRY_TYPE_TRIP = "trip"

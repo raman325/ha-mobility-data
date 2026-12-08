@@ -136,7 +136,7 @@ async def test_setup_reopens_the_built_schedule(
     entry = result["result"]
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.LOADED
-    handle = entry.runtime_data.data_or_none
+    handle = entry.runtime_data.static.data_or_none
     assert handle is not None
     assert [agency.name for agency in handle.agencies] == ["Flex Transit"]
     downloads = [
