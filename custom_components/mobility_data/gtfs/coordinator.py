@@ -421,7 +421,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Initialize the coordinator; it polls once the schedule opens."""
         # The debouncer of refresh requests, HA's default one (the
         # coordinator sets its function), kept to ask it again as a poll
-        # ends (see _async_read_again_if_moved).
+        # ends (see _async_read_again_if_stale).
         requests: Debouncer[Coroutine[Any, Any, None]] = Debouncer(
             hass,
             _LOGGER,
@@ -445,6 +445,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self._when_ready: list[CALLBACK_TYPE] = []
         # The task running a poll's reads, while one runs.
         self._poll: asyncio.Task[GtfsRealtimeData] | None = None
+        # Whether a refresh was asked for while the poll running reads.
+        self._asked_while_polling = False
         # The realtime layers whose last fetch failed, as last logged.
         self._down: set[EntityType] = set()
         # The stations each nearby board keeps now, by subentry ID: kept at
@@ -581,6 +583,18 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         return self.static.data
 
     @override
+    async def async_request_refresh(self) -> None:
+        """Ask for a refresh; one asked for while a poll runs comes after it.
+
+        Whatever asks (a move, the schedule changing, an entity update):
+        the poll running may not have read what it asks for, and the
+        debouncer may drop it (see :meth:`_async_read_again_if_stale`).
+        """
+        if self._poll is not None:
+            self._asked_while_polling = True
+        await super().async_request_refresh()
+
+    @override
     async def async_shutdown(self) -> None:
         """Stop polling, and end a poll that is running.
 
@@ -684,9 +698,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         is still read, and the reload its removal starts polls again. A
         nearby board's stations are those kept when the poll starts, and
         on-demand service's circle is where it is when read; when either
-        moves meanwhile, another poll is asked for as this one ends (see
-        :meth:`_async_read_again_if_moved`).
+        moves meanwhile, or a refresh is asked for, another poll is asked
+        for as this one ends (see :meth:`_async_read_again_if_stale`).
         """
+        self._asked_while_polling = False
         self.update_interval = self._interval
         subentries = list(self.config_entry.subentries.values())
         # Kept again each poll, for a schedule that changed; a move while the
@@ -732,7 +747,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             ],
             now,
         )
-        self._async_read_again_if_moved(nearby_boards, nearby, services, on_demand)
+        self._async_read_again_if_stale(nearby_boards, nearby, services, on_demand)
         return GtfsRealtimeData(
             departures=departures,
             board_alerts=board_alerts,
@@ -744,20 +759,21 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
 
     @callback
-    def _async_read_again_if_moved(
+    def _async_read_again_if_stale(
         self,
         nearby_boards: Sequence[ConfigSubentry],
         nearby: Mapping[str, NearbyRead],
         services: Sequence[ConfigSubentry],
         on_demand: Mapping[str, OnDemandRead],
     ) -> None:
-        """Ask for another poll if what this one read moved while it ran.
+        """Ask for another poll if this one may be stale as it ends.
 
-        A move asks for a refresh itself, but the debouncer drops it when
-        its cooldown ends while a poll still holds its lock, and no move is
-        followed until the first poll ends. So the poll asks again as it
-        ends, if a nearby board keeps stations other than those it read
-        (see :meth:`NearbyRead.needs_read`), kept again here from where its
+        The debouncer drops a refresh asked for while a poll runs when its
+        cooldown ends before the poll does, and no move is followed until
+        the first poll ends. So the poll asks again as it ends when a
+        refresh was asked for while it ran, or what it read moved: a nearby
+        board keeps stations other than those it read (see
+        :meth:`NearbyRead.needs_read`), kept again here from where its
         tracker is now, or on-demand service's circle is no longer the one
         it read. The poll holds the lock now, so the debouncer calls a
         refresh once a cooldown from now ends, rate-limited as any
@@ -767,16 +783,21 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """
         for board in nearby_boards:
             self._async_keep_stations(board)
-        if not any(
-            self.nearby[subentry_id].needs_read(read.station_ids)
-            for subentry_id, read in nearby.items()
-        ) and all(
-            subentry_circle(self.hass, service) == on_demand[service.subentry_id].circle
-            for service in services
+        if (
+            not self._asked_while_polling
+            and not any(
+                self.nearby[subentry_id].needs_read(read.station_ids)
+                for subentry_id, read in nearby.items()
+            )
+            and all(
+                subentry_circle(self.hass, service)
+                == on_demand[service.subentry_id].circle
+                for service in services
+            )
         ):
             return
-        # The call a move scheduled may come due before the lock is free,
-        # and be dropped: the cooldown starts again from now.
+        # A call asked for during the poll may come due before the lock is
+        # free, and be dropped: the cooldown starts again from now.
         self._requests.async_cancel()
         self._requests.async_schedule_call()
 
