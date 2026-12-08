@@ -282,6 +282,32 @@ async def test_reconfigure_on_demand(
     assert subentry.data == {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["ZONE"]}
 
 
+async def test_reconfigure_keeps_a_route_only_dropping_off(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a stored route that only drops off in the circle stays offered.
+
+    Dial-a-Ride only drops off in town, where the deviated route picks up:
+    both are offered, the stored one picked.
+    """
+    set_zone(hass, "zone.town", MAIN_ST, 500)
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["ZONE"]},
+        subentry_id="town",
+        title="town",
+        unique_id='["zone.town",["ZONE"]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
+    assert result["step_id"] == "routes"
+    assert _options(result) == HOSPITAL_ROUTES
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_ROUTE_IDS) == [
+        "ZONE"
+    ]
+
+
 async def test_reconfigure_away_from_service(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
