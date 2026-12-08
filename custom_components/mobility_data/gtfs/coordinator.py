@@ -1,14 +1,14 @@
 """Coordinators of a GTFS feed: its schedule; its departures, windows and alerts."""
 
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum, auto
 import logging
 import math
 import sqlite3
-from typing import override
+from typing import Any, override
 
 from aiomobilitydatabase import (
     Circle,
@@ -45,9 +45,15 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    REQUEST_REFRESH_DEFAULT_COOLDOWN,
+    REQUEST_REFRESH_DEFAULT_IMMEDIATE,
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.client import failure_text
@@ -413,13 +419,24 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         static: GtfsStaticCoordinator,
     ) -> None:
         """Initialize the coordinator; it polls once the schedule opens."""
+        # The debouncer of refresh requests, HA's default one (the
+        # coordinator sets its function), kept to ask it again as a poll
+        # ends (see _async_read_again_if_moved).
+        requests: Debouncer[Coroutine[Any, Any, None]] = Debouncer(
+            hass,
+            _LOGGER,
+            cooldown=REQUEST_REFRESH_DEFAULT_COOLDOWN,
+            immediate=REQUEST_REFRESH_DEFAULT_IMMEDIATE,
+        )
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=f"{config_entry.title} departures",
             update_interval=None,
+            request_refresh_debouncer=requests,
         )
+        self._requests = requests
         self.static = static
         # The realtime layers the feed can fetch, known once it opens.
         self.layers: frozenset[EntityType] = frozenset()
@@ -753,11 +770,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             for service in services
         ):
             return
-        debouncer = self._debounced_refresh
         # The call a move scheduled may come due before the lock is free,
         # and be dropped: the cooldown starts again from now.
-        debouncer.async_cancel()
-        debouncer.async_schedule_call()
+        self._requests.async_cancel()
+        self._requests.async_schedule_call()
 
     async def _async_departures(
         self, boards: Sequence[ConfigSubentry], nearby: Mapping[str, NearbyRead]
