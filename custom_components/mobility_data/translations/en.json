@@ -271,14 +271,14 @@
       "abort": {
         "already_configured": "This on-demand service is already added.",
         "circle_unavailable": "The zone or tracker can't be placed right now: the zone is gone, or the tracker reports no position. Try again once it can be placed.",
-        "no_on_demand_in_zone": "There's no on-demand service here right now, so there are no routes to pick.",
+        "no_on_demand_in_zone": "There's no on-demand service picking up here right now, so there are no routes to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
       "entry_type": "On-demand service",
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
-        "no_on_demand_in_zone": "There's no on-demand service here. This feed may have none at all.",
+        "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all.",
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
       "initiate_flow": {
@@ -292,7 +292,7 @@
             "name": "Name"
           },
           "data_description": {
-            "location": "On-demand service picking up or dropping off inside the circle is shown.",
+            "location": "On-demand service picking up inside the circle is shown.",
             "name": "Shown as the service's device name."
           }
         },
@@ -312,7 +312,7 @@
           },
           "data_description": {
             "entity_id": "The service shown moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
-            "radius": "On-demand service within this distance of it is shown."
+            "radius": "On-demand service picking up within this distance of it is shown."
           }
         },
         "user": {

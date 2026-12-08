@@ -513,7 +513,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Narrow the service to other routes: those near the circle now, or kept.
+        """Narrow the service to other routes: those picking up near the circle now, or kept.
 
         The routes stored stay offered, so a tracker away from service or
         without a position, or a zone moved or deleted, keeps them; with
@@ -527,7 +527,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         with self._reading() as handle:
             circle = data_circle(self.hass, self._circle)
             services = (
-                await handle.get_on_demand_services(circle)
+                await handle.get_on_demand_services(circle, pickup=True)
                 if circle is not None
                 else ()
             )
@@ -557,11 +557,15 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         raise CircleRejected("no_on_demand_in_zone")
 
     async def _async_route_options(self) -> list[SelectOptionDict]:
-        """Return the routes of the on-demand service in the circle now."""
+        """Return the routes of the on-demand service picking up in the circle now.
+
+        Service that only drops off there is no service there, as the
+        windows shown count only those picking up.
+        """
         with self._reading() as handle:
             if (circle := data_circle(self.hass, self._circle)) is None:
                 return []
-            services = await handle.get_on_demand_services(circle)
+            services = await handle.get_on_demand_services(circle, pickup=True)
         return labelled_options(service_route_labels(services))
 
     async def async_step_routes(

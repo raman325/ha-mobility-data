@@ -38,9 +38,10 @@ def async_setup_binary_sensors(
 
 
 class GtfsAvailableNowBinarySensor(GtfsOnDemandEntity, BinarySensorEntity):
-    """Whether a window of on-demand service is open.
+    """Whether a window of on-demand service picking up is open.
 
-    Windows are read again as one opens or closes.
+    Only windows a rider can be picked up in are read, again as one opens
+    or closes.
     """
 
     @property

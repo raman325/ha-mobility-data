@@ -980,7 +980,12 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     async def _async_on_demand(
         self, services: Sequence[ConfigSubentry]
     ) -> dict[str, OnDemandRead]:
-        """Read the next windows of each on-demand service, in its circle now."""
+        """Read the next windows of each on-demand service, in its circle now.
+
+        Only windows a rider can be picked up in: the library leaves out the
+        others before taking the first ``WINDOWS``, so a drop-off-only
+        window sorting first doesn't hide a later pickup.
+        """
         reads: dict[str, OnDemandRead] = {}
         for service in services:
             circle = subentry_circle(self.hass, service)
@@ -989,6 +994,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
                     circle,
                     limit=WINDOWS,
                     route_ids=board_filter(service.data[CONF_ROUTE_IDS]),
+                    pickup=True,
                 )
                 if circle is not None
                 else []

@@ -3,9 +3,18 @@
 import json
 from types import MappingProxyType
 
-from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    get_fixture_path,
+    get_schema_suggested_value,
+)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.config_entries import SOURCE_USER, ConfigSubentry
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigSubentry,
+    ConfigSubentryDataWithId,
+)
 from homeassistant.const import (
     CONF_ENTITY_ID,
     CONF_LATITUDE,
@@ -21,15 +30,28 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gtfs.const import (
     CONF_ROUTE_IDS,
     SUBENTRY_TYPE_ON_DEMAND,
 )
 
-from . import HOSPITAL, MAIN_ST, add_subentry, set_zone
+from . import (
+    HOSPITAL,
+    MAIN_ST,
+    STATIC_URL,
+    add_subentry,
+    gtfs_zip,
+    serve_schedule,
+    set_zone,
+    setup_feed,
+    url_feed,
+)
 
-# Both on-demand routes serve the town around Main St.
-ROUTES = [("DEV", "1 Deviated Line"), ("ZONE", "Dial-a-Ride")]
+# Only the deviated route picks up in the town around Main St: Dial-a-Ride
+# only drops off there. Both pick up at the hospital.
+TOWN_ROUTES = [("DEV", "1 Deviated Line")]
+HOSPITAL_ROUTES = [("DEV", "1 Deviated Line"), ("ZONE", "Dial-a-Ride")]
 
 
 def _options(result: dict) -> list[tuple[str, str]]:
@@ -52,7 +74,11 @@ async def _start(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict
 async def test_add_on_demand_on_the_map(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test on-demand service in a named map circle, narrowed to a route."""
+    """Test on-demand service in a named map circle, narrowed to a route.
+
+    Only routes picking up in it are offered: not Dial-a-Ride, which only
+    drops off there.
+    """
     result = await _start(hass, init_url_entry, "location")
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == {
         CONF_LATITUDE: 40.7,
@@ -67,7 +93,7 @@ async def test_add_on_demand_on_the_map(
         },
     )
     assert result["step_id"] == "routes"
-    assert _options(result) == ROUTES
+    assert _options(result) == TOWN_ROUTES
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ROUTE_IDS: ["DEV"]}
@@ -109,8 +135,8 @@ async def test_add_on_demand_following_a_tracker(
         "person.alex",
         STATE_NOT_HOME,
         {
-            EntityStateAttribute.LATITUDE: MAIN_ST[0],
-            EntityStateAttribute.LONGITUDE: MAIN_ST[1],
+            EntityStateAttribute.LATITUDE: HOSPITAL[0],
+            EntityStateAttribute.LONGITUDE: HOSPITAL[1],
         },
     )
     result = await _start(hass, init_url_entry, "tracker")
@@ -118,7 +144,7 @@ async def test_add_on_demand_following_a_tracker(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}
     )
-    assert _options(result) == ROUTES
+    assert _options(result) == HOSPITAL_ROUTES
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ROUTE_IDS: ["ZONE"]}
     )
@@ -167,6 +193,47 @@ async def test_no_on_demand_in_zone(
     assert result["errors"] == {"base": "no_on_demand_in_zone"}
 
 
+async def test_no_pickup_in_zone(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test service that only drops off in a circle is no service there.
+
+    Here the deviated route doesn't pick up in town either: adding service
+    around Main St asks again, and a zone there with no route stored has
+    nothing to pick.
+    """
+    stop_times = (
+        get_fixture_path("gtfs/flex/stop_times.txt", DOMAIN)
+        .read_text()
+        .replace(
+            "DEV1,,,,TOWN,,08:05:00,08:25:00,2,2,2,",
+            "DEV1,,,,TOWN,,08:05:00,08:25:00,2,1,2,",
+        )
+    )
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stop_times.txt": stop_times}))
+    set_zone(hass, "zone.town", MAIN_ST, 500)
+    entry = url_feed(
+        ConfigSubentryDataWithId(
+            data={CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []},
+            subentry_id="town",
+            subentry_type=SUBENTRY_TYPE_ON_DEMAND,
+            title="town",
+            unique_id='["zone.town",[]]',
+        )
+    )
+    await setup_feed(hass, entry)
+    result = await _start(hass, entry, "zone")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ZONE: "zone.town"}
+    )
+    assert result["step_id"] == "zone"
+    assert result["errors"] == {"base": "no_on_demand_in_zone"}
+
+    result = await entry.start_subentry_reconfigure_flow(hass, "town")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_on_demand_in_zone"
+
+
 async def test_on_demand_already_configured(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
@@ -189,7 +256,7 @@ async def test_reconfigure_on_demand(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
     """Test reconfiguring asks for the routes again, as they are."""
-    set_zone(hass, "zone.town", MAIN_ST, 500)
+    set_zone(hass, "zone.town", HOSPITAL, 500)
     await add_subentry(
         hass,
         init_url_entry,
@@ -201,7 +268,7 @@ async def test_reconfigure_on_demand(
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
     assert result["step_id"] == "routes"
-    assert _options(result) == ROUTES
+    assert _options(result) == HOSPITAL_ROUTES
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_ROUTE_IDS) == [
         "DEV"
     ]
