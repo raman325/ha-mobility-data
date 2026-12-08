@@ -162,22 +162,27 @@ Assistant doesn't rename entity IDs when the title changes.
 On a transit feed's page, **Add stop** shows the next departures from a
 station. Find the station in a zone or in a circle on the map (it starts at
 your home with a 1 km radius), then pick it. A station with several
-platforms is one choice, and its board shows every platform. You can then
-narrow the board to some routes, and to some headsigns (where the vehicle
-is going); leave either empty for all. **Change routes and headsigns**
-narrows it differently later.
+platforms is one choice, and its board shows every platform, also those
+outside the circle. You can then narrow the board to some routes, and to
+some headsigns (where the vehicle is going, as shown at the station);
+leave either empty for all. **Change routes and headsigns** narrows it
+differently later; while no route serves the station in the current
+schedule, there is nothing to pick from, and the board keeps its choice.
 
 Each stop gets these entities:
 
 - Next departure, second departure and third departure (the last two are
-  disabled at first): when it leaves, as predicted when realtime predicts
-  it, else as scheduled. Attributes: `route_id`, `route_name`, `headsign`,
-  `scheduled_departure`, `predicted_departure`, `delay_seconds`, `realtime`,
-  `canceled` (a run realtime cancelled stays on the board, at its
-  scheduled time), `trip_id`, `service_date` (the schedule's day the run
-  belongs to: past midnight, a run often belongs to the day before; unknown
-  for a run realtime adds without a day) and `alerts` (the headers of the
-  alerts in effect when it leaves). When realtime places the vehicle:
+  disabled at first): when it leaves. That is the predicted departure when
+  realtime predicts one, else the later of the scheduled departure and the
+  predicted arrival (a vehicle arriving late can't leave on time).
+  Attributes: `route_id`, `route_name`, `headsign` (the one shown where
+  you board, which can differ from the run's), `scheduled_departure`,
+  `predicted_departure`, `delay_seconds`, `realtime`, `canceled` (a run
+  realtime cancelled stays on the board, at its scheduled time), `trip_id`,
+  `service_date` (the schedule's day the run belongs to: past midnight, a
+  run often belongs to the day before; unknown for a run realtime adds
+  without a day) and `alerts` (the headers of the alerts in effect when it
+  leaves). When realtime places the vehicle:
   `vehicle_latitude`, `vehicle_longitude`, `occupancy_status` and
   `current_status`. Unknown when there are fewer departures.
 - Service alerts, when the feed publishes service alerts: how many alerts
@@ -199,10 +204,11 @@ night, over a weekend or past a holiday.
 
 **Add trip** shows the next departures from one station to another. Find
 and pick the origin station, then the destination station, each in a zone
-or on the map. Only runs you can board at the origin and leave at the
-destination are shown; between stations with several platforms, a
-boarding reaching several destination platforms is one departure, at its
-earliest arrival.
+or on the map; the origin isn't offered as the destination, and each end
+gets every platform of its station. Only runs you can board at the origin
+and leave at the destination are shown; between stations with several
+platforms, a boarding reaching several destination platforms is one
+departure, at its earliest arrival.
 
 Each trip gets the same entities as a stop. Its departure sensors also have
 `scheduled_arrival` and `predicted_arrival` at the destination, and
@@ -217,10 +223,12 @@ it and add another.
 **Add on-demand service** shows when on-demand service (GTFS-Flex: dial-a-
 ride, or a route that leaves its path on request) picks up or drops off in
 a circle. Choose a zone, a person or device tracker and a radius, or a spot
-on the map and a radius, as for an area; you can then narrow it to some
-routes. **Change routes** narrows it differently later. A tracker is
-accepted even when no service is near it now, since it may move where
-service is.
+on the map, a radius and a name, as for an area; you can then narrow it to
+some routes. A tracker is accepted even when no service is near it now,
+since it may move where service is. **Change routes** narrows it
+differently later. It offers the routes there now and the ones already
+picked, so a tracker away from service, or a zone that moved, keeps its
+choice; it can't be used while the zone or tracker can't be placed.
 
 Each one gets:
 
@@ -230,7 +238,10 @@ Each one gets:
   pick up or drop off there, `phone_agency` or `coordinate_with_driver`),
   and, for each of pickup and drop-off that must be booked:
   `*_booking_earliest`, `*_booking_latest`, `*_phone_number`,
-  `*_booking_url`, `*_info_url` and `*_message`.
+  `*_booking_url`, `*_info_url` and `*_message`. The message is the
+  booking rule's pickup or drop-off message when only that side must be
+  booked, and its general message when both must be (or the side has
+  none).
 - Available now, a binary sensor: on while service is running.
 
 They follow the zone or tracker as an area does, and are unavailable while
@@ -261,8 +272,9 @@ realtime feed can't be read, departures show the schedule until it can,
 and the log says once when it stops working and once when it's back. If
 a catalog feed's realtime refuses its API key, or wants one the feed was
 added without, Home Assistant asks for a key. A realtime feed refusing
-requests a key can't fix (one added by its URL, or one the catalog lists
-without saying how it takes a key) raises a repair issue instead;
+requests a key can't fix (one added by its URL, one the catalog lists
+without saying how it takes a key, or one the key never reaches because
+it sends the request on to another server) raises a repair issue instead;
 departures show the schedule meanwhile, or are unavailable while a
 realtime URL refuses the user name and password in it, and the issue goes
 once the feed answers again.
@@ -277,8 +289,9 @@ version once a day and rebuilt only when it changed; removing the feed
 deletes it. If a schedule can't be downloaded, or the daily check fails,
 the integration tries again in 15 minutes. When trying again soon can't
 help (the catalog no longer lists the feed or a copy of its schedule, it
-now lists the feed's ID as a bike or scooter system, or the schedule's
-download is refused), a repair issue says why, and the feed is tried once
+now lists the feed's ID as a bike or scooter system, the schedule's
+download is refused, or the schedule can't be read until the producer
+publishes a new one), a repair issue says why, and the feed is tried once
 a day instead. A feed already open keeps its schedule meanwhile. The issue
 goes once the schedule opens or updates again.
 
