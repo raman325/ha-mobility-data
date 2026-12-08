@@ -286,7 +286,8 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     step ends in :meth:`async_circle_placed` with the circle's title, data
     and unique ID, where the handler adds or updates the subentry, or goes
     on to its next step. A handler that can't use a zone or map circle
-    raises :class:`CircleRejected` there, and the step asks again. A
+    raises :class:`CircleRejected` there, and the step asks again; one
+    adding fields to the tracker step checks them in ``_tracker_errors``. A
     handler with steps of its own ids calls ``_async_step_zone`` and
     ``_async_step_location`` with them.
     """
@@ -363,6 +364,14 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         """Return what a new tracker circle starts with: the default radius."""
         return {CONF_RADIUS: self.default_radius}
 
+    def _tracker_errors(self, user_input: Mapping[str, Any]) -> dict[str, str]:
+        """Return the errors of the fields a handler adds to the tracker step.
+
+        Shown with the step's own errors, from the same submit. None by
+        default.
+        """
+        return {}
+
     async def async_step_change_tracker(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -382,6 +391,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             radius: float = user_input[CONF_RADIUS]
             if not radius_is_valid(radius):
                 errors[CONF_RADIUS] = "invalid_radius"
+            errors.update(self._tracker_errors(user_input))
             entity_id: str = user_input[CONF_ENTITY_ID]
             # The selector checks the id's form, not that the entity exists. A
             # tracker without a position now is accepted: it may get one later.
@@ -390,16 +400,13 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             elif not errors:
                 # The tracker, its radius and the handler's own fields.
                 data = {**user_input, CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
-                try:
-                    return await self.async_circle_placed(
-                        self.tracker_title.format(
-                            name=state.name, radius=round(radius)
-                        ),
-                        data,
-                        tracker_unique_id(data),
-                    )
-                except CircleRejected as err:
-                    errors[err.field] = err.error
+                # A tracker circle is never rejected: it moves. Its fields
+                # were checked above, each refused with its own error.
+                return await self.async_circle_placed(
+                    self.tracker_title.format(name=state.name, radius=round(radius)),
+                    data,
+                    tracker_unique_id(data),
+                )
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(

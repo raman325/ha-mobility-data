@@ -147,6 +147,27 @@ async def test_add_nearby_with_a_fractional_cap(
     assert result["errors"] == {CONF_MAX_STATIONS: "invalid_station_cap"}
 
 
+async def test_add_nearby_errors_together(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a fractional cap is refused in the same submit as the other fields."""
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_ENTITY_ID: "person.gone",
+            CONF_RADIUS: float("nan"),
+            CONF_MAX_STATIONS: 2.5,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        CONF_ENTITY_ID: "entity_not_found",
+        CONF_RADIUS: "invalid_radius",
+        CONF_MAX_STATIONS: "invalid_station_cap",
+    }
+
+
 @pytest.mark.parametrize(("radius", "cap"), [(0, 5), (100001, 5), (500, 0), (500, 21)])
 async def test_add_nearby_out_of_range(
     hass: HomeAssistant, init_url_entry: MockConfigEntry, radius: float, cap: float
@@ -258,6 +279,19 @@ async def test_reconfigure_nearby_errors(
         {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_MAX_STATIONS: 1.5},
     )
     assert result["errors"] == {CONF_MAX_STATIONS: "invalid_station_cap"}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_ENTITY_ID: "person.gone",
+            CONF_RADIUS: float("nan"),
+            CONF_MAX_STATIONS: 1.5,
+        },
+    )
+    assert result["errors"] == {
+        CONF_ENTITY_ID: "entity_not_found",
+        CONF_RADIUS: "invalid_radius",
+        CONF_MAX_STATIONS: "invalid_station_cap",
+    }
 
 
 async def test_reconfigure_nearby_onto_another_board(

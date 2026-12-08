@@ -630,21 +630,28 @@ class NearbySubentryFlowHandler(GtfsCircleFlow):
         """Return what a new board starts with: 500 m and 5 stations."""
         return {**super()._new_tracker(), CONF_MAX_STATIONS: DEFAULT_MAX_STATIONS}
 
+    def _tracker_errors(self, user_input: Mapping[str, Any]) -> dict[str, str]:
+        """Refuse a cap that isn't a whole number.
+
+        The number selector checks only the cap's range, which a fraction
+        or NaN passes.
+        """
+        if not float(user_input[CONF_MAX_STATIONS]).is_integer():
+            return {CONF_MAX_STATIONS: "invalid_station_cap"}
+        return {}
+
     async def async_circle_placed(
         self, title: str, data: dict[str, Any], unique_id: str
     ) -> SubentryFlowResult:
         """Add the board, or update the one being reconfigured.
 
-        The number selector checks only the cap's range, so a fraction (or
-        NaN) is refused here. Its unique ID is the tracker's and rounded
-        radius's, plus the cap; moving onto another board's aborts as
-        already_configured.
+        Its cap is a whole number (see :meth:`_tracker_errors`). Its unique
+        ID is the tracker's and rounded radius's, plus the cap; moving onto
+        another board's aborts as already_configured.
         """
-        cap: float = data[CONF_MAX_STATIONS]
-        if not float(cap).is_integer():
-            raise CircleRejected("invalid_station_cap", CONF_MAX_STATIONS)
-        data = {**data, CONF_MAX_STATIONS: int(cap)}
-        unique_id = f"{unique_id},{int(cap)}"
+        cap = int(data[CONF_MAX_STATIONS])
+        data = {**data, CONF_MAX_STATIONS: cap}
+        unique_id = f"{unique_id},{cap}"
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_and_abort(
                 self._get_entry(),
