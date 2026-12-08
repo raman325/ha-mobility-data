@@ -8,7 +8,6 @@ import sqlite3
 from typing import Any
 
 from aiomobilitydatabase.feeds import OnDemandService, StationGroup, TransitFeedHandle
-from aiomobilitydatabase.feeds.transit import group_stations
 import probatio
 
 from homeassistant.config_entries import (
@@ -55,6 +54,7 @@ from .const import (
     MAX_STATIONS,
 )
 from .coordinator import GtfsConfigEntry
+from .stations import whole_stations
 
 
 def unique_id_of(*parts: Iterable[str]) -> str:
@@ -97,22 +97,13 @@ def stations_in(
     """Return the stations in a placed circle, or reject a circle without any.
 
     A station is listed when one of its boarding stops is in the circle, and
-    comes with all of them: the library groups only the stops inside.
+    comes with all of them (see :func:`whole_stations`).
     """
     if (circle := data_circle(hass, data)) is None or not (
         inside := handle.stations_in(circle)
     ):
         raise CircleRejected("no_stops_in_zone")
-    # Grouped by the library's own rule, over the schedule's stops of these
-    # stations only: a station's id is its stops' parent, or a lone stop's.
-    ids = {station.id for station in inside}
-    members = [
-        stop for stop in handle.stops if stop.id in ids or stop.parent_station in ids
-    ]
-    whole = {
-        station.id: station for station in group_stations(members, handle.stops_by_id)
-    }
-    return {station.id: whole[station.id] for station in inside}
+    return whole_stations(handle, inside)
 
 
 def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:

@@ -25,6 +25,7 @@ from aiomobilitydatabase.feeds import (
     SourceAuthenticationError,
     StaticDataInterruptedError,
     StaticDataUnavailableError,
+    StationGroup,
     StopArrival,
     TransitFeedHandle,
     TripQuery,
@@ -61,6 +62,7 @@ from .const import (
     CONF_DESTINATION_STOP_IDS,
     CONF_FEED_ID,
     CONF_HEADSIGNS,
+    CONF_MAX_STATIONS,
     CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STOP_IDS,
@@ -69,6 +71,7 @@ from .const import (
     SCHEDULE_INTERVAL,
     STATIC_RETRY_INTERVAL,
     STATIC_UPDATE_INTERVAL,
+    SUBENTRY_TYPE_NEARBY,
     SUBENTRY_TYPE_ON_DEMAND,
     SUBENTRY_TYPE_STOP,
     SUBENTRY_TYPE_TRIP,
@@ -80,6 +83,7 @@ from .repairs import (
     async_set_realtime_auth_issue,
     async_set_stop_missing_issue,
 )
+from .stations import whole_stations
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -236,6 +240,65 @@ class OnDemandRead:
 
 
 @dataclass(frozen=True, kw_only=True)
+class KeptStation:
+    """A station a nearby board keeps: all its boarding stops, and how far it is.
+
+    ``distance_m`` is the library's: from the tracker to the station's
+    nearest boarding stop inside the board's circle, in meters.
+    """
+
+    station: StationGroup
+    distance_m: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class NearbyRead:
+    """The stations a nearby board keeps around its tracker, nearest first.
+
+    No circle when the tracker has no position; no stations when none is in
+    range of it.
+    """
+
+    circle: Circle | None
+    stations: Sequence[KeptStation]
+
+    @property
+    def station_ids(self) -> frozenset[str]:
+        """Return the ids of the stations kept."""
+        return frozenset(kept.station.id for kept in self.stations)
+
+    @property
+    def stop_ids(self) -> tuple[str, ...]:
+        """Return every boarding stop of the stations kept, nearest station first."""
+        return tuple(
+            stop_id for kept in self.stations for stop_id in kept.station.stop_ids
+        )
+
+
+def nearby_read(
+    hass: HomeAssistant, handle: TransitFeedHandle, board: ConfigSubentry
+) -> NearbyRead:
+    """Return the stations near a nearby board's tracker now.
+
+    Those with a boarding stop in the board's circle, nearest first (ties by
+    station id), as many as the board keeps; each with all its boarding
+    stops, as a stop board has. Read from the schedule in memory: nothing is
+    fetched.
+    """
+    if (circle := subentry_circle(hass, board)) is None:
+        return NearbyRead(circle=None, stations=())
+    near = handle.stations_near(circle, limit=board.data[CONF_MAX_STATIONS])
+    whole = whole_stations(handle, [nearby.station for nearby in near])
+    return NearbyRead(
+        circle=circle,
+        stations=tuple(
+            KeptStation(station=whole[nearby.station.id], distance_m=nearby.distance_m)
+            for nearby in near
+        ),
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
 class GtfsRealtimeData:
     """One poll of a feed, by subentry ID.
 
@@ -347,6 +410,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self._poll: asyncio.Task[GtfsRealtimeData] | None = None
         # The realtime layers whose last fetch failed, as last logged.
         self._down: set[EntityType] = set()
+        # The stations each nearby board keeps now, by subentry ID: kept at
+        # each poll, and again whenever a board's tracker moves.
+        self.nearby: dict[str, NearbyRead] = {}
 
     @callback
     def async_when_ready(self, action: CALLBACK_TYPE) -> None:
@@ -378,22 +444,28 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     @callback
     def _async_follow_circles(self) -> None:
-        """Follow the zones and trackers that move on-demand service's circles.
+        """Follow the zones and trackers that move circles.
 
-        A tracker that lists only the zones it's in is placed at one of them,
-        so a tracker circle also follows every zone.
+        On-demand service's circles, and nearby boards' trackers. A tracker
+        that lists only the zones it's in is placed at one of them, so a
+        tracker circle also follows every zone.
         """
-        services = subentries_of_type(self.config_entry, SUBENTRY_TYPE_ON_DEMAND)
+        followers = [
+            *subentries_of_type(self.config_entry, SUBENTRY_TYPE_ON_DEMAND),
+            *subentries_of_type(self.config_entry, SUBENTRY_TYPE_NEARBY),
+        ]
         followed = {
             entity_id
-            for service in services
-            if (entity_id := followed_entity_id(service)) is not None
+            for follower in followers
+            if (entity_id := followed_entity_id(follower)) is not None
         }
         if not followed:
             return
         domains = (
             {ZONE_DOMAIN}
-            if any(circle_kind(service) is CircleKind.TRACKER for service in services)
+            if any(
+                circle_kind(follower) is CircleKind.TRACKER for follower in followers
+            )
             else set()
         )
         tracked = async_track_state_change_filtered(
@@ -405,23 +477,49 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     @callback
     def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
-        """Read on-demand service again when one of its circles moved.
+        """Read again when on-demand service's circle or a board's stations moved.
 
         Other changes (who is in a zone, a tracker's battery, a zone the
-        tracker isn't placed in) don't move a circle. Without a poll that
-        worked, any change is a reason to try again.
+        tracker isn't placed in) don't move a circle. A nearby board whose
+        tracker moved keeps the stations near it now; it asks for a poll
+        only when they are other stations, and one poll serves every board.
+        Without a poll that worked, any change is a reason to try again.
         """
         data = self.data_or_none
-        if data is None or any(
-            subentry_circle(self.hass, service) != data.on_demand[subentry_id].circle
-            for subentry_id, service in self.config_entry.subentries.items()
-            if subentry_id in data.on_demand
+        moved = [
+            self._async_keep_stations(board)
+            for board in subentries_of_type(self.config_entry, SUBENTRY_TYPE_NEARBY)
+        ]
+        if (
+            data is None
+            or any(moved)
+            or any(
+                subentry_circle(self.hass, service)
+                != data.on_demand[subentry_id].circle
+                for subentry_id, service in self.config_entry.subentries.items()
+                if subentry_id in data.on_demand
+            )
         ):
             self.config_entry.async_create_background_task(
                 self.hass,
                 self.async_request_refresh(),
-                f"{DOMAIN} read on-demand service {self.config_entry.title}",
+                f"{DOMAIN} poll after a move {self.config_entry.title}",
             )
+
+    @callback
+    def _async_keep_stations(self, board: ConfigSubentry) -> bool:
+        """Keep the stations near a board's tracker now, if it moved.
+
+        Return whether they are other stations than those kept so far: the
+        same ones nearer or farther, in any order, need no new departures.
+        """
+        kept = self.nearby[board.subentry_id]
+        if subentry_circle(self.hass, board) == kept.circle:
+            return False
+        read = self.nearby[board.subentry_id] = nearby_read(
+            self.hass, self.handle, board
+        )
+        return read.station_ids != kept.station_ids
 
     async def _async_start(self) -> None:
         """Poll the first time, then add the entities."""
@@ -542,6 +640,13 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """
         self.update_interval = self._interval
         subentries = list(self.config_entry.subentries.values())
+        # Kept again each poll, for a schedule that changed; a move while the
+        # poll runs keeps them again, from this copy.
+        nearby = {
+            board.subentry_id: nearby_read(self.hass, self.handle, board)
+            for board in of_type(subentries, SUBENTRY_TYPE_NEARBY)
+        }
+        self.nearby = dict(nearby)
         boards = of_type(subentries, SUBENTRY_TYPE_STOP)
         trips = of_type(subentries, SUBENTRY_TYPE_TRIP)
         departures = await self._async_departures(boards)
