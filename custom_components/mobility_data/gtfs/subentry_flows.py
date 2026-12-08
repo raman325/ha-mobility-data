@@ -527,16 +527,12 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         """Optionally narrow the service to some of its routes."""
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_ROUTE_IDS, []))
-        offered = {option["value"] for option in self._routes}
+        # A reconfigure offers every stored route; adding stores none yet.
         return self.async_show_form(
             step_id="routes",
             data_schema=self.add_suggested_values_to_schema(
                 choices_schema(CONF_ROUTE_IDS, self._routes),
-                {
-                    CONF_ROUTE_IDS: [
-                        route_id for route_id in self._route_ids if route_id in offered
-                    ]
-                },
+                {CONF_ROUTE_IDS: self._route_ids},
             ),
         )
 
