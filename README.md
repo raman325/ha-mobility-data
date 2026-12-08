@@ -24,8 +24,9 @@ GBFS)** and choose one of:
   your home with a 5 km radius). The
   [Mobility Database](https://mobilitydatabase.org) catalog gives each
   system's coverage as a bounding box (a latitude and longitude rectangle),
-  and the integration lists the systems whose box overlaps or lies within
-  the box around your circle.
+  and the integration lists the systems whose box reaches into your circle,
+  nearest first: those covering the circle's center, then the others by
+  how far their box is from it.
   Systems that need credentials, ones the catalog marks as replaced by
   another entry, and ones you already added, aren't listed; when one
   provider runs several systems nearby, each is shown with its catalog ID.
@@ -41,19 +42,38 @@ GBFS)** and choose one of:
   adding a system this way.
 - **Enter a transit feed's GTFS URLs**: the schedule (a zip file) and,
   optionally, its GTFS Realtime trip updates, vehicle positions and service
-  alerts. Use this for a feed that isn't in the catalog. Realtime feeds
-  that need an API key can't be added this way.
+  alerts. Use this for a feed that isn't in the catalog. A user name and
+  password in a URL (`https://user:password@host/…`) are sent, as HTTP
+  Basic authentication, with the requests for that URL, and through a
+  redirect only while it stays at the URL's address (scheme, host and
+  port). They are kept out of the entry's ID and title. Realtime feeds
+  that need an API key can't be added this way. While the feed is added,
+  the schedule is downloaded and each realtime URL is fetched once. If a
+  URL refuses the user name and password in it, nothing is added: you're
+  taken back to the form with that field marked. The check stops at the
+  first realtime URL refusing them, so when several would, only that one is
+  marked (in every field you gave it). A realtime URL refusing a request
+  that didn't carry your user name and password, or failing otherwise,
+  doesn't stop the feed: it is skipped until it works, and a refusal is
+  logged as a warning.
 
 A system can be added if it lists docking stations or free-floating
-vehicles. A seasonal system with no stations right now is fine. Systems
-that refuse access (HTTP 401 or 403) can't be added, because the
-integration doesn't support credentials for them.
+vehicles. A seasonal system with no stations right now is fine. A system
+that refuses access (HTTP 401 or 403) can be added only if it takes a user
+name and password (HTTP Basic authentication): add it by its URL with them
+in it, as `https://user:password@host/…`. They are sent to each of the
+system's files at that URL's address (scheme, host and port), through a
+redirect too while it stays there, and never to another address: a system
+whose files elsewhere refuse access can't be added. They are kept out of
+the entry's ID and title.
 
 The search lists transit feeds too, under **Transit schedules (GTFS)**.
 Feeds the catalog gives a status other than active (inactive, deprecated,
 development or future), feeds it marks as replaced by another entry, feeds
-it gives no download URL for, feeds whose schedule needs credentials, and
-ones you already added aren't listed; a feed with no status is listed. A
+it keeps no copy of the latest schedule for, or one at a URL that can't be
+fetched (a catalog feed's schedule is downloaded from that copy, not from
+the producer), and ones you already
+added aren't listed; a feed with no status is listed. A
 feed whose bounding box is more than 200 km corner to corner is marked
 "(large region)". Transit picks are offered under **Discovered** without a
 check. When you add one whose realtime feeds need an API key, you're asked
@@ -126,8 +146,11 @@ Assistant doesn't rename entity IDs when the title changes.
 
 ### What is counted
 
-- Only vehicles reported as not reserved and not disabled. A vehicle whose
-  status the feed leaves out isn't counted.
+- Only vehicles reported as not reserved and not disabled, and not past
+  the time the feed says they're available until. A vehicle whose status
+  the feed leaves out, or whose end of availability can't be read, isn't
+  counted. Counts are taken at each poll, so a vehicle whose availability
+  ends between two polls is counted until the next one.
 - Vehicles parked at a station aren't counted in areas. The station's
   sensors count them.
 - There are no per-vehicle entities: GBFS rotates vehicle IDs after each

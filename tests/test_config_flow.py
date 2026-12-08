@@ -1,5 +1,6 @@
 """Tests for finding feeds in the catalog."""
 
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -134,6 +135,25 @@ async def test_search_lists_systems_inside_the_circle(hass: HomeAssistant) -> No
 
 
 @pytest.mark.usefixtures("mock_catalog")
+async def test_search_lists_nearest_first(hass: HomeAssistant) -> None:
+    """Test systems are listed nearest first, those covering the center by id.
+
+    The center is inside the coverage of most systems, 2.5 km east of the
+    scooters'.
+    """
+    result = await _search(hass, {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -73.92})
+    _assert_feeds(result)
+    assert _gbfs_options(result) == [
+        ("gbfs-broken", "Broken Bikes"),
+        ("gbfs-example", "Example Bikes"),
+        ("gbfs-mirror", "Example Bikes Mirror"),
+        ("gbfs-unnamed", "gbfs-unnamed"),
+        ("gbfs-scooters", "Example Scooters (gbfs-scooters)"),
+        ("gbfs-scooters-mixed", "Example Scooters (gbfs-scooters-mixed)"),
+    ]
+
+
+@pytest.mark.usefixtures("mock_catalog")
 async def test_search_default_radius(hass: HomeAssistant) -> None:
     """Test a circle without a radius gets the default 5 km one.
 
@@ -178,23 +198,50 @@ async def test_search_leaves_out_configured_systems(hass: HomeAssistant) -> None
     ]
 
 
-async def test_search_reads_the_catalog_once_per_flow(
+@pytest.mark.usefixtures("mock_catalog")
+async def test_search_leaves_out_systems_configured_with_credentials(
+    hass: HomeAssistant,
+) -> None:
+    """Test a system added by its URL with credentials isn't offered again."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="example_bikes",
+        data={
+            CONF_FEED_TYPE: FeedType.GBFS,
+            CONF_URL: V3_URL.replace("https://", "https://user:secret@"),
+        },
+    ).add_to_hass(hass)
+    result = await _search(hass)
+    assert ("gbfs-example", "Example Bikes") not in _gbfs_options(result)
+
+
+async def test_search_again_revalidates_the_kept_export(
     hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
-    """Test a second search in the flow reuses the export."""
+    """Test a second search in the flow asks whether the kept export changed.
+
+    Each search releases the parsed export; the copy kept in the cache
+    directory is revalidated instead of downloaded again.
+    """
     result = await _search(hass, NOWHERE)
     assert result["errors"] == {"base": "no_feeds"}
     _assert_feeds(await _search_again(hass, result))
-    assert mock_catalog.call_count == 1
+    assert [headers for *_, headers in mock_catalog.mock_calls] == [
+        None,
+        {"If-None-Match": '"v1"'},
+    ]
 
 
-async def test_search_new_flow_reads_the_catalog_again(
+async def test_search_new_flow_revalidates_the_kept_export(
     hass: HomeAssistant, mock_catalog: AiohttpClientMocker
 ) -> None:
-    """Test a new flow downloads the export again: the catalog goes with a flow."""
+    """Test a new flow's search revalidates the export the last one kept."""
     _assert_feeds(await _search(hass))
     _assert_feeds(await _search(hass))
-    assert mock_catalog.call_count == 2
+    assert [headers for *_, headers in mock_catalog.mock_calls] == [
+        None,
+        {"If-None-Match": '"v1"'},
+    ]
 
 
 @pytest.mark.usefixtures("mock_catalog")
@@ -217,6 +264,7 @@ async def test_search_finds_nothing(hass: HomeAssistant) -> None:
     [
         pytest.param({"exc": ClientError()}, "cannot_connect", id="unreachable"),
         pytest.param({"text": "not an export"}, "catalog_unreadable", id="unreadable"),
+        pytest.param({"status": HTTPStatus.FORBIDDEN}, "cannot_connect", id="refused"),
     ],
 )
 async def test_search_catalog_errors(
@@ -242,8 +290,10 @@ async def test_search_unexpected_error(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test an unexpected error is reported and logged, and the flow recovers."""
+    # The library turns any failure of the export into its own errors, so
+    # the unexpected one comes from the search itself.
     with patch(
-        "aiomobilitydatabase.feeds.PublicCatalog.get_gbfs_feeds",
+        "custom_components.mobility_data.config_flow.async_find_gbfs_feeds",
         side_effect=RuntimeError,
     ):
         result = await _search(hass)
@@ -353,6 +403,28 @@ async def test_feeds_skip_picks_that_cannot_be_added(
         "skipped": "- Broken Bikes: Failed to connect",
     }
     assert _discovery_flows(hass) == ["Example Bikes"]
+
+
+async def test_feeds_skip_says_why_a_url_cannot_be_fetched(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a pick whose URL no request can be made to is named with the reason."""
+    header = load_fixture("feeds_v2.csv", DOMAIN).splitlines()[0]
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=(
+            f"{header}\n"
+            "gbfs-bad,gbfs,,US,New York,New York,Bad Bikes,,,,,,"
+            "http://[::1/gbfs.json,0,,,,,"
+            "40.6,40.8,-74.1,-73.9,2026-11-29 02:49:12+00:00,active,,,\n"
+        ),
+    )
+    result = await _pick(hass, "gbfs-bad")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "nothing_added"
+    assert result["description_placeholders"] == {
+        "skipped": "- Bad Bikes: The URL can't be fetched: the URL doesn't parse."
+    }
 
 
 @pytest.mark.usefixtures("mock_catalog")

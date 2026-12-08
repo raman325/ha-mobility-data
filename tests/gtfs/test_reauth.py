@@ -250,3 +250,26 @@ async def test_entry_removed_after_the_reauth_build(
     assert not hass.config_entries.flow.async_progress()
     # An index dropped without being closed warns of its open database.
     assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+async def test_reauth_refused_schedule_is_a_failed_build(
+    hass: HomeAssistant,
+    catalog_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a refused schedule, which the key doesn't go to, says why.
+
+    It isn't shown as a refused key.
+    """
+    serve_catalog(aioclient_mock)
+    aioclient_mock.head(LATEST_URL, status=HTTPStatus.FORBIDDEN)
+    aioclient_mock.get(LATEST_URL, status=HTTPStatus.FORBIDDEN)
+    catalog_entry.add_to_hass(hass)
+    result = await catalog_entry.start_reauth_flow(hass)
+    result = await _submit(hass, result, "new")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_api_key"
+    assert result["errors"] == {"base": "download_refused"}
+    assert result["description_placeholders"]["refused_url"] == LATEST_URL
+    assert result["description_placeholders"]["status"] == "403"
+    assert catalog_entry.data[CONF_API_KEY] == "old"

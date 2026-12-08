@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
 
-from aiohttp import ClientError
+from aiohttp import ClientError, encode_basic_auth
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -105,6 +105,53 @@ async def test_user_flow_strips_whitespace(hass: HomeAssistant) -> None:
     assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_sends_the_credentials_to_every_file(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a URL's credentials go, as Basic auth, to each file it is read by.
+
+    Percent-escapes are decoded, and the pair encoded in Latin-1 as the
+    library encodes a URL's. The entry keeps the URL as entered.
+    """
+    mock_feed(aioclient_mock, "v3")
+    url = V3_URL.replace("https://", "https://rider:s%40p%C3%A9ss@")
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: url}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: url}
+    assert {
+        (sent.path, headers["Authorization"])
+        for _, sent, _, headers in aioclient_mock.mock_calls
+    } == {
+        (f"/v3/{name}.json", encode_basic_auth("rider", "s@péss", "latin-1"))
+        for name in ("gbfs", "system_information", "station_information")
+    } | {("/v3/station_status.json", encode_basic_auth("rider", "s@péss", "latin-1"))}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_credentials_not_sent_to_another_origin(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a file at another origin than the URL's gets no credentials.
+
+    Its refusal says the credentials couldn't go there.
+    """
+    aioclient_mock.get(MIRROR_URL, text=load_fixture("gbfs/v3/gbfs.json", DOMAIN))
+    aioclient_mock.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED)
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MIRROR_URL.replace("https://", "https://user:secret@")},
+    )
+    assert result["errors"] == {"base": "credentials_not_sent"}
+    sent = {str(url): headers for _, url, _, headers in aioclient_mock.mock_calls}
+    assert sent[MIRROR_URL]["Authorization"] == encode_basic_auth("user", "secret")
+    assert "Authorization" not in (sent[SYSTEM_INFORMATION_URL] or {})
+
+
 @pytest.mark.usefixtures("mock_dockless_feed", "mock_setup_entry")
 async def test_user_flow_dockless(hass: HomeAssistant) -> None:
     """Test a system with only free-floating vehicles can be added."""
@@ -195,6 +242,8 @@ def _serve_empty(aioclient_mock: AiohttpClientMocker) -> None:
     )
 
 
+SYSTEM_INFORMATION_URL = f"{BASE_URL}/v3/system_information.json"
+
 URL_ERROR_CASES = [
     pytest.param(
         "http://[::1",
@@ -207,6 +256,13 @@ URL_ERROR_CASES = [
         lambda m: None,
         "invalid_url",
         id="invalid_url",
+    ),
+    pytest.param(
+        # Basic auth can't carry a colon in the user-id.
+        "https://us%3Aer:pw@gbfs.example.com/gbfs.json",
+        lambda m: None,
+        "invalid_url",
+        id="unsendable_credentials",
     ),
     pytest.param(
         V3_URL,
@@ -232,6 +288,56 @@ URL_ERROR_CASES = [
         lambda m: m.get(V3_URL, status=HTTPStatus.FORBIDDEN),
         "authentication_required",
         id="forbidden",
+    ),
+    pytest.param(
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: m.get(V3_URL, status=HTTPStatus.UNAUTHORIZED),
+        "credentials_refused",
+        id="credentials_refused",
+    ),
+    pytest.param(
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: m.get(V3_URL, status=HTTPStatus.FORBIDDEN),
+        "credentials_refused",
+        id="credentials_forbidden",
+    ),
+    pytest.param(
+        # A file gbfs.json lists, at its origin, refusing them.
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: (
+            m.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED),
+            mock_feed(m, "v3"),
+        ),
+        "credentials_refused",
+        id="credentials_refused_by_a_listed_file",
+    ),
+    pytest.param(
+        # The mirror's gbfs.json lists files at another origin, which the
+        # credentials of the mirror's URL don't go to.
+        MIRROR_URL.replace("https://", "https://user:secret@"),
+        lambda m: (
+            m.get(MIRROR_URL, text=load_fixture("gbfs/v3/gbfs.json", DOMAIN)),
+            m.get(SYSTEM_INFORMATION_URL, status=HTTPStatus.UNAUTHORIZED),
+        ),
+        "credentials_not_sent",
+        id="refused_at_another_origin",
+    ),
+    pytest.param(
+        # Nor through a redirect to another origin.
+        V3_URL.replace("https://", "https://user:secret@"),
+        lambda m: (
+            m.get(
+                V3_URL,
+                status=HTTPStatus.FOUND,
+                headers={"Location": "https://cdn.example.com/v3/gbfs.json"},
+            ),
+            m.get(
+                "https://cdn.example.com/v3/gbfs.json",
+                status=HTTPStatus.UNAUTHORIZED,
+            ),
+        ),
+        "credentials_not_sent",
+        id="redirected_to_another_origin",
     ),
     pytest.param(
         V2_URL,
@@ -281,6 +387,32 @@ async def test_user_flow_errors(
         result["flow_id"], {CONF_URL: V3_URL}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+INVALID_URL_CASES = [
+    pytest.param("http://[::1", "the URL doesn't parse", id="malformed_url"),
+    pytest.param(
+        "ftp://gbfs.example.com/gbfs.json", "unsupported URL scheme", id="ftp"
+    ),
+    pytest.param(
+        "https://us%3Aer:pw@gbfs.example.com/gbfs.json",
+        "the URL's user-id holds a colon",
+        id="unsendable_credentials",
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "problem"), INVALID_URL_CASES)
+async def test_user_flow_invalid_url_says_why(
+    hass: HomeAssistant, url: str, problem: str
+) -> None:
+    """Test a URL no request can be made to is refused with the reason."""
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: url}
+    )
+    assert result["errors"] == {"base": "invalid_url"}
+    assert result["description_placeholders"] == {"problem": problem}
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")
@@ -406,6 +538,20 @@ async def test_reconfigure_errors(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(("url", "problem"), INVALID_URL_CASES)
+async def test_reconfigure_invalid_url_says_why(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, url: str, problem: str
+) -> None:
+    """Test reconfiguring to a URL no request can be made to says why."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: url}
+    )
+    assert result["errors"] == {"base": "invalid_url"}
+    assert result["description_placeholders"] == {"problem": problem}
 
 
 @pytest.mark.usefixtures("mock_v3_feed", "mock_setup_entry")

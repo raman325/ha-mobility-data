@@ -11,6 +11,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from custom_components.mobility_data.client import failure_text
+
 from .const import STATIC_RETRY_INTERVAL, STATIC_UPDATE_INTERVAL
 from .feed import async_open_feed
 
@@ -52,8 +54,14 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         # full disk, say) fails this try like a download error, instead of
         # logging a traceback every time; the flow's build fails on the same.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
-            # The coordinator's log line names the feed (its entry title).
-            raise UpdateFailed(f"Error updating the GTFS schedule: {err}") from err
+            # A refusal (401/403) is a failed update too, never a reauth:
+            # neither the schedule's download nor the catalog export carries
+            # a catalog feed's API key (only its realtime feeds take it), and
+            # a feed added by URL has no key to replace. The coordinator's
+            # log line names the feed (its entry title).
+            raise UpdateFailed(
+                f"Error updating the GTFS schedule: {failure_text(err)}"
+            ) from err
         return handle
 
     @override

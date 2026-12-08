@@ -7,18 +7,16 @@ import re
 import sqlite3
 from typing import Any, override
 
-from aiomobilitydatabase import MobilityDatabaseError
+from aiomobilitydatabase import Circle, MobilityDatabaseError
 from aiomobilitydatabase.feeds import (
-    ArrivalsQuery,
-    Circle,
     FeedParseError,
     GbfsSystemInfo,
-    PublicCatalog,
     SourceAuthenticationError,
     SourceConnectionError,
     StaticBuildPhase,
     StaticBuildProgress,
     TransitFeedHandle,
+    feed_url_problem,
 )
 import probatio
 from yarl import URL
@@ -66,7 +64,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
-from .client import async_create_client, is_http_url
+from .client import async_create_client, url_without_credentials
 from .const import (
     CONF_FEED_TYPE,
     CONF_GBFS_FEEDS,
@@ -151,20 +149,6 @@ def _catalog_page(feed_id: str) -> str:
     return f"https://mobilitydatabase.org/feeds/gtfs/{feed_id}"
 
 
-async def _async_check_realtime(handle: TransitFeedHandle) -> None:
-    """Read each realtime feed once, raising if the producer refuses the key.
-
-    A departures query for any stop reads every layer; a realtime feed that
-    fails otherwise is skipped. A feed without stops isn't checked.
-    """
-    if stop_ids := [stop.id for stop in handle.stops[:1]]:
-        await handle.get_arrivals(
-            [ArrivalsQuery(stop_ids=stop_ids, limit=1)],
-            with_vehicles=True,
-            with_alerts=True,
-        )
-
-
 def _escape_markdown(text: str) -> str:
     """Backslash-escape the characters Markdown could read as formatting."""
     return _MARKDOWN_SPECIAL.sub(r"\\\1", text)
@@ -186,12 +170,11 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         # A StaticBuildPhase, or BUILD_CHECK.
         self._build_phase: str = StaticBuildPhase.DOWNLOAD
         self._build_fraction: float | None = None
-        self._removed = False
+        # The realtime sources whose refusal of the user's credentials ended
+        # the build; None when no realtime fetch was refused.
+        self._refused_urls: frozenset[str] | None = None
         self._gbfs_candidates: dict[str, GbfsCandidate] = {}
         self._gtfs_candidates: dict[str, GtfsCandidate] = {}
-        # The flow's own: its cache holds the parsed export (megabytes) until
-        # the catalog is dropped, so it goes with the flow.
-        self._catalog: PublicCatalog | None = None
 
     @classmethod
     @callback
@@ -230,6 +213,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Add a GTFS feed by the URLs of its schedule and realtime feeds."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
         if user_input is not None:
             # Without surrounding whitespace, which a URL can't have but an
             # http check lets through; a cleared field is left out.
@@ -241,22 +225,25 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     if (url := (user_input.get(key) or "").strip())
                 },
             }
-            errors = {
-                key: "invalid_url" for key, url in urls.items() if not is_http_url(url)
-            }
-            if not errors:
-                # Before downloading anything.
-                await self.async_set_unique_id(urls[CONF_STATIC_URL])
+            # The first URL no request can be made to, with why: the reason
+            # never holds any part of the URL. Only one is named, as the
+            # form shows one reason.
+            for key, url in urls.items():
+                if (problem := feed_url_problem(url)) is not None:
+                    errors[key] = "invalid_url"
+                    placeholders["problem"] = problem
+                    break
+            else:
+                # Before downloading anything. Credentials in the URL are kept
+                # and sent, but stay out of the ID: the same schedule with
+                # other credentials is the same feed.
+                await self.async_set_unique_id(
+                    url_without_credentials(urls[CONF_STATIC_URL])
+                )
                 self._abort_if_unique_id_configured()
                 self._gtfs_data = {CONF_FEED_TYPE: FeedType.GTFS, **urls}
                 return await self.async_step_build()
-        return self.async_show_form(
-            step_id="gtfs_urls",
-            data_schema=self.add_suggested_values_to_schema(
-                GTFS_URLS_SCHEMA, user_input
-            ),
-            errors=errors,
-        )
+        return self._async_show_gtfs_urls_form(user_input, errors, placeholders)
 
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
@@ -274,22 +261,31 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     longitude=location[CONF_LONGITUDE],
                     radius_m=location[CONF_RADIUS],
                 )
-                if self._catalog is None:
-                    self._catalog = async_create_client(self.hass).public_catalog
+                # A client of its own: closing it releases the parsed export
+                # (megabytes), and the copy it keeps in the cache directory
+                # makes the next search a revalidation, not a download.
+                client = async_create_client(self.hass)
                 try:
-                    gbfs_candidates = await async_find_gbfs_feeds(self._catalog, circle)
-                    gtfs_candidates = await async_find_gtfs_feeds(self._catalog, circle)
-                except SourceConnectionError:
+                    catalog = client.public_catalog
+                    gbfs_candidates = await async_find_gbfs_feeds(catalog, circle)
+                    gtfs_candidates = await async_find_gtfs_feeds(catalog, circle)
+                # A refused export (401/403) isn't the user's to fix: the
+                # public export takes no credentials.
+                except SourceConnectionError, SourceAuthenticationError:
                     errors["base"] = "cannot_connect"
                 except FeedParseError:
                     errors["base"] = "catalog_unreadable"
                 except Exception:
                     _LOGGER.exception("Unexpected exception searching the catalog")
                     errors["base"] = "unknown"
-                else:
+                finally:
+                    await client.close()
+                if not errors:
                     entries = self._async_current_entries(include_ignore=False)
+                    # Without credentials: a system added by its URL with
+                    # them is the one the catalog lists without.
                     configured_urls = {
-                        entry.data[CONF_URL]
+                        url_without_credentials(entry.data[CONF_URL])
                         for entry in entries
                         if entry.data.get(CONF_FEED_TYPE) == FeedType.GBFS
                     }
@@ -301,7 +297,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._gbfs_candidates = {
                         candidate.feed_id: candidate
                         for candidate in gbfs_candidates
-                        if candidate.url not in configured_urls
+                        if url_without_credentials(candidate.url) not in configured_urls
                     }
                     self._gtfs_candidates = {
                         candidate.feed_id: candidate
@@ -400,15 +396,17 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
             ).items()
         }
 
-    async def _async_check(self, candidate: GbfsCandidate) -> GbfsSystemInfo | str:
+    async def _async_check(
+        self, candidate: GbfsCandidate
+    ) -> GbfsSystemInfo | CannotAddSystem:
         """Read a picked system; why it can't be added if it can't."""
         try:
-            system = await async_read_system(self.hass, candidate.url)
+            system = await async_read_system(self.hass, candidate.url, entered=False)
         except CannotAddSystem as err:
-            return err.reason
+            return err
         except Exception:
             _LOGGER.exception("Unexpected exception reading a GBFS system")
-            return "unknown"
+            return CannotAddSystem("unknown")
         return system
 
     async def _async_discover(
@@ -420,7 +418,9 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         feed whose discovery flow started is counted; every other pick is
         named with why it isn't offered.
         """
-        checked: list[GbfsSystemInfo | str] = await gather_with_limited_concurrency(
+        checked: list[
+            GbfsSystemInfo | CannotAddSystem
+        ] = await gather_with_limited_concurrency(
             CHECK_CONCURRENCY,
             *(self._async_check(candidate) for candidate in gbfs_picks),
         )
@@ -440,8 +440,11 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         offered: dict[str, str] = {}
         for candidate, checked_system in zip(gbfs_picks, checked, strict=True):
             label = gbfs_labels[candidate.feed_id]
-            if isinstance(checked_system, str):
-                skipped.append(f"- {label}: {text(checked_system)}")
+            if isinstance(checked_system, CannotAddSystem):
+                why = text(checked_system.reason)
+                for name, value in checked_system.placeholders.items():
+                    why = why.replace(f"{{{name}}}", value)
+                skipped.append(f"- {label}: {why}")
                 continue
             if (other := offered.get(checked_system.system_id)) is not None:
                 same = text("same_system").replace("{other}", other)
@@ -610,17 +613,16 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_show_reauth_form(
-        self, errors: dict[str, str], error: str | None = None
+        self, errors: dict[str, str], why: Mapping[str, str] | None = None
     ) -> ConfigFlowResult:
-        """Show the form asking for a new API key."""
+        """Show the form asking for a new API key, with what the error names."""
         entry = self._get_reauth_entry()
         placeholders = {
             "name": entry.title,
             # The catalog's page of the feed lists its realtime feeds.
             "url": _catalog_page(entry.data[CONF_FEED_ID]),
+            **(why or {}),
         }
-        if error is not None:
-            placeholders["error"] = error
         return self.async_show_form(
             step_id="reauth_api_key",
             data_schema=API_KEY_SCHEMA,
@@ -630,19 +632,61 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_ask_api_key_again(
-        self, base: str, *, error: str | None = None
+        self, base: str, *, why: Mapping[str, str] | None = None
     ) -> ConfigFlowResult:
         """Show the API key form again, with why the build failed.
 
         Only reauth shows a failure other than a refused key, so only its form
-        takes the error's text.
+        takes what the error names.
         """
         self._build_phase = StaticBuildPhase.DOWNLOAD
         self._build_fraction = None
         if self.source == SOURCE_REAUTH:
-            return self._async_show_reauth_form({"base": base}, error)
-        assert error is None
+            return self._async_show_reauth_form({"base": base}, why)
+        assert why is None
         return self._async_show_api_key_form({"base": base})
+
+    @callback
+    def _async_show_refused_urls(
+        self, err: SourceAuthenticationError
+    ) -> ConfigFlowResult:
+        """Show the URLs form again, naming the URLs whose credentials were refused.
+
+        A refused realtime fetch names each field given that URL; otherwise the
+        schedule's download was refused.
+        """
+        self._build_phase = StaticBuildPhase.DOWNLOAD
+        self._build_fraction = None
+        refused = self._refused_urls
+        keys = (
+            [CONF_STATIC_URL]
+            if refused is None
+            else [key for key in RT_URL_KEYS if self._gtfs_data.get(key) in refused]
+        )
+        return self._async_show_gtfs_urls_form(
+            {
+                key: self._gtfs_data[key]
+                for key in (CONF_STATIC_URL, *RT_URL_KEYS)
+                if key in self._gtfs_data
+            },
+            dict.fromkeys(keys, "url_credentials_refused"),
+            _refusal(err),
+        )
+
+    @callback
+    def _async_show_gtfs_urls_form(
+        self,
+        values: Mapping[str, Any] | None,
+        errors: dict[str, str],
+        placeholders: dict[str, str],
+    ) -> ConfigFlowResult:
+        """Show the form for a GTFS feed's URLs, keeping what was entered."""
+        return self.async_show_form(
+            step_id="gtfs_urls",
+            data_schema=self.add_suggested_values_to_schema(GTFS_URLS_SCHEMA, values),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
 
     async def async_step_build(
         self, user_input: dict[str, Any] | None = None
@@ -663,29 +707,68 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_progress_done(next_step_id="build_done")
 
     async def _async_build(self) -> TransitFeedHandle:
-        """Open the feed, checking the producer takes the API key if one was given."""
+        """Open the feed, then fetch each of its realtime feeds once.
+
+        Only a refusal of credentials the user gave raises: the API key, or
+        those in a URL. Every later realtime query would raise it too, so the
+        feed isn't added with them. The handle skips any other failure, as
+        its queries do.
+        """
+        self._refused_urls = None
         handle = await async_open_feed(
             self.hass, self._gtfs_data, self._async_build_progress
         )
-        if CONF_API_KEY in self._gtfs_data:
+        if handle.realtime_layers:
             self._build_phase = BUILD_CHECK
             self.async_notify_flow_changed()
             try:
-                await _async_check_realtime(handle)
-            except BaseException:
+                # Each realtime feed once, stops or none.
+                await handle.refresh_realtime()
+            except BaseException as err:
+                if isinstance(err, SourceAuthenticationError):
+                    # A feed added by its URLs keys its realtime feeds by URL.
+                    self._refused_urls = frozenset(
+                        source
+                        for source, error in handle.realtime_source_errors.items()
+                        if isinstance(error, SourceAuthenticationError)
+                        and error.credentials_sent
+                    )
                 handle.close()
                 raise
+            if CONF_FEED_ID not in self._gtfs_data:
+                self._warn_refused_realtime(handle)
         return handle
+
+    def _warn_refused_realtime(self, handle: TransitFeedHandle) -> None:
+        """Warn of each realtime URL the user entered that refused the request.
+
+        Without credentials of the user's, a refusal is skipped as any other
+        failure is, so the feed is added; until the URL accepts, its kind of
+        update doesn't work, which only a warning tells. The library keys a
+        URL feed's sources by URL, and names each by it without credentials,
+        query or fragment.
+        """
+        errors = handle.realtime_source_errors
+        for key in RT_URL_KEYS:
+            if isinstance(
+                error := errors.get(self._gtfs_data.get(key, "")),
+                SourceAuthenticationError,
+            ):
+                _LOGGER.warning(
+                    "The %s URL %s refused the request (%s); it is skipped until it "
+                    "accepts it",
+                    key.removesuffix("_url").replace("_", " "),
+                    error.url,
+                    error.status,
+                )
 
     @callback
     def _async_build_progress(self, progress: StaticBuildProgress) -> None:
         """Show the build's phase, and how far it got when the size is known.
 
-        Nothing once the flow is gone: indexing goes on in its thread after a
-        cancel. A fraction is sent when it moved by a hundredth.
+        A fraction is sent when it moved by a hundredth. Removing the flow
+        cancels the build, which then reports nothing more.
         """
-        if self._removed:
-            return
         if progress.phase is not self._build_phase:
             self._build_phase = progress.phase
             self._build_fraction = None
@@ -705,17 +788,27 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         assert task is not None
         try:
             handle = task.result()
-        except SourceAuthenticationError:
-            return self._async_ask_api_key_again("invalid_auth")
         # A disk or index error (a full disk, say) is a failed build too.
         except (MobilityDatabaseError, ValueError, OSError, sqlite3.Error) as err:
+            # Only a refusal of the credentials the user gave asks for them
+            # again: the key (the schedule's download and the catalog export
+            # carry none), or those in a URL of a feed added by its URLs.
+            if isinstance(err, SourceAuthenticationError) and err.credentials_sent:
+                if CONF_API_KEY in self._gtfs_data:
+                    return self._async_ask_api_key_again("invalid_auth")
+                if CONF_FEED_ID not in self._gtfs_data:
+                    return self._async_show_refused_urls(err)
+            # A refusal is said in the user's language; any other failure in
+            # the library's words.
+            if isinstance(err, SourceAuthenticationError):
+                reason, why = "download_refused", _refusal(err)
+            else:
+                reason, why = "build_failed", {"error": str(err)}
             # Aborting a reauth flow would drop its prompt while the entry
             # stays broken.
             if self.source == SOURCE_REAUTH:
-                return self._async_ask_api_key_again("build_failed", error=str(err))
-            return self.async_abort(
-                reason="build_failed", description_placeholders={"error": str(err)}
-            )
+                return self._async_ask_api_key_again(reason, why=why)
+            return self.async_abort(reason=reason, description_placeholders=why)
         except Exception:
             _LOGGER.exception("Unexpected exception building a GTFS schedule")
             if self.source == SOURCE_REAUTH:
@@ -733,7 +826,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=next((agency.name for agency in handle.agencies if agency.name), None)
             or URL(static_url).host
-            or static_url,
+            or url_without_credentials(static_url),
             data={**self._gtfs_data, CONF_STATIC_FEED_ID: handle.static_feed_id},
         )
 
@@ -757,7 +850,6 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     @override
     def async_remove(self) -> None:
         """Close the schedule a build made for this flow, which didn't add it."""
-        self._removed = True
         if (task := self._build_task) is not None:
             self._build_task = None
             task.add_done_callback(_close_built_feed)
@@ -766,6 +858,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
         self, step_id: str, user_input: dict[str, Any] | None, current_url: str | None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
         if user_input is not None:
             # Without surrounding whitespace, as gtfs_urls reads its URLs.
             url: str = user_input[CONF_URL].strip()
@@ -773,6 +866,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 system = await async_read_system(self.hass, url)
             except CannotAddSystem as err:
                 errors["base"] = err.reason
+                placeholders.update(err.placeholders)
             except Exception:
                 _LOGGER.exception("Unexpected exception reading a GBFS system")
                 errors["base"] = "unknown"
@@ -804,6 +898,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 URL_SCHEMA, user_input or {CONF_URL: current_url}
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
 
@@ -811,3 +906,12 @@ def _close_built_feed(task: asyncio.Task[TransitFeedHandle]) -> None:
     """Close the handle a finished build made; a failure needs nothing closed."""
     if not task.cancelled() and task.exception() is None:
         task.result().close()
+
+
+def _refusal(err: SourceAuthenticationError) -> dict[str, str]:
+    """Name a refused request for its translated text: its URL and status.
+
+    The library gives the URL without credentials, query or fragment; it
+    has one for every request it makes.
+    """
+    return {"refused_url": err.url or "", "status": str(err.status)}

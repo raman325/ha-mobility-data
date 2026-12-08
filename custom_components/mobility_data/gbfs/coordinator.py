@@ -17,6 +17,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from custom_components.mobility_data.client import failure_text
+
 from .const import SUBENTRY_TYPE_AREA, UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,7 +68,9 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
             stations = await self.feed.get_stations()
             vehicle_types = await self.feed.get_vehicle_types()
         except MobilityFeedsError as err:
-            raise UpdateFailed(f"Error fetching GBFS data: {err}") from err
+            raise UpdateFailed(
+                f"Error fetching GBFS data: {failure_text(err)}"
+            ) from err
         vehicles = await self._async_fetch_vehicles()
         return GbfsData(
             stations={station.id: station for station in stations},
@@ -92,7 +96,9 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
         except MobilityFeedsError as err:
             if not self._vehicles_unavailable:
                 self._vehicles_unavailable = True
-                _LOGGER.info("Vehicles of %s are unavailable: %s", self.name, err)
+                _LOGGER.info(
+                    "Vehicles of %s are unavailable: %s", self.name, failure_text(err)
+                )
             return None
         if self._vehicles_unavailable:
             self._vehicles_unavailable = False

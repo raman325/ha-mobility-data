@@ -6,25 +6,29 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
-from custom_components.mobility_data.client import async_get_client
+from custom_components.mobility_data.client import failure_text, url_without_credentials
 from custom_components.mobility_data.const import DOMAIN
 
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
+from .system import async_open_system
 
 
 async def async_setup_gbfs_entry(hass: HomeAssistant, entry: GbfsConfigEntry) -> None:
     """Read the system, fetch its first data and keep the coordinator."""
     try:
-        feed = await async_get_client(hass).get_gbfs_feed_from_url(entry.data[CONF_URL])
+        feed = await async_open_system(hass, entry.data[CONF_URL])
         system = await feed.get_system_info()
     except MobilityFeedsError as err:
-        raise ConfigEntryNotReady(f"Error reading GBFS system: {err}") from err
+        raise ConfigEntryNotReady(
+            f"Error reading GBFS system: {failure_text(err)}"
+        ) from err
     if system.system_id != entry.unique_id:
         raise ConfigEntryError(
             translation_domain=DOMAIN,
             translation_key="system_changed",
             translation_placeholders={
-                "url": entry.data[CONF_URL],
+                # Shown and logged: without the credentials it may carry.
+                "url": url_without_credentials(entry.data[CONF_URL]),
                 "system_id": system.system_id,
                 "expected_system_id": str(entry.unique_id),
             },

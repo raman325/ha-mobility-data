@@ -1,13 +1,16 @@
 """Tests for the GBFS area helpers."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from aiomobilitydatabase.feeds import Circle, GbfsVehicle
+from aiomobilitydatabase import Circle
+from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
 
 from custom_components.mobility_data.gbfs.area import nearest_m, vehicles_in
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
+NOW = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
 
 
 def _vehicle(vehicle_id: str, **fields: Any) -> GbfsVehicle:
@@ -42,7 +45,24 @@ def test_vehicles_in_leaves_out_unrentable_docked_and_outside() -> None:
         _vehicle("far", latitude=40.72),
         _vehicle("unplaced", latitude=None, longitude=None),
     ]
-    assert [vehicle.id for vehicle in vehicles_in(HOME, vehicles)] == ["free"]
+    assert [vehicle.id for vehicle in vehicles_in(HOME, vehicles, NOW)] == ["free"]
+
+
+def test_vehicles_in_leaves_out_vehicles_no_longer_available() -> None:
+    """Test a vehicle counts only until its availability ends, if that is known.
+
+    One whose end of availability can't be read may be past it: unknown
+    isn't available.
+    """
+    vehicles = [
+        _vehicle("until_later", available_until=NOW + timedelta(minutes=1)),
+        _vehicle("until_now", available_until=NOW),
+        _vehicle("until_earlier", available_until=NOW - timedelta(minutes=1)),
+        _vehicle("until_unreadable", unreadable_fields=("available_until",)),
+    ]
+    assert [vehicle.id for vehicle in vehicles_in(HOME, vehicles, NOW)] == [
+        "until_later"
+    ]
 
 
 def test_nearest_m() -> None:

@@ -4,13 +4,16 @@
     "abort": {
       "already_configured": "This feed is already added.",
       "already_in_progress": "It's already waiting under **Discovered**, or being added.",
-      "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
+      "authentication_required": "This system refused access. If it takes a user name and password, add it by its GBFS URL with them in it: `https://user:password@host/…`.",
       "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
       "cannot_connect": "Failed to connect",
+      "credentials_not_sent": "This system refused access to a file at another address than its URL's (another host, port or scheme). The user name and password in its URL are sent only to its own address.",
+      "credentials_refused": "This system refused the user name and password in the URL.",
       "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
       "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
+      "download_refused": "The transit feed couldn't be downloaded: {refused_url} refused the request ({status}).",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
-      "invalid_url": "The URL isn't an http or https URL.",
+      "invalid_url": "The URL can't be fetched: {problem}.",
       "large_region": "{label} (large region)",
       "no_data": "This system publishes neither stations nor vehicles.",
       "nothing_added": "No picked feed was added to **Discovered**:\n{skipped}",
@@ -21,22 +24,26 @@
       "unknown": "Unexpected error"
     },
     "error": {
-      "authentication_required": "This system refused access. It may require credentials, which this integration doesn't support.",
+      "authentication_required": "This system refused access. If it takes a user name and password, put them in its URL: `https://user:password@host/…`.",
       "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
       "cannot_connect": "Failed to connect",
       "catalog_unreadable": "The Mobility Database catalog couldn't be read. Try again later.",
+      "credentials_not_sent": "This system refused access to a file at another address than its URL's (another host, port or scheme). The user name and password in its URL are sent only to its own address.",
+      "credentials_refused": "This system refused the user name and password in the URL.",
+      "download_refused": "The transit feed couldn't be downloaded: {refused_url} refused the request ({status}).",
       "invalid_api_key": "Enter the key as the producer gave it, in printable ASCII characters.",
       "invalid_auth": "The producer refused this key.",
       "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
       "invalid_radius": "The radius must be greater than 0.",
-      "invalid_url": "Enter an http or https URL.",
+      "invalid_url": "The URL can't be fetched: {problem}.",
       "no_data": "This system publishes neither stations nor vehicles.",
       "no_feeds": "No feeds that can be added were found here. Try a larger radius.",
       "nothing_selected": "Pick at least one feed.",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "url_credentials_refused": "{refused_url} refused the user name and password in this URL ({status})."
     },
     "progress": {
-      "check": "Checking the API key with the producer.",
+      "check": "Checking the realtime feeds with the producer.",
       "download": "Downloading the transit schedule. A large one can take a few minutes.",
       "index": "Indexing the transit schedule. A large one can take a few minutes."
     },
@@ -119,7 +126,7 @@
           "location": "Location"
         },
         "data_description": {
-          "location": "Feeds in the Mobility Database catalog whose coverage overlaps or lies within the circle are listed."
+          "location": "Feeds in the Mobility Database catalog whose coverage reaches into the circle are listed, nearest first."
         },
         "title": "Find feeds"
       },

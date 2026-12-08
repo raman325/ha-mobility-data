@@ -2,8 +2,7 @@
 
 from pathlib import Path
 
-from aiomobilitydatabase.feeds import MobilityFeedsClient
-from yarl import URL
+from aiomobilitydatabase.feeds import MobilityFeedsClient, SourceAuthenticationError
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -23,12 +22,41 @@ def cache_dir(hass: HomeAssistant) -> Path:
     return Path(hass.config.cache_path(DOMAIN))
 
 
-def is_http_url(url: str) -> bool:
-    """Return whether the URL is an http or https URL with a host."""
-    try:
-        return (parsed := URL(url)).scheme in ("http", "https") and bool(parsed.host)
-    except ValueError:
-        return False
+def url_without_credentials(url: str) -> str:
+    """Return a URL without the user and password it carries, else as given.
+
+    For what a URL may be shown or identified by. Only the credentials and
+    their ``@`` go, so it is the URL entered without them, character for
+    character. The authority ends at the first ``/``, ``?`` or ``#``, and
+    the host follows its last ``@``, as an http(s) URL is parsed.
+    """
+    scheme, separator, rest = url.partition("://")
+    end = min(
+        (index for char in "/?#" if (index := rest.find(char)) != -1),
+        default=len(rest),
+    )
+    authority = rest[:end]
+    if "@" not in authority:
+        return url
+    return f"{scheme}{separator}{authority.rpartition('@')[2]}{rest[end:]}"
+
+
+def failure_text(err: Exception) -> str:
+    """Say why a feed couldn't be read, for a log or a message.
+
+    A refused request (401 or 403) is named by its URL, which the library
+    gives without credentials, and says whether credentials were refused.
+    Where this is used, only those in a URL the user entered can be: a GTFS
+    schedule's download and the catalog export never carry the API key,
+    and a GBFS system's credentials are its URL's. A refused key is asked
+    for again instead.
+    """
+    if not isinstance(err, SourceAuthenticationError):
+        return str(err)
+    where = err.url or "The server"
+    if err.credentials_sent:
+        return f"{where} refused the credentials in the feed's URL ({err.status})"
+    return f"{where} refused the request ({err.status})"
 
 
 @callback
@@ -47,9 +75,10 @@ def async_create_client(hass: HomeAssistant) -> MobilityFeedsClient:
 def async_get_client(hass: HomeAssistant) -> MobilityFeedsClient:
     """Return the client the GBFS entries and their checks share.
 
-    Not for the public catalog: the client keeps it, and its cache with it,
-    for as long as Home Assistant runs. It needs no closing: it owns neither
-    Home Assistant's session nor a token.
+    It needs no closing: it owns neither Home Assistant's session nor a
+    token. Not for the public catalog: reading the export starts a timer
+    releasing its parse, which only closing the client cancels, so searches
+    and feed opens use a client of their own and close it.
     """
     if (client := hass.data.get(DATA_CLIENT)) is None:
         client = hass.data[DATA_CLIENT] = async_create_client(hass)
