@@ -532,7 +532,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             self._async_keep_stations(board)
             for board in subentries_of_type(self.config_entry, SUBENTRY_TYPE_NEARBY)
         ]
-        if isinstance(self.last_exception, ConfigEntryAuthFailed):
+        if self._refused:
             return
         if (
             data is None
@@ -589,6 +589,30 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     def handle(self) -> TransitFeedHandle:
         """Return the open feed."""
         return self.static.data
+
+    @property
+    def _refused(self) -> bool:
+        """Return whether the last poll's key was refused.
+
+        Home Assistant keeps the last exception after a poll that works, so
+        a refusal counts only while the last poll failed.
+        """
+        return not self.last_update_success and isinstance(
+            self.last_exception, ConfigEntryAuthFailed
+        )
+
+    @callback
+    @override
+    def _async_refresh_finished(self) -> None:
+        """Ask for no other poll once the key was refused.
+
+        Home Assistant stops polling then; a poll asked for while this one
+        ran, or by its end check, would send the refused key again before
+        reauthentication.
+        """
+        super()._async_refresh_finished()
+        if self._refused:
+            self._requests.async_cancel()
 
     @override
     async def async_request_refresh(self) -> None:

@@ -501,6 +501,74 @@ async def test_moves_after_a_refused_key_ask_for_no_poll(
     assert polls == 1
 
 
+async def test_moves_after_a_poll_that_works_again_ask_for_one(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a move asks for a poll again once a poll after the refusal worked."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place(hass, MAIN_ST)
+    entry = url_feed(nearby_board("alex", "person.alex", 700, 5))
+    entry.add_to_hass(hass)
+    polls = 0
+    poll = GtfsRealtimeCoordinator._async_update_data
+
+    async def refused_once(coordinator: GtfsRealtimeCoordinator) -> Any:
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            raise ConfigEntryAuthFailed("key refused")
+        return await poll(coordinator)
+
+    with patch.object(GtfsRealtimeCoordinator, "_async_update_data", refused_once):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await entry.runtime_data.realtime.async_refresh()
+        await _tick(hass, freezer, 11)
+        assert polls == 2
+        _place(hass, (41.006, -87.006))
+        await _tick(hass, freezer, 11)
+    assert polls == 3
+    assert hass.states.get(f"{ALEX_700}_nearest_station").state == "Central Station"
+
+
+async def test_refused_poll_asks_for_no_other(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll the key is refused for asks for no other as it ends.
+
+    Alex changes stations while it runs, which would otherwise have the
+    poll ask again; the refused key isn't sent again until reauthentication.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place(hass, MAIN_ST)
+    entry = url_feed(nearby_board("alex", "person.alex", 700, 5))
+    entry.add_to_hass(hass)
+    release = asyncio.Event()
+    asked: list[list[Sequence[str]]] = []
+    with (
+        _hold_first_read(asked, release),
+        patch.object(
+            GtfsRealtimeCoordinator,
+            "_async_refusals",
+            lambda coordinator: ConfigEntryAuthFailed("key refused"),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        while not asked:
+            await _let_run()
+        _place(hass, (41.006, -87.006))
+        await _let_run()
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        for _ in range(6):
+            await _tick(hass, freezer, 10)
+    assert asked == [[("S1", "C1", "C2")]]
+
+
 async def test_moving_during_every_poll(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
