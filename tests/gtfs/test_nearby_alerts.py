@@ -21,15 +21,20 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.mobility_data.gtfs.coordinator import GtfsRealtimeCoordinator
 
 from . import (
+    ALERTS_URL,
     MAIN_ST,
     NOW,
     STATIC_URL,
+    TRIP_UPDATES_URL,
+    Alert,
     nearby_board,
     serve_schedule,
+    service_alerts_message,
     setup_feed,
+    trip_updates_message,
     url_feed,
 )
-from .test_alerts import REALTIME, serve_alerts
+from .test_alerts import ALERTS, REALTIME, serve_alerts
 
 pytestmark = pytest.mark.freeze_time(NOW)
 
@@ -99,10 +104,20 @@ async def test_alerts_that_apply(
 
     Read for every stop of the stations kept, with no route filter (None):
     the elevator alert names Central Station, whose platform 1 has no stop
-    inside the circle; matched as objects, each counted once.
+    inside the circle; matched as objects, each counted once. The depot's,
+    a station out of range, is left out, though active.
     """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
+    aioclient_mock.get(
+        ALERTS_URL,
+        content=service_alerts_message(
+            *ALERTS, Alert(id="depot", header="Depot closed", stop_id="S2")
+        ),
+    )
     _place(hass, MAIN_ST)
-    await _setup(hass, aioclient_mock)
+    await setup_feed(hass, url_feed(ALEX, **REALTIME))
+    assert hass.states.get("sensor.flex_transit_active_alerts").state == "5"
     state = hass.states.get(SERVICE_ALERTS)
     headers = [alert["header"] for alert in state.attributes["alerts"]]
     assert sorted(headers) == [
