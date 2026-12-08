@@ -9,16 +9,24 @@ import math
 import sqlite3
 from typing import Any, override
 
-from aiomobilitydatabase import Circle, EntityType, MobilityDatabaseError
+from aiomobilitydatabase import (
+    Circle,
+    EntityType,
+    MobilityDatabaseError,
+    MobilityDatabaseNotFoundError,
+)
 from aiomobilitydatabase.feeds import (
     ArrivalsQuery,
     OnDemandWindow,
     ServiceAlert,
     SourceAuthenticationError,
+    StaticDataInterruptedError,
+    StaticDataUnavailableError,
     StopArrival,
     TransitFeedHandle,
     TripQuery,
     UpcomingTrip,
+    WrongFeedTypeError,
     takes_api_key,
 )
 
@@ -62,8 +70,12 @@ from .const import (
     SUBENTRY_TYPE_TRIP,
     WINDOWS,
 )
-from .feed import async_open_feed
-from .repairs import async_set_realtime_auth_issue, async_set_stop_missing_issue
+from .feed import async_check_listed, async_open_feed
+from .repairs import (
+    async_set_feed_unavailable_issue,
+    async_set_realtime_auth_issue,
+    async_set_stop_missing_issue,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,12 +103,31 @@ class GtfsRuntimeData:
 type GtfsConfigEntry = ConfigEntry[GtfsRuntimeData]
 
 
+def _lasting_reason(err: Exception) -> str | None:
+    """Say why a schedule fails until the catalog or a source changes, if so.
+
+    None for a failure that passes, an interrupted build among them (it is
+    a missing hosted copy too).
+    """
+    if isinstance(err, StaticDataInterruptedError):
+        return None
+    if isinstance(err, MobilityDatabaseNotFoundError):
+        return "The catalog no longer lists the feed"
+    if isinstance(err, WrongFeedTypeError):
+        return "The catalog now lists the feed as a bike or scooter system"
+    if isinstance(err, (StaticDataUnavailableError, SourceAuthenticationError)):
+        return failure_text(err)
+    return None
+
+
 class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
     """Open a GTFS feed, then check its schedule for a new dataset daily.
 
-    The data is the feed's handle. Until the feed opens, it is tried again
-    every ``STATIC_RETRY_INTERVAL``. Each time, the boards and trips whose
-    stops are gone from the schedule are found.
+    The data is the feed's handle. A failure that passes is tried again
+    after ``STATIC_RETRY_INTERVAL``; one that lasts raises the
+    ``feed_unavailable`` issue and is tried again daily, the boards keeping
+    the schedule they have. Each time the schedule opens or updates, the
+    boards and trips whose stops are gone from it are found.
     """
 
     config_entry: GtfsConfigEntry
@@ -120,8 +151,11 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         try:
             if handle is None:
                 handle = await async_open_feed(self.hass, self.config_entry.data)
-                self.update_interval = STATIC_UPDATE_INTERVAL
             else:
+                if (feed_id := self.config_entry.data.get(CONF_FEED_ID)) is not None:
+                    # Lasting when the catalog dropped the feed or its copy:
+                    # the old schedule keeps serving the boards.
+                    await async_check_listed(self.hass, feed_id)
                 await handle.refresh_static()
         # A feed the library refuses (ValueError) or a disk or index error (a
         # full disk, say) fails this try like a download error, instead of
@@ -132,9 +166,16 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
             # a catalog feed's API key (only its realtime feeds take it), and
             # a feed added by URL has no key to replace. The coordinator's
             # log line names the feed (its entry title).
+            if (reason := _lasting_reason(err)) is not None:
+                async_set_feed_unavailable_issue(self.hass, self.config_entry, reason)
+                self.update_interval = STATIC_UPDATE_INTERVAL
+            else:
+                self.update_interval = STATIC_RETRY_INTERVAL
             raise UpdateFailed(
                 f"Error updating the GTFS schedule: {failure_text(err)}"
             ) from err
+        async_set_feed_unavailable_issue(self.hass, self.config_entry, None)
+        self.update_interval = STATIC_UPDATE_INTERVAL
         self._async_check_stops(handle)
         return handle
 

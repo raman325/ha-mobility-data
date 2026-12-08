@@ -60,3 +60,28 @@ def async_set_stop_missing_issue(
         translation_key="stop_missing",
         translation_placeholders={"name": subentry.title, "feed": entry.title},
     )
+
+
+@callback
+def async_set_feed_unavailable_issue(
+    hass: HomeAssistant, entry: ConfigEntry, reason: str | None
+) -> None:
+    """Raise the issue that a feed's schedule fails lastingly, or delete it.
+
+    The reason says why; None deletes the issue. The issue is the entry's:
+    removing the entry deletes it.
+    """
+    issue_id = f"feed_unavailable_{entry.entry_id}"
+    if reason is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="feed_unavailable",
+        translation_placeholders={"name": entry.title, "reason": reason},
+    )

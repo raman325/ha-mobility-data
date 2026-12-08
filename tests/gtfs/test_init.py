@@ -5,15 +5,23 @@ from datetime import timedelta
 from http import HTTPStatus
 import sqlite3
 from typing import Any
+from unittest.mock import patch
 
+from aiomobilitydatabase.feeds import StaticDataInterruptedError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_fixture,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.const import CONF_API_KEY, CONF_URL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -23,16 +31,35 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_FEED_ID,
     CONF_STATIC_FEED_ID,
     CONF_STATIC_URL,
+    STATIC_RETRY_INTERVAL,
+    STATIC_UPDATE_INTERVAL,
 )
 from custom_components.mobility_data.gtfs.feed import async_open_feed
 from tests import CATALOG_URL, serve_catalog
 
-from . import LATEST_URL, STATIC_URL, StreamedResponse, gtfs_zip, serve_schedule
+from . import (
+    LATEST_URL,
+    NOW,
+    STATIC_URL,
+    StreamedResponse,
+    gtfs_zip,
+    serve_schedule,
+    setup_feed,
+    stop_board,
+    url_feed,
+)
 
 RENAMED_AGENCY = (
     "agency_id,agency_name,agency_url,agency_timezone\n"
     "A,Flex Transit Co,https://flex.example,America/Chicago\n"
 )
+
+
+def _feed_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    """Return the entry's issue that its schedule fails lastingly, if raised."""
+    return ir.async_get(hass).async_get_issue(
+        DOMAIN, f"feed_unavailable_{entry.entry_id}"
+    )
 
 
 async def test_setup_does_not_wait_for_the_schedule(
@@ -99,6 +126,7 @@ async def test_schedule_checked_daily(
     coordinator = init_catalog_entry.runtime_data.static
     handle = coordinator.data
     aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
     serve_schedule(
         aioclient_mock,
         LATEST_URL,
@@ -120,15 +148,21 @@ async def test_failed_check_keeps_the_schedule(
     aioclient_mock: AiohttpClientMocker,
     init_catalog_entry: MockConfigEntry,
 ) -> None:
-    """Test a daily check that fails keeps the schedule it has."""
+    """Test a daily check that fails keeps the schedule it has.
+
+    A failing download passes: it's tried again in 15 minutes, no issue.
+    """
     coordinator = init_catalog_entry.runtime_data.static
     aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
     aioclient_mock.head(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
     aioclient_mock.get(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not coordinator.last_update_success
     assert await coordinator.data.get_routes_serving("S1")
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
+    assert _feed_issue(hass, init_catalog_entry) is None
 
 
 async def test_unload_closes_the_feed(
@@ -217,7 +251,8 @@ async def test_feed_the_library_refuses_is_an_update_failure(
 ) -> None:
     """Test a feed the library refuses to open is a failed update, not a crash.
 
-    The catalog now lists the feed's id as a GBFS system.
+    The catalog now lists the feed's id as a GBFS system, which lasts: the
+    issue is raised and the feed is tried again daily.
     """
     serve_catalog(aioclient_mock)
     entry = MockConfigEntry(
@@ -235,6 +270,13 @@ async def test_feed_the_library_refuses_is_an_update_failure(
     assert "is GBFS" in str(coordinator.last_exception)
     assert "Error fetching Example Bikes data" in caplog.text
     assert "Unexpected error" not in caplog.text
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "name": "Example Bikes",
+        "reason": "The catalog now lists the feed as a bike or scooter system",
+    }
 
 
 async def test_remove_deletes_the_index(
@@ -295,7 +337,8 @@ async def test_refused_catalog_download_is_no_reauth(
     """Test a refused schedule or export fails the update without asking for a key.
 
     Neither download carries the entry's API key, which only its realtime
-    feeds take, so a new key couldn't help.
+    feeds take, so a new key couldn't help. The refusal lasts: the issue is
+    raised instead.
     """
     if refused == LATEST_URL:
         serve_catalog(aioclient_mock)
@@ -317,6 +360,13 @@ async def test_refused_catalog_download_is_no_reauth(
         f"Error updating the GTFS schedule: {refused} refused the request (403)"
     )
     assert not _reauth_flows(hass, entry)
+    issue = _feed_issue(hass, entry)
+    assert issue is not None
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.translation_placeholders == {
+        "name": "Example Transit – Buses",
+        "reason": f"{refused} refused the request (403)",
+    }
 
 
 @pytest.mark.parametrize(
@@ -361,6 +411,7 @@ async def test_refused_url_schedule_is_no_reauth(
         f"Error updating the GTFS schedule: {STATIC_URL} {reason} (401)"
     )
     assert not _reauth_flows(hass, entry)
+    assert _feed_issue(hass, entry) is not None
 
 
 async def test_refused_schedule_check_keeps_the_schedule(
@@ -371,6 +422,7 @@ async def test_refused_schedule_check_keeps_the_schedule(
     """Test a daily check the host refuses fails, keeping the schedule, no reauth."""
     coordinator = init_catalog_entry.runtime_data.static
     aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
     aioclient_mock.head(LATEST_URL, status=HTTPStatus.FORBIDDEN)
     aioclient_mock.get(LATEST_URL, status=HTTPStatus.FORBIDDEN)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
@@ -380,3 +432,221 @@ async def test_refused_schedule_check_keeps_the_schedule(
     )
     assert await coordinator.data.get_routes_serving("S1")
     assert not _reauth_flows(hass, init_catalog_entry)
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert _feed_issue(hass, init_catalog_entry) is not None
+
+
+async def test_vanished_catalog_feed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed the catalog no longer lists raises the issue, tried daily."""
+    serve_catalog(aioclient_mock)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Ferries",
+        unique_id="mdb-9",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-9"},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.static
+    assert entry.state is ConfigEntryState.LOADED
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "name": "Example Transit – Ferries",
+        "reason": "The catalog no longer lists the feed",
+    }
+
+
+async def test_lost_hosted_copy(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a feed without a hosted copy raises the issue until it opens.
+
+    It is tried daily, not every 15 minutes; the issue goes away when the
+    catalog lists a copy again and the feed opens.
+    """
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN).replace(LATEST_URL, ""),
+        headers={"ETag": '"v0"', "Cache-Control": "no-cache"},
+    )
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data.static
+    assert str(coordinator.last_exception) == (
+        "Error updating the GTFS schedule: The feed has no hosted static dataset"
+    )
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is not None
+
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=15))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert aioclient_mock.call_count == 0
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
+
+
+async def test_interrupted_build_is_retried_soon(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test an interrupted build passes: tried again in 15 minutes, no issue.
+
+    It is a missing hosted copy too, of the kind that passes.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    catalog_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.mobility_data.gtfs.coordinator.async_open_feed",
+        side_effect=StaticDataInterruptedError("The static index build was purged"),
+    ):
+        await hass.config_entries.async_setup(catalog_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data.static
+    assert str(coordinator.last_exception) == (
+        "Error updating the GTFS schedule: The static index build was purged"
+    )
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=15))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+
+
+@pytest.mark.freeze_time(NOW)
+async def test_lasting_check_failure_keeps_the_boards(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a daily check failing lastingly raises the issue, keeping the boards.
+
+    The boards read the schedule the feed has; the next check that succeeds
+    deletes the issue.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL, etag='"v1"')
+    entry = url_feed(stop_board("main_st", "Main St", ["S1"]))
+    await setup_feed(hass, entry)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.head(STATIC_URL, status=HTTPStatus.FORBIDDEN)
+    aioclient_mock.get(STATIC_URL, status=HTTPStatus.FORBIDDEN)
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.static
+    assert not coordinator.last_update_success
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert _feed_issue(hass, entry) is not None
+    state = hass.states.get("sensor.main_st_next_departure")
+    assert state.state != STATE_UNAVAILABLE
+
+    aioclient_mock.clear_requests()
+    serve_schedule(aioclient_mock, STATIC_URL, etag='"v1"')
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+    assert _feed_issue(hass, entry) is None
+
+
+def _changed_catalog(feeds: str, old: str, new: str) -> str:
+    """Return the catalog export with one change to a row."""
+    assert old in feeds
+    return feeds.replace(old, new)
+
+
+@pytest.mark.freeze_time(NOW)
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        pytest.param(
+            "mdb-1,gtfs,",
+            "mdb-0,gtfs,",
+            "The catalog no longer lists the feed",
+            id="delisted",
+        ),
+        pytest.param(
+            "mdb-1,gtfs,",
+            "mdb-1,gbfs,",
+            "The catalog now lists the feed as a bike or scooter system",
+            id="gbfs",
+        ),
+        pytest.param(
+            LATEST_URL, "", "The feed has no hosted static dataset", id="no_copy"
+        ),
+    ],
+)
+async def test_check_finds_the_catalog_dropped_the_feed(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    old: str,
+    new: str,
+    reason: str,
+) -> None:
+    """Test a daily check reads the catalog first: a dropped feed lasts.
+
+    The issue is raised and the schedule isn't checked; the boards keep the
+    schedule they have, and the feed is tried daily. When the catalog lists
+    the feed and its copy again, the next check deletes the issue.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-1"},
+        subentries_data=(stop_board("main_st", "Main St", ["S1"]),),
+    )
+    await setup_feed(hass, entry)
+    coordinator = entry.runtime_data.static
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=_changed_catalog(load_fixture("feeds_v2.csv", DOMAIN), old, new),
+        headers={"ETag": '"v2"'},
+    )
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not coordinator.last_update_success
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [CATALOG_URL]
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "name": "Example Transit – Buses",
+        "reason": reason,
+    }
+    state = hass.states.get("sensor.main_st_next_departure")
+    assert state.state != STATE_UNAVAILABLE
+
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+    assert _feed_issue(hass, entry) is None
