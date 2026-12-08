@@ -104,15 +104,13 @@ class CircleKind(StrEnum):
 class CircleRejected(Exception):
     """Raised by a handler that can't use the circle a step placed.
 
-    The step shows its form again, with ``error`` as the error of ``field``
-    (the whole form's by default).
+    The step shows its form again, with ``error`` as the form's error.
     """
 
-    def __init__(self, error: str, field: str = "base") -> None:
-        """Keep the error's translation key, and the field it's shown on."""
+    def __init__(self, error: str) -> None:
+        """Keep the error's translation key."""
         super().__init__(error)
         self.error = error
-        self.field = field
 
 
 def data_circle_kind(data: Mapping[str, Any]) -> CircleKind:
@@ -343,7 +341,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                         state.name, {CONF_ZONE: zone_id}, zone_id
                     )
                 except CircleRejected as err:
-                    errors[err.field] = err.error
+                    errors["base"] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
@@ -471,7 +469,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                         user_input.get(CONF_NAME, ""), data, location_unique_id(data)
                     )
                 except CircleRejected as err:
-                    errors[err.field] = err.error
+                    errors["base"] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
