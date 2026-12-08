@@ -23,7 +23,7 @@ from custom_components.mobility_data.gtfs.const import (
     SUBENTRY_TYPE_ON_DEMAND,
 )
 
-from . import MAIN_ST, add_subentry, set_zone
+from . import HOSPITAL, MAIN_ST, add_subentry, set_zone
 
 # Both on-demand routes serve the town around Main St.
 ROUTES = [("DEV", "1 Deviated Line"), ("ZONE", "Dial-a-Ride")]
@@ -215,17 +215,109 @@ async def test_reconfigure_on_demand(
 async def test_reconfigure_away_from_service(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test routes can't be picked while no on-demand service is near."""
+    """Test a tracker away from service keeps its routes offered.
+
+    Routes no longer in the schedule are offered by id.
+    """
+    hass.states.async_set(
+        "person.alex",
+        STATE_NOT_HOME,
+        {EntityStateAttribute.LATITUDE: 40.7, EntityStateAttribute.LONGITUDE: -74.0},
+    )
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {
+            CONF_ENTITY_ID: "person.alex",
+            CONF_RADIUS: 500,
+            CONF_ROUTE_IDS: ["DEV", "GONE"],
+        },
+        subentry_id="alex",
+        title="alex (500 m)",
+        unique_id='["person.alex,500",["DEV","GONE"]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "alex")
+    assert result["step_id"] == "routes"
+    assert _options(result) == [("DEV", "1 Deviated Line"), ("GONE", "GONE")]
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_ROUTE_IDS) == [
+        "DEV",
+        "GONE",
+    ]
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["DEV"]}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["alex"].data[CONF_ROUTE_IDS] == ["DEV"]
+
+
+async def test_reconfigure_moved_zone(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone moved away from its routes still offers them with any there."""
+    set_zone(hass, "zone.town", HOSPITAL, 300)
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["DEV"]},
+        subentry_id="town",
+        title="town",
+        unique_id='["zone.town",["DEV"]]',
+    )
+    set_zone(hass, "zone.town", (40.7, -74.0), 300)
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
+    assert result["step_id"] == "routes"
+    assert _options(result) == [("DEV", "1 Deviated Line")]
+
+
+async def test_reconfigure_nothing_to_pick(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test routes can't be picked with no service near and none kept."""
+    set_zone(hass, "zone.town", (40.7, -74.0), 300)
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []},
+        subentry_id="town",
+        title="town",
+        unique_id='["zone.town",[]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_on_demand_in_zone"
+
+
+async def test_reconfigure_circle_unavailable(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test routes can't be picked while the zone or tracker can't be placed.
+
+    A deleted zone, or a tracker without a position, says so: not that
+    there is no on-demand service.
+    """
     hass.states.async_set("person.alex", STATE_UNKNOWN)
     await add_subentry(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_ROUTE_IDS: []},
+        {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_ROUTE_IDS: ["DEV"]},
         subentry_id="alex",
         title="alex (500 m)",
-        unique_id='["person.alex,500",[]]',
+        unique_id='["person.alex,500",["DEV"]]',
     )
-    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "alex")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_on_demand_in_zone"
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_ON_DEMAND,
+        {CONF_ZONE: "zone.gone", CONF_ROUTE_IDS: ["DEV"]},
+        subentry_id="gone",
+        title="gone",
+        unique_id='["zone.gone",["DEV"]]',
+    )
+    for subentry_id in ("alex", "gone"):
+        result = await init_url_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "circle_unavailable"

@@ -133,18 +133,14 @@ def route_options(routes: Iterable[Route]) -> list[SelectOptionDict]:
     return labelled_options({route.id: route.display_name for route in routes})
 
 
-def service_route_options(
-    services: Iterable[OnDemandService],
-) -> list[SelectOptionDict]:
-    """Offer the routes of on-demand services, by name; by id without a record."""
-    return labelled_options(
-        {
-            service.route_id: service.route.display_name
-            if service.route is not None
-            else service.route_id
-            for service in services
-        }
-    )
+def service_route_labels(services: Iterable[OnDemandService]) -> dict[str, str]:
+    """Label the routes of on-demand services by name; by id without a record."""
+    return {
+        service.route_id: service.route.display_name
+        if service.route is not None
+        else service.route_id
+        for service in services
+    }
 
 
 class GtfsCircleFlow(CircleSubentryFlow):
@@ -433,13 +429,31 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Narrow the service to other routes near the circle now."""
+        """Narrow the service to other routes: those near the circle now, or kept.
+
+        The routes stored stay offered, so a tracker away from service, or
+        a zone moved, keeps them; with neither, there's nothing to pick.
+        """
+        handle = self._feed()
         data = self._get_reconfigure_subentry().data
         self._circle = {
             key: value for key, value in data.items() if key != CONF_ROUTE_IDS
         }
         self._route_ids = list(data[CONF_ROUTE_IDS])
-        self._routes = await self._async_route_options()
+        if (circle := data_circle(self.hass, self._circle)) is None:
+            return self.async_abort(reason="circle_unavailable")
+        routes = handle.routes_by_id
+        self._routes = labelled_options(
+            {
+                **{
+                    route_id: route.display_name
+                    if (route := routes.get(route_id)) is not None
+                    else route_id
+                    for route_id in self._route_ids
+                },
+                **service_route_labels(await handle.get_on_demand_services(circle)),
+            }
+        )
         if not self._routes:
             return self.async_abort(reason="no_on_demand_in_zone")
         return await self.async_step_routes()
@@ -466,7 +480,9 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         handle = self._feed()
         if (circle := data_circle(self.hass, self._circle)) is None:
             return []
-        return service_route_options(await handle.get_on_demand_services(circle))
+        return labelled_options(
+            service_route_labels(await handle.get_on_demand_services(circle))
+        )
 
     async def async_step_routes(
         self, user_input: dict[str, Any] | None = None

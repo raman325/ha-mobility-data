@@ -227,6 +227,7 @@
     "on_demand": {
       "abort": {
         "already_configured": "This on-demand service is already added.",
+        "circle_unavailable": "The zone or tracker can't be placed right now: the zone is gone, or the tracker reports no position. Try again once it can be placed.",
         "no_on_demand_in_zone": "There's no on-demand service here right now, so there are no routes to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
