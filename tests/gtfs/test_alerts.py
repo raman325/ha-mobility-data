@@ -452,10 +452,13 @@ async def test_failing_alerts_source_asked_once_per_read(
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failing alerts source isn't asked again for each board and trip.
+    """Test a poll asks a failing alerts source once per read.
 
-    A poll reads it with the boards' departures, with the trips', and once
-    for the feed's alerts and every board's and trip's.
+    It is read with the boards' departures, with the trips', and with the
+    feed's alerts. That held before the boards' and trips' alerts joined
+    the feed's in one call: with none feed-wide, none were read for them.
+    The batching shows with a working source beside the failing one (see
+    test_failing_one_of_two_alerts_sources_asked_once_for_the_boards).
     """
     serve_schedule(aioclient_mock, STATIC_URL)
     aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
