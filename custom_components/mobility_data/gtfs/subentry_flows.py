@@ -231,6 +231,8 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         self._name = ""
         self._route_ids: list[str] = []
         self._headsigns: list[str] = []
+        # The routes serving the station, as the routes step read them.
+        self._serving: frozenset[str] = frozenset()
         # Whether the routes step showed its form.
         self._routes_shown = False
 
@@ -287,6 +289,7 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
             return await self.async_step_headsigns()
         with self._reading() as handle:
             routes = await handle.get_routes_serving_stops(self._stop_ids)
+            self._serving = frozenset(route.id for route in routes)
             options = labelled_options(
                 {
                     **stored_route_labels(handle, self._route_ids),
@@ -320,11 +323,8 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         """
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
+        serving = self._serving
         with self._reading() as handle:
-            serving = {
-                route.id
-                for route in await handle.get_routes_serving_stops(self._stop_ids)
-            }
             anywhere = {
                 headsign
                 for stop_id in self._stop_ids
