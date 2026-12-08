@@ -2,8 +2,7 @@
 
 from collections.abc import Iterable
 
-from aiomobilitydatabase.feeds import StationGroup, TransitFeedHandle
-from aiomobilitydatabase.feeds.transit import group_stations
+from aiomobilitydatabase.feeds import StationGroup, TransitFeedHandle, group_stations
 
 
 def whole_stations(

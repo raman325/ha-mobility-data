@@ -43,12 +43,13 @@ def test_title_of_an_unnamed_system(url: str, title: str) -> None:
     assert system_title(UNNAMED, url) == title
 
 
-async def test_catalog_url_credentials_are_not_sent_to_listed_files(
+async def test_catalog_url_credentials_are_left_to_the_library(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test credentials in a URL the user didn't enter aren't sent as theirs.
+    """Test credentials in a URL the user didn't enter are left to the library.
 
-    The library alone handles them: it sends them to gbfs.json only.
+    The library sends a discovery URL's credentials to the files at its
+    origin too.
     """
     mock_feed(aioclient_mock, "v3")
     system = await async_read_system(
@@ -56,4 +57,6 @@ async def test_catalog_url_credentials_are_not_sent_to_listed_files(
     )
     assert system.system_id == "example_bikes"
     sent = {url.path: headers for _, url, _, headers in aioclient_mock.mock_calls}
-    assert "Authorization" not in (sent["/v3/system_information.json"] or {})
+    assert (sent["/v3/system_information.json"] or {})["Authorization"] == (
+        "Basic dTpw"
+    )
