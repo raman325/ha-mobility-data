@@ -1,6 +1,6 @@
 """Repair issues of GTFS feeds."""
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
@@ -34,4 +34,29 @@ def async_set_realtime_auth_issue(
         severity=ir.IssueSeverity.WARNING,
         translation_key="realtime_auth_required",
         translation_placeholders={"name": entry.title},
+    )
+
+
+@callback
+def async_set_stop_missing_issue(
+    hass: HomeAssistant, entry: ConfigEntry, subentry: ConfigSubentry, missing: bool
+) -> None:
+    """Raise, or delete, the issue that a board's or trip's stops are gone.
+
+    The issue is the subentry's: removing the subentry deletes it.
+    """
+    issue_id = f"stop_missing_{entry.entry_id}_{subentry.subentry_id}"
+    if not missing:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        config_subentry_id=subentry.subentry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="stop_missing",
+        translation_placeholders={"name": subentry.title, "feed": entry.title},
     )

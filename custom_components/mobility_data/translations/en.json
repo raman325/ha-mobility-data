@@ -551,6 +551,10 @@
     "realtime_auth_required": {
       "title": "Realtime updates of {name} are refused",
       "description": "A realtime feed of {name} refuses its requests, and asking for an API key can't fix that: a feed added by its URLs never gets one, and the catalog doesn't say how this realtime feed takes one. Its departures show the schedule meanwhile, or are unavailable while the credentials in a realtime URL you entered are refused. This issue goes away once the realtime feed answers again.\n\nFor a feed added by its URLs, delete {name} and add it again with working credentials in that realtime URL, or without it."
+    },
+    "stop_missing": {
+      "title": "The stops of {name} are gone",
+      "description": "The schedule of {feed} no longer has the stops of {name}, so its entities are unavailable. They come back if the stops return in a later schedule.\n\nIf the agency renamed or replaced the stops, delete {name} and add it again."
     }
   }
 }

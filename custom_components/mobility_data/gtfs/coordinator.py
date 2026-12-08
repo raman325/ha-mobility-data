@@ -63,7 +63,7 @@ from .const import (
     WINDOWS,
 )
 from .feed import async_open_feed
-from .repairs import async_set_realtime_auth_issue
+from .repairs import async_set_realtime_auth_issue, async_set_stop_missing_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,7 +95,8 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
     """Open a GTFS feed, then check its schedule for a new dataset daily.
 
     The data is the feed's handle. Until the feed opens, it is tried again
-    every ``STATIC_RETRY_INTERVAL``.
+    every ``STATIC_RETRY_INTERVAL``. Each time, the boards and trips whose
+    stops are gone from the schedule are found.
     """
 
     config_entry: GtfsConfigEntry
@@ -109,6 +110,8 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
             name=config_entry.title,
             update_interval=STATIC_RETRY_INTERVAL,
         )
+        # The boards and trips whose stops are gone, by subentry ID.
+        self.missing: frozenset[str] = frozenset()
 
     @override
     async def _async_update_data(self) -> TransitFeedHandle:
@@ -132,7 +135,34 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
             raise UpdateFailed(
                 f"Error updating the GTFS schedule: {failure_text(err)}"
             ) from err
+        self._async_check_stops(handle)
         return handle
+
+    @callback
+    def _async_check_stops(self, handle: TransitFeedHandle) -> None:
+        """Find the boards and trips whose stops are gone; raise their issues.
+
+        A board is missing when all its stops are gone, a trip when all the
+        stops of either end are.
+        """
+        stops = handle.stops_by_id
+        missing: set[str] = set()
+        for subentry_id, subentry in self.config_entry.subentries.items():
+            if subentry.subentry_type == SUBENTRY_TYPE_STOP:
+                ends = [subentry.data[CONF_STOP_IDS]]
+            elif subentry.subentry_type == SUBENTRY_TYPE_TRIP:
+                ends = [
+                    subentry.data[CONF_ORIGIN_STOP_IDS],
+                    subentry.data[CONF_DESTINATION_STOP_IDS],
+                ]
+            else:
+                continue
+            if any(stops.keys().isdisjoint(end) for end in ends):
+                missing.add(subentry_id)
+            async_set_stop_missing_issue(
+                self.hass, self.config_entry, subentry, subentry_id in missing
+            )
+        self.missing = frozenset(missing)
 
     @override
     async def async_shutdown(self) -> None:
@@ -234,9 +264,13 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     @callback
     def async_static_updated(self) -> None:
-        """Start polling once the schedule opens; tell entities it changed."""
+        """Start polling once the schedule opens; poll again when it changes."""
         if self._started:
-            self.async_update_listeners()
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self.async_request_refresh(),
+                f"{DOMAIN} poll {self.config_entry.title}",
+            )
             return
         if (handle := self.static.data_or_none) is None:
             return

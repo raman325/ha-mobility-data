@@ -39,7 +39,10 @@ class GtfsFeedEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
 
 
 class GtfsSubentryEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
-    """An entity of a board, a trip or on-demand service, on its own device."""
+    """An entity of a board, a trip or on-demand service, on its own device.
+
+    Unavailable while a board's or trip's stops are gone from the schedule.
+    """
 
     _attr_has_entity_name = True
 
@@ -60,6 +63,15 @@ class GtfsSubentryEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
             identifiers={(DOMAIN, device_id)},
             name=subentry.title,
             entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the departures were read and the stops are in the schedule."""
+        return (
+            super().available
+            and self._subentry.subentry_id not in self.coordinator.static.missing
         )
 
 
