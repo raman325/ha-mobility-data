@@ -4,9 +4,10 @@ Shows how many shared bikes, e-bikes, scooters and other vehicles are
 available at docking stations and in areas you choose, for any system that
 publishes a [GBFS](https://gbfs.org) feed.
 
-Transit feeds (GTFS) can be added too: the integration downloads and
-indexes their schedules. Their stops, departures, alerts and vehicles come
-in a later release; until then a transit feed has no entities.
+For transit feeds (GTFS), it shows the next departures from the stations
+and trips you choose, with realtime predictions, service alerts and
+vehicle positions where the feed publishes them, and when on-demand
+service (GTFS-Flex) is available where you are.
 
 ## Install
 
@@ -156,6 +157,94 @@ Assistant doesn't rename entity IDs when the title changes.
 - There are no per-vehicle entities: GBFS rotates vehicle IDs after each
   trip.
 
+## Stops
+
+On a transit feed's page, **Add stop** shows the next departures from a
+station. Find the station in a zone or in a circle on the map (it starts at
+your home with a 1 km radius), then pick it. A station with several
+platforms is one choice, and its board shows every platform. You can then
+narrow the board to some routes, and to some headsigns (where the vehicle
+is going); leave either empty for all. **Change routes and headsigns**
+narrows it differently later.
+
+Each stop gets these entities:
+
+- Next departure, second departure and third departure (the last two are
+  disabled at first): when it leaves, as predicted when realtime predicts
+  it, else as scheduled. Attributes: `route_id`, `route_name`, `headsign`,
+  `scheduled_departure`, `predicted_departure`, `delay_seconds`, `realtime`,
+  `canceled` (a run realtime cancelled stays on the board, at its
+  scheduled time), `trip_id`, `service_date` (the schedule's day the run
+  belongs to: past midnight, a run often belongs to the day before; unknown
+  for a run realtime adds without a day) and `alerts` (the headers of the
+  alerts in effect when it leaves). When realtime places the vehicle:
+  `vehicle_latitude`, `vehicle_longitude`, `occupancy_status` and
+  `current_status`. Unknown when there are fewer departures.
+- Service alerts, when the feed publishes service alerts: how many alerts
+  in effect now apply to the board, with what each says (`header`,
+  `effect`, `severity`, `url`) in the `alerts` attribute. An alert applies
+  when what it names together (a route, a direction, a stop) meets in a
+  departure the board shows, scheduled or added by realtime; when it names
+  only the station or one of its platforms, or only the agency; or when it
+  names a run on the board.
+- Next vehicle, a device tracker, when the feed publishes vehicle
+  positions: the vehicle of the first departure realtime places, with its
+  route, headsign, trip and occupancy. Unavailable while no departure has
+  one.
+
+The board looks ahead as far as it takes to find three departures: over
+night, over a weekend or past a holiday.
+
+## Trips
+
+**Add trip** shows the next departures from one station to another. Find
+and pick the origin station, then the destination station, each in a zone
+or on the map. Only runs you can board at the origin and leave at the
+destination are shown; between stations with several platforms, a
+boarding reaching several destination platforms is one departure, at its
+earliest arrival.
+
+Each trip gets the same entities as a stop. Its departure sensors also have
+`scheduled_arrival` and `predicted_arrival` at the destination, and
+`is_first` and `is_last` (whether it is the first or last scheduled
+departure of its service day between the two stations). Its service alerts
+are those of a board of both stations narrowed to the routes serving both;
+when no route serves both, it shows none. A trip can't be changed; remove
+it and add another.
+
+## On-demand service
+
+**Add on-demand service** shows when on-demand service (GTFS-Flex: dial-a-
+ride, or a route that leaves its path on request) picks up or drops off in
+a circle. Choose a zone, a person or device tracker and a radius, or a spot
+on the map and a radius, as for an area; you can then narrow it to some
+routes. **Change routes** narrows it differently later. A tracker is
+accepted even when no service is near it now, since it may move where
+service is.
+
+Each one gets:
+
+- Next window, a timestamp: when service next starts, or started while it
+  is running. Attributes: `window_end`, `route_id`, `route_name`,
+  `pickup_type` and `drop_off_type` (`regular`, `none` when it doesn't
+  pick up or drop off there, `phone_agency` or `coordinate_with_driver`),
+  and, for each of pickup and drop-off that must be booked:
+  `*_booking_earliest`, `*_booking_latest`, `*_phone_number`,
+  `*_booking_url`, `*_info_url` and `*_message`.
+- Available now, a binary sensor: on while service is running.
+
+They follow the zone or tracker as an area does, and are unavailable while
+it can't be placed.
+
+## Alerts
+
+A transit feed that publishes service alerts gets an **Active alerts**
+sensor on the feed's own device: how many alerts are in effect now. Its
+`alerts` attribute lists each one in full (`id`, `header`, `description`,
+`cause`, `effect`, `severity`, `url` and `active_periods`). The `alerts`
+attributes aren't recorded in history, because a large agency's alerts
+can exceed what the recorder keeps.
+
 ## Data
 
 The integration polls every minute. Each GBFS file is re-read only once its
@@ -165,11 +254,33 @@ than every minute is fetched less often. Vehicles are fetched only while
 the system has an area. If the vehicles can't be fetched, only the area
 sensors become unavailable.
 
+Transit departures are read every minute when the feed has realtime, else
+every 5 minutes, and again just after a board's first departure leaves or
+on-demand service starts or stops, so the sensors move on at once. If a
+realtime feed can't be read, departures show the schedule until it can,
+and the log says once when it stops working and once when it's back. If
+a catalog feed's realtime refuses its API key, or wants one the feed was
+added without, Home Assistant asks for a key. A realtime feed refusing
+requests a key can't fix (one added by its URL, or one the catalog lists
+without saying how it takes a key) raises a repair issue instead;
+departures show the schedule meanwhile, or are unavailable while a
+realtime URL refuses the user name and password in it, and the issue goes
+once the feed answers again.
+
+When a new schedule no longer has a stop's or trip's stations, its entities
+become unavailable and a repair issue names it; it clears if the stations
+come back.
+
 Transit schedules are kept in `.cache/mobility_data` in your
 configuration directory, which backups leave out. Each is checked for a new
 version once a day and rebuilt only when it changed; removing the feed
-deletes it. If a schedule can't be downloaded when Home Assistant starts,
-the integration tries again every 15 minutes.
+deletes it. If a schedule can't be downloaded, or the daily check fails,
+the integration tries again in 15 minutes. When trying again soon can't
+help (the catalog no longer lists the feed or a copy of its schedule, it
+now lists the feed's ID as a bike or scooter system, or the schedule's
+download is refused), a repair issue says why, and the feed is tried once
+a day instead. A feed already open keeps its schedule meanwhile. The issue
+goes once the schedule opens or updates again.
 
 ## Credits
 
