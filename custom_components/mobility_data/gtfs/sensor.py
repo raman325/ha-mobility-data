@@ -264,21 +264,26 @@ def window_attributes(window: OnDemandWindow) -> dict[str, Any]:
         "pickup_type": vocabulary(service.pickup_type),
         "drop_off_type": vocabulary(service.drop_off_type),
     }
-    for side, booking, side_message in (
-        (
-            "pickup",
-            window.pickup_booking,
-            window.pickup_booking and window.pickup_booking.rule.pickup_message,
-        ),
-        (
-            "drop_off",
-            window.drop_off_booking,
-            window.drop_off_booking and window.drop_off_booking.rule.drop_off_message,
-        ),
+    # A rule's message is for riders booking both an on-demand pickup and
+    # drop-off; its pickup or drop-off message for those booking only that.
+    both_booked = (
+        service.pickup_booking_rule_id is not None
+        and service.drop_off_booking_rule_id is not None
+    )
+    for side, booking in (
+        ("pickup", window.pickup_booking),
+        ("drop_off", window.drop_off_booking),
     ):
         if booking is None:
             continue
         rule = booking.rule
+        side_message = (
+            None
+            if both_booked
+            else rule.pickup_message
+            if side == "pickup"
+            else rule.drop_off_message
+        )
         attributes.update(
             {
                 f"{side}_booking_earliest": booking.earliest,

@@ -25,7 +25,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.mobility_data.gtfs.const import CONF_ROUTE_IDS
+
 from . import (
+    HOSPITAL,
     MAIN_ST,
     NOW,
     STATIC_URL,
@@ -105,6 +108,56 @@ async def test_windows_open_and_close(
     next_window = hass.states.get("sensor.downtown_next_window")
     assert next_window.state == "2026-12-07T15:00:00+00:00"
     assert next_window.attributes["route_id"] == "ZONE"
+
+
+async def test_booking_message_of_each_side(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test each side's booking message is the one for riders booking it.
+
+    The rule's message is for riders booking both an on-demand pickup and
+    drop-off, as on the deviated route; its pickup or drop-off message for
+    those booking only that side, as on Dial-a-Ride, else its message.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    # Dial-a-Ride picks up at the hospital, from 09:00 like its drop-offs.
+    hospital = on_demand(
+        "hospital",
+        "Hospital",
+        {CONF_LATITUDE: HOSPITAL[0], CONF_LONGITUDE: HOSPITAL[1], CONF_RADIUS: 600},
+        "41.01000,-87.03500,600",
+    )
+    hospital["data"] = {**hospital["data"], CONF_ROUTE_IDS: ["ZONE"]}
+    await setup_feed(hass, url_feed(DOWNTOWN, hospital))
+    deviated = hass.states.get("sensor.downtown_next_window").attributes
+    assert deviated["route_id"] == "DEV"
+    assert deviated["pickup_message"] == "Call when ready"
+    assert deviated["drop_off_message"] == "Call when ready"
+    pickup_only = hass.states.get("sensor.hospital_next_window").attributes
+    assert pickup_only["route_id"] == "ZONE"
+    assert pickup_only["pickup_message"] == (
+        "Book your pickup by 5PM the business day before"
+    )
+    assert "drop_off_message" not in pickup_only
+
+
+async def test_booking_message_falls_back(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a side booked alone without its own message shows the rule's.
+
+    Dial-a-Ride drops off downtown, booked by a rule with no drop-off
+    message.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    await setup_feed(hass, url_feed(DOWNTOWN))
+    await _tick(hass, freezer, timedelta(minutes=28))
+    drop_off_only = hass.states.get("sensor.downtown_next_window").attributes
+    assert drop_off_only["route_id"] == "ZONE"
+    assert drop_off_only["drop_off_message"] == "Book by 5PM the business day before"
+    assert "pickup_message" not in drop_off_only
 
 
 async def test_following_a_zone(
