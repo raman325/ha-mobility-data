@@ -388,10 +388,41 @@ async def test_station_stored_with_all_its_platforms(
 async def test_reconfigure_stop_without_service(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a board whose stops no route serves now keeps its filters.
+    """Test a board whose stops no route serves, with no route stored, aborts.
 
-    There is nothing to pick from, and saving nothing would show every
-    route: the flow says so instead.
+    There is no route to pick from, and saving nothing would keep showing
+    every route while dropping the headsigns stored: the flow says so
+    instead, and the board keeps its filters.
+    """
+    data = {
+        CONF_STOP_IDS: ["H1"],
+        CONF_NAME: "Hospital East",
+        CONF_ROUTE_IDS: [],
+        CONF_HEADSIGNS: ["Depot"],
+    }
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        data,
+        subentry_id="hospital",
+        title="Hospital East",
+        unique_id='[["H1"],[],["Depot"]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_routes_served"
+    assert init_url_entry.subentries["hospital"].data == data
+
+
+async def test_reconfigure_keeps_routes_no_longer_served(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a stored route and headsign the stop no longer has stay offered.
+
+    No route serves the hospital now: its stored route and headsign are
+    offered and picked as stored, so saving them unchanged keeps the board
+    narrowed instead of widening it to every route and headsign.
     """
     data = {
         CONF_STOP_IDS: ["H1"],
@@ -409,9 +440,69 @@ async def test_reconfigure_stop_without_service(
         unique_id='[["H1"],["DEV"],["Depot"]]',
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
+    assert result["step_id"] == "routes"
+    assert _options(result, CONF_ROUTE_IDS) == [("DEV", "1 Deviated Line")]
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_ROUTE_IDS) == ["DEV"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["DEV"]}
+    )
+    assert result["step_id"] == "headsigns"
+    assert _options(result, CONF_HEADSIGNS) == [("Depot", "Depot")]
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_HEADSIGNS) == ["Depot"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_HEADSIGNS: ["Depot"]}
+    )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_routes_served"
+    assert result["reason"] == "reconfigure_successful"
     assert init_url_entry.subentries["hospital"].data == data
+
+
+async def test_reconfigure_keeps_a_headsign_no_longer_served(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a stored headsign the routes no longer show stays offered.
+
+    It is offered beside those shown now and picked as stored, so saving
+    unchanged keeps it.
+    """
+    data = {
+        CONF_STOP_IDS: ["C1", "C2"],
+        CONF_NAME: "Central Station",
+        CONF_ROUTE_IDS: ["EXP"],
+        CONF_HEADSIGNS: ["Airport"],
+    }
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        data,
+        subentry_id="central",
+        title="Central Station",
+        unique_id='[["C1","C2"],["EXP"],["Airport"]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "central")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["EXP"]}
+    )
+    assert result["step_id"] == "headsigns"
+    assert _options(result, CONF_HEADSIGNS) == [
+        ("Airport", "Airport"),
+        ("Depot", "Depot"),
+        ("Main St", "Main St"),
+    ]
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_HEADSIGNS) == ["Airport"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_HEADSIGNS: ["Airport"]}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["central"].data == data
 
 
 async def test_feed_closed_during_the_flow(

@@ -7,12 +7,7 @@ import json
 import sqlite3
 from typing import Any
 
-from aiomobilitydatabase.feeds import (
-    OnDemandService,
-    Route,
-    StationGroup,
-    TransitFeedHandle,
-)
+from aiomobilitydatabase.feeds import OnDemandService, StationGroup, TransitFeedHandle
 from aiomobilitydatabase.feeds.transit import group_stations
 import probatio
 
@@ -130,9 +125,21 @@ def labelled_options(labels: Mapping[str, str]) -> list[SelectOptionDict]:
     ]
 
 
-def route_options(routes: Iterable[Route]) -> list[SelectOptionDict]:
-    """Offer each route once, by its display name."""
-    return labelled_options({route.id: route.display_name for route in routes})
+def stored_route_labels(
+    handle: TransitFeedHandle, route_ids: Iterable[str]
+) -> dict[str, str]:
+    """Label stored routes by display name; by id when gone from the feed.
+
+    A reconfigure offers them beside those serving now, so a filter is
+    never widened by dropping a route the schedule no longer runs there.
+    """
+    routes = handle.routes_by_id
+    return {
+        route_id: route.display_name
+        if (route := routes.get(route_id)) is not None
+        else route_id
+        for route_id in route_ids
+    }
 
 
 def service_route_labels(services: Iterable[OnDemandService]) -> dict[str, str]:
@@ -234,13 +241,23 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
     async def async_step_routes(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Optionally narrow the board to routes serving the station."""
+        """Optionally narrow the board to routes serving the station.
+
+        A board being reconfigured is offered its stored routes too, picked
+        as stored, so one the station no longer has stays in its filter
+        unless unpicked.
+        """
         if user_input is not None:
             self._route_ids = user_input.get(CONF_ROUTE_IDS, [])
             return await self.async_step_headsigns()
         with self._reading() as handle:
             routes = await handle.get_routes_serving_stops(self._stop_ids)
-        options = route_options(routes)
+            options = labelled_options(
+                {
+                    **stored_route_labels(handle, self._route_ids),
+                    **{route.id: route.display_name for route in routes},
+                }
+            )
         if not options:
             # Nothing to narrow: a new board shows every route. A board
             # being reconfigured keeps its filters rather than losing them.
@@ -248,57 +265,45 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
                 return self.async_abort(reason="no_routes_served")
             self._route_ids = []
             return await self.async_step_headsigns()
-        offered = {option["value"] for option in options}
         return self.async_show_form(
             step_id="routes",
             data_schema=self.add_suggested_values_to_schema(
                 choices_schema(CONF_ROUTE_IDS, options),
-                {
-                    CONF_ROUTE_IDS: [
-                        route_id for route_id in self._route_ids if route_id in offered
-                    ]
-                },
+                {CONF_ROUTE_IDS: self._route_ids},
             ),
         )
 
     async def async_step_headsigns(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Optionally narrow the board to headsigns shown at the station."""
+        """Optionally narrow the board to headsigns shown at the station.
+
+        A board being reconfigured is offered its stored headsigns too,
+        picked as stored, as for its routes. With none to offer, the board
+        shows every headsign: a new one has no filter, and one being
+        reconfigured stored none to keep.
+        """
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
         # No route picked: the headsigns of every route.
         route_ids: list[str | None] = [*self._route_ids] or [None]
         with self._reading() as handle:
-            headsigns = sorted(
-                {
-                    headsign
-                    for stop_id in self._stop_ids
-                    for route_id in route_ids
-                    for headsign in await handle.get_headsigns_serving(
-                        stop_id, route_id
-                    )
-                }
-            )
-        if not headsigns:
+            headsigns = {
+                headsign
+                for stop_id in self._stop_ids
+                for route_id in route_ids
+                for headsign in await handle.get_headsigns_serving(stop_id, route_id)
+            }
+        options = labelled_options(
+            {headsign: headsign for headsign in [*self._headsigns, *headsigns]}
+        )
+        if not options:
             return self._async_finish([])
         return self.async_show_form(
             step_id="headsigns",
             data_schema=self.add_suggested_values_to_schema(
-                choices_schema(
-                    CONF_HEADSIGNS,
-                    [
-                        SelectOptionDict(value=headsign, label=headsign)
-                        for headsign in headsigns
-                    ],
-                ),
-                {
-                    CONF_HEADSIGNS: [
-                        headsign
-                        for headsign in self._headsigns
-                        if headsign in headsigns
-                    ]
-                },
+                choices_schema(CONF_HEADSIGNS, options),
+                {CONF_HEADSIGNS: self._headsigns},
             ),
         )
 
@@ -464,15 +469,9 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
             if (circle := data_circle(self.hass, self._circle)) is None:
                 return self.async_abort(reason="circle_unavailable")
             services = await handle.get_on_demand_services(circle)
-        routes = handle.routes_by_id
         self._routes = labelled_options(
             {
-                **{
-                    route_id: route.display_name
-                    if (route := routes.get(route_id)) is not None
-                    else route_id
-                    for route_id in self._route_ids
-                },
+                **stored_route_labels(handle, self._route_ids),
                 **service_route_labels(services),
             }
         )
