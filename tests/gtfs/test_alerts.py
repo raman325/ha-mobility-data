@@ -426,3 +426,89 @@ async def test_failing_alerts_source_asked_once_per_read(
     await hass.async_block_till_done(wait_background_tasks=True)
     requested = [str(call[1]) for call in aioclient_mock.mock_calls]
     assert requested.count(ALERTS_URL) == 3
+
+
+async def test_row_alerts_kept_without_feed_wide_alerts(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a board keeps its departures' alerts when the feed-wide read has none.
+
+    Only the scoped reads are skipped: the alerts on the departures shown
+    still count, each once.
+    """
+    serve_alerts(aioclient_mock)
+    original = TransitFeedHandle.get_alerts
+
+    async def feed_wide_empty(self: TransitFeedHandle, **kwargs: Any) -> Any:
+        if not kwargs:
+            return []
+        return await original(self, **kwargs)
+
+    with patch.object(TransitFeedHandle, "get_alerts", feed_wide_empty):
+        await setup_feed(hass, url_feed(*BOARDS, **REALTIME))
+    assert _service_alerts(hass, "sensor.main_st_service_alerts") == [
+        "Main St stop closed",
+        "LOC1 delayed",
+        "Express detour",
+    ]
+
+
+async def test_failing_one_of_two_alerts_sources_asked_once_per_read(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failing source beside a working one isn't asked for each board.
+
+    The feed-wide read finds the working source's alerts, but the failing
+    one's error skips the scoped reads: it is asked with the departures and
+    once feed-wide.
+    """
+    rail_alerts = "https://lakeside.example.com/rail-alerts.pb"
+
+    def serve_realtime() -> None:
+        for url in (
+            "https://lakeside.example.com/trip-updates.pb",
+            "https://lakeside.example.com/rail-trip-updates.pb",
+        ):
+            aioclient_mock.get(url, content=trip_updates_message())
+        aioclient_mock.get(
+            "https://lakeside.example.com/alerts.pb",
+            content=service_alerts_message(
+                Alert(id="1", header="Main St stop closed", stop_id="S1")
+            ),
+        )
+        aioclient_mock.get(rail_alerts, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN) + LAKESIDE_ALERTS,
+        headers={"ETag": '"v1"', "Cache-Control": "max-age=3600"},
+    )
+    serve_schedule(
+        aioclient_mock, "https://files.mobilitydatabase.org/mdb-4/latest.zip"
+    )
+    serve_realtime()
+    await setup_feed(
+        hass,
+        MockConfigEntry(
+            domain=DOMAIN,
+            title="Lakeside Transit – Buses",
+            unique_id="mdb-4",
+            data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-4"},
+            subentries_data=[
+                stop_board("main_st", "Main St", ["S1"]),
+                stop_board("central", "Central Station", ["C1", "C2"]),
+            ],
+        ),
+    )
+    assert _service_alerts(hass, "sensor.main_st_service_alerts") == [
+        "Main St stop closed"
+    ]
+    aioclient_mock.clear_requests()
+    serve_realtime()
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    requested = [str(call[1]) for call in aioclient_mock.mock_calls]
+    assert requested.count(rail_alerts) == 2

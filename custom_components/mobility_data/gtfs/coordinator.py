@@ -555,7 +555,11 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             else None
         )
         board_alerts = await self._async_board_alerts(
-            alerts or (), departures, [*boards, *trips]
+            departures,
+            [*boards, *trips],
+            # Only after a feed-wide read finding alerts, no source failing.
+            scoped=bool(alerts)
+            and self.handle.realtime_errors.get(EntityType.SERVICE_ALERTS) is None,
         )
         now = dt_util.utcnow()
         self._poll_again_by(
@@ -634,26 +638,31 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     async def _async_board_alerts(
         self,
-        alerts: Sequence[ServiceAlert],
         departures: dict[str, Sequence[Departure]],
         subentries: Sequence[ConfigSubentry],
+        *,
+        scoped: bool,
     ) -> dict[str, Sequence[ServiceAlert]]:
         """Return the alerts that apply to each board and trip.
 
         Those the library scopes to it (see :meth:`_async_scoped_alerts`),
         then those on its departures, each once. Alerts are matched as
         objects: an alert's id is unique only within its source. None apply
-        when the feed has none (``alerts``, its feed-wide read), so a failing
-        source isn't asked again for each board and trip.
+        without a service alerts source.
+
+        Without ``scoped`` (the feed-wide read found no alerts, or a source
+        failed in it), the scoped reads are skipped, so a failing source
+        isn't asked again for each board and trip; the alerts on the
+        departures are still kept.
         """
-        if not alerts:
+        if EntityType.SERVICE_ALERTS not in self.layers:
             return dict.fromkeys(departures, ())
         board_alerts: dict[str, Sequence[ServiceAlert]] = {}
         for subentry in subentries:
             rows = departures[subentry.subentry_id]
             found: list[ServiceAlert] = []
             for alert in (
-                *await self._async_scoped_alerts(subentry),
+                *(await self._async_scoped_alerts(subentry) if scoped else ()),
                 *(alert for row in rows for alert in row.alerts),
             ):
                 if alert not in found:
