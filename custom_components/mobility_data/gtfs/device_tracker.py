@@ -6,6 +6,7 @@ from aiomobilitydatabase import EntityType
 
 from homeassistant.components.device_tracker import TrackerEntity
 from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -101,6 +102,12 @@ class GtfsNextVehicleTracker(GtfsSubentryEntity, TrackerEntity):
         """Follow the vehicle of the new departures."""
         self._async_recompute()
         super()._handle_coordinator_update()
+
+    @property
+    @override
+    def entity_category(self) -> EntityCategory | None:
+        """Return None: a tracker is diagnostic, but the vehicle is the board's."""
+        return None
 
     @property
     @override
