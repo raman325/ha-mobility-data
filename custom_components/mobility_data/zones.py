@@ -66,6 +66,15 @@ LOCATION_SCHEMA = probatio.Schema(
     }
 )
 
+# A map circle that only picks something inside it, so needs no name.
+UNNAMED_LOCATION_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_LOCATION): LocationSelector(
+            LocationSelectorConfig(radius=True)
+        ),
+    }
+)
+
 TRACKER_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ENTITY_ID): EntitySelector(
@@ -92,13 +101,24 @@ class CircleKind(StrEnum):
     LOCATION = "location"
 
 
-def circle_kind(subentry: ConfigSubentry) -> CircleKind:
-    """Return how a subentry places its circle, from the keys its data has.
+class CircleRejected(Exception):
+    """Raised by a handler that can't use the circle a step placed.
+
+    The step shows its form again, with ``error`` as the form's error.
+    """
+
+    def __init__(self, error: str) -> None:
+        """Keep the error's translation key."""
+        super().__init__(error)
+        self.error = error
+
+
+def data_circle_kind(data: Mapping[str, Any]) -> CircleKind:
+    """Return how circle data places its circle, from the keys it has.
 
     A zone circle stores the zone, a tracker circle the tracker and its
     radius, and a map circle its center and radius.
     """
-    data = subentry.data
     if CONF_ZONE in data:
         return CircleKind.ZONE
     if CONF_ENTITY_ID in data:
@@ -106,15 +126,24 @@ def circle_kind(subentry: ConfigSubentry) -> CircleKind:
     return CircleKind.LOCATION
 
 
+def circle_kind(subentry: ConfigSubentry) -> CircleKind:
+    """Return how a subentry places its circle."""
+    return data_circle_kind(subentry.data)
+
+
 def subentry_circle(hass: HomeAssistant, subentry: ConfigSubentry) -> Circle | None:
-    """Return the subentry's circle now.
+    """Return the subentry's circle now (see :func:`data_circle`)."""
+    return data_circle(hass, subentry.data)
+
+
+def data_circle(hass: HomeAssistant, data: Mapping[str, Any]) -> Circle | None:
+    """Return the circle that circle data places now.
 
     None when its zone or tracker is gone or has no position, or when the
     radius isn't positive.
     """
-    data = subentry.data
     circle: Circle | None
-    match circle_kind(subentry):
+    match data_circle_kind(data):
         case CircleKind.ZONE:
             circle = _zone_circle(hass, data[CONF_ZONE])
         case CircleKind.TRACKER:
@@ -230,6 +259,18 @@ def location_unique_id(data: Mapping[str, float]) -> str:
     )
 
 
+def circle_unique_id(data: Mapping[str, Any]) -> str:
+    """Identify circle data: its zone, its tracker and radius, or its spot."""
+    match data_circle_kind(data):
+        case CircleKind.ZONE:
+            zone_id: str = data[CONF_ZONE]
+            return zone_id
+        case CircleKind.TRACKER:
+            return tracker_unique_id(data)
+        case CircleKind.LOCATION:
+            return location_unique_id(data)
+
+
 def radius_is_valid(radius: float) -> bool:
     """Return whether a radius is a finite number above 0."""
     return math.isfinite(radius) and radius > 0
@@ -242,12 +283,18 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     reconfigures a circle with change_zone, change_tracker or move. Each
     step ends in :meth:`async_circle_placed` with the circle's title, data
     and unique ID, where the handler adds or updates the subentry, or goes
-    on to its next step.
+    on to its next step. A handler that can't use a zone or map circle
+    raises :class:`CircleRejected` there, and the step asks again. A
+    handler with steps of its own ids calls ``_async_step_zone`` and
+    ``_async_step_location`` with them.
     """
 
     # The radius a new map circle or tracker circle starts with, in meters.
     # Every handler sets it.
     default_radius: float
+    # Whether a map circle is named: False when it only picks something in it,
+    # whose name the subentry then takes (its title is empty).
+    location_named = True
 
     async def async_circle_placed(
         self, title: str, data: dict[str, Any], unique_id: str
@@ -282,9 +329,12 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             if (state := self.hass.states.get(zone_id)) is None:
                 errors[CONF_ZONE] = "zone_not_found"
             else:
-                return await self.async_circle_placed(
-                    state.name, {CONF_ZONE: zone_id}, zone_id
-                )
+                try:
+                    return await self.async_circle_placed(
+                        state.name, {CONF_ZONE: zone_id}, zone_id
+                    )
+                except CircleRejected as err:
+                    errors["base"] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
@@ -344,16 +394,18 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Pick a spot on the map and a radius, starting at home."""
         return await self._async_step_location(
-            "location",
-            user_input,
-            {
-                CONF_LOCATION: {
-                    CONF_LATITUDE: self.hass.config.latitude,
-                    CONF_LONGITUDE: self.hass.config.longitude,
-                    CONF_RADIUS: self.default_radius,
-                }
-            },
+            "location", user_input, self._new_location()
         )
+
+    def _new_location(self) -> dict[str, Any]:
+        """Return where a new map circle starts: at home, the default radius."""
+        return {
+            CONF_LOCATION: {
+                CONF_LATITUDE: self.hass.config.latitude,
+                CONF_LONGITUDE: self.hass.config.longitude,
+                CONF_RADIUS: self.default_radius,
+            }
+        }
 
     async def async_step_move(
         self, user_input: dict[str, Any] | None = None
@@ -388,13 +440,17 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             if not radius_is_valid(data[CONF_RADIUS]):
                 errors[CONF_LOCATION] = "invalid_radius"
             else:
-                return await self.async_circle_placed(
-                    user_input[CONF_NAME], data, location_unique_id(data)
-                )
+                try:
+                    return await self.async_circle_placed(
+                        user_input.get(CONF_NAME, ""), data, location_unique_id(data)
+                    )
+                except CircleRejected as err:
+                    errors["base"] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                LOCATION_SCHEMA, user_input or current
+                LOCATION_SCHEMA if self.location_named else UNNAMED_LOCATION_SCHEMA,
+                user_input or current,
             ),
             errors=errors,
         )

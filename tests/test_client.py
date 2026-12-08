@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from aiomobilitydatabase.feeds import FeedParseError
+from aiomobilitydatabase.feeds.const import PROD_PUBLIC_CATALOG_URL
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
@@ -31,6 +33,23 @@ async def test_create_client(hass: HomeAssistant) -> None:
     # Closing a client leaves Home Assistant's session open.
     await client.close()
     assert not async_get_clientsession(hass).closed
+
+
+async def test_client_reads_the_default_export(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a client's export errors name the library's default export.
+
+    The GTFS feeds tell an unreadable export apart by that url.
+    """
+    aioclient_mock.get(PROD_PUBLIC_CATALOG_URL, text="not an export")
+    client = async_create_client(hass)
+    try:
+        with pytest.raises(FeedParseError) as err:
+            await client.public_catalog.get_gtfs_feed("mdb-1")
+    finally:
+        await client.close()
+    assert err.value.url == PROD_PUBLIC_CATALOG_URL
 
 
 async def test_shared_client(hass: HomeAssistant) -> None:

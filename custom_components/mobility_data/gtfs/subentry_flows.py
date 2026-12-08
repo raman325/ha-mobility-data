@@ -1,0 +1,594 @@
+"""Subentry flows of a GTFS feed: stop boards, trips and on-demand service."""
+
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
+from contextlib import contextmanager
+import json
+import sqlite3
+from typing import Any
+
+from aiomobilitydatabase.feeds import OnDemandService, StationGroup, TransitFeedHandle
+from aiomobilitydatabase.feeds.transit import group_stations
+import probatio
+
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntryState,
+    SubentryFlowResult,
+)
+from homeassistant.const import CONF_NAME
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
+
+from custom_components.mobility_data.zones import (
+    CircleKind,
+    CircleRejected,
+    CircleSubentryFlow,
+    circle_unique_id,
+    data_circle,
+    data_circle_kind,
+)
+
+from .const import (
+    CONF_DESTINATION_NAME,
+    CONF_DESTINATION_STOP_IDS,
+    CONF_HEADSIGNS,
+    CONF_ORIGIN_NAME,
+    CONF_ORIGIN_STOP_IDS,
+    CONF_ROUTE_IDS,
+    CONF_STATION_ID,
+    CONF_STOP_IDS,
+    DEFAULT_RADIUS,
+)
+from .coordinator import GtfsConfigEntry
+
+
+def unique_id_of(*parts: Iterable[str]) -> str:
+    """Identify a subentry by sorted lists of ids, unambiguously."""
+    return json.dumps([sorted(part) for part in parts], separators=(",", ":"))
+
+
+def headsign_choices(
+    shown: AbstractSet[str],
+    anywhere: AbstractSet[str],
+    serving: AbstractSet[str],
+    route_ids: Sequence[str],
+    stored: Sequence[str],
+) -> tuple[set[str], list[str]]:
+    """Return the headsigns a board offers, and those of them it picks.
+
+    ``shown``: the headsigns the picked routes show at the station now
+    (every route's, with none picked); ``anywhere``: those every route
+    shows there now; ``serving``: the routes serving the station now;
+    ``route_ids``: the routes picked; ``stored``: the headsigns the board
+    has (none for a new one).
+
+    Offered: ``shown``, and every stored one. Picked: the stored ones, but
+    for those known to match nothing on the picked routes: shown at the
+    station now only by unpicked routes, while every picked route serves
+    it (so what they show is known). While a picked route doesn't serve
+    the station now, none is dropped: it may show them when it's back.
+    """
+    known = all(route_id in serving for route_id in route_ids)
+    return set(shown) | set(stored), [
+        headsign
+        for headsign in stored
+        if not (known and headsign in anywhere and headsign not in shown)
+    ]
+
+
+def stations_in(
+    hass: HomeAssistant, handle: TransitFeedHandle, data: dict[str, Any]
+) -> dict[str, StationGroup]:
+    """Return the stations in a placed circle, or reject a circle without any.
+
+    A station is listed when one of its boarding stops is in the circle, and
+    comes with all of them: the library groups only the stops inside.
+    """
+    if (circle := data_circle(hass, data)) is None or not (
+        inside := handle.stations_in(circle)
+    ):
+        raise CircleRejected("no_stops_in_zone")
+    # Grouped by the library's own rule, over the schedule's stops of these
+    # stations only: a station's id is its stops' parent, or a lone stop's.
+    ids = {station.id for station in inside}
+    members = [
+        stop for stop in handle.stops if stop.id in ids or stop.parent_station in ids
+    ]
+    whole = {
+        station.id: station for station in group_stations(members, handle.stops_by_id)
+    }
+    return {station.id: whole[station.id] for station in inside}
+
+
+def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:
+    """Ask for one of the stations, by name; ids tell apart stations sharing one."""
+    ordered = sorted(
+        stations, key=lambda station: (station.name.casefold(), station.id)
+    )
+    names = Counter(station.name for station in ordered)
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_STATION_ID): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(
+                            value=station.id,
+                            label=station.name
+                            if names[station.name] == 1
+                            else f"{station.name} ({station.id})",
+                        )
+                        for station in ordered
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
+
+
+def choices_schema(key: str, options: Sequence[SelectOptionDict]) -> probatio.Schema:
+    """Ask for any number of the options; none means all of them."""
+    return probatio.Schema(
+        {
+            probatio.Optional(key): SelectSelector(
+                SelectSelectorConfig(
+                    options=list(options),
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
+
+
+def labelled_options(labels: Mapping[str, str]) -> list[SelectOptionDict]:
+    """Offer each id once, by its label, in the labels' order."""
+    return [
+        SelectOptionDict(value=value, label=label)
+        for value, label in sorted(
+            labels.items(), key=lambda item: (item[1].casefold(), item[0])
+        )
+    ]
+
+
+def stored_route_labels(
+    handle: TransitFeedHandle, route_ids: Iterable[str]
+) -> dict[str, str]:
+    """Label stored routes by display name; by id when gone from the feed.
+
+    A reconfigure offers them beside those serving now, so a filter is
+    never widened by dropping a route the schedule no longer runs there.
+    """
+    routes = handle.routes_by_id
+    return {
+        route_id: route.display_name
+        if (route := routes.get(route_id)) is not None
+        else route_id
+        for route_id in route_ids
+    }
+
+
+def service_route_labels(services: Iterable[OnDemandService]) -> dict[str, str]:
+    """Label the routes of on-demand services by name; by id without a record."""
+    return {
+        service.route_id: service.route.display_name
+        if service.route is not None
+        else service.route_id
+        for service in services
+    }
+
+
+class GtfsCircleFlow(CircleSubentryFlow):
+    """Steps of a GTFS subentry: a circle first, in the entry's open feed."""
+
+    default_radius = DEFAULT_RADIUS
+
+    def _feed(self) -> TransitFeedHandle:
+        """Return the entry's open feed, or abort while there is none.
+
+        The schedule opens in the background after setup, and can take
+        minutes the first time.
+        """
+        entry: GtfsConfigEntry = self._get_entry()
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or (handle := entry.runtime_data.static.data_or_none) is None
+        ):
+            raise AbortFlow("not_ready")
+        return handle
+
+    @contextmanager
+    def _reading(self) -> Iterator[TransitFeedHandle]:
+        """Read the entry's open feed, or abort while there is none.
+
+        Reloading the entry closes the feed, and a read it closes under
+        raises ``sqlite3.ProgrammingError``: the flow aborts as it would
+        before the feed opened.
+        """
+        handle = self._feed()
+        try:
+            yield handle
+        except sqlite3.ProgrammingError as err:
+            raise AbortFlow("not_ready") from err
+
+
+class StopSubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding a stop board: a station's departures, optionally narrowed."""
+
+    location_named = False
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._stations: dict[str, StationGroup] = {}
+        self._stop_ids: list[str] = []
+        self._name = ""
+        self._route_ids: list[str] = []
+        self._headsigns: list[str] = []
+        # The routes serving the station, as the routes step read them.
+        self._serving: frozenset[str] = frozenset()
+        # Whether the routes step showed its form.
+        self._routes_shown = False
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle the station is picked in."""
+        self._feed()
+        return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Narrow the board to other routes and headsigns."""
+        self._feed()
+        data = self._get_reconfigure_subentry().data
+        self._stop_ids = list(data[CONF_STOP_IDS])
+        self._name = data[CONF_NAME]
+        self._route_ids = list(data[CONF_ROUTE_IDS])
+        self._headsigns = list(data[CONF_HEADSIGNS])
+        return await self.async_step_routes()
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """List the stations in the circle."""
+        self._stations = stations_in(self.hass, self._feed(), data)
+        return await self.async_step_stop()
+
+    async def async_step_stop(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick a station."""
+        if user_input is not None:
+            station = self._stations[user_input[CONF_STATION_ID]]
+            self._stop_ids = list(station.stop_ids)
+            self._name = station.name
+            return await self.async_step_routes()
+        return self.async_show_form(
+            step_id="stop", data_schema=station_schema(self._stations.values())
+        )
+
+    async def async_step_routes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Optionally narrow the board to routes serving the station.
+
+        A board being reconfigured is offered its stored routes too, picked
+        as stored, so one the station no longer has stays in its filter
+        unless unpicked.
+        """
+        if user_input is not None:
+            self._route_ids = user_input.get(CONF_ROUTE_IDS, [])
+            return await self.async_step_headsigns()
+        with self._reading() as handle:
+            routes = await handle.get_routes_serving_stops(self._stop_ids)
+            self._serving = frozenset(route.id for route in routes)
+            options = labelled_options(
+                {
+                    **stored_route_labels(handle, self._route_ids),
+                    **{route.id: route.display_name for route in routes},
+                }
+            )
+        if not options:
+            # Nothing to narrow (none stored either): every route. A board
+            # being reconfigured is still offered its stored headsigns.
+            self._route_ids = []
+            return await self.async_step_headsigns()
+        self._routes_shown = True
+        return self.async_show_form(
+            step_id="routes",
+            data_schema=self.add_suggested_values_to_schema(
+                choices_schema(CONF_ROUTE_IDS, options),
+                {CONF_ROUTE_IDS: self._route_ids},
+            ),
+        )
+
+    async def async_step_headsigns(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Optionally narrow the board to headsigns shown at the station.
+
+        Offered and picked as :func:`headsign_choices` says. With none to
+        offer, the form is skipped and the board shows every headsign: the
+        offer holds every stored one, so a reconfigure has none to keep. A
+        reconfigure that showed no routes either aborts instead, rather
+        than end without showing anything.
+        """
+        if user_input is not None:
+            return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
+        serving = self._serving
+        with self._reading() as handle:
+            anywhere = {
+                headsign
+                for stop_id in self._stop_ids
+                for headsign in await handle.get_headsigns_serving(stop_id)
+            }
+            # Only the picked routes serving the station show any there.
+            shown = (
+                {
+                    headsign
+                    for stop_id in self._stop_ids
+                    for route_id in self._route_ids
+                    if route_id in serving
+                    for headsign in await handle.get_headsigns_serving(
+                        stop_id, route_id
+                    )
+                }
+                if self._route_ids
+                else anywhere
+            )
+        offered, picked = headsign_choices(
+            shown, anywhere, serving, self._route_ids, self._headsigns
+        )
+        if not offered:
+            if self.source == SOURCE_RECONFIGURE and not self._routes_shown:
+                return self.async_abort(reason="nothing_to_change")
+            return self._async_finish([])
+        return self.async_show_form(
+            step_id="headsigns",
+            data_schema=self.add_suggested_values_to_schema(
+                choices_schema(
+                    CONF_HEADSIGNS,
+                    labelled_options({headsign: headsign for headsign in offered}),
+                ),
+                {CONF_HEADSIGNS: picked},
+            ),
+        )
+
+    def _async_finish(self, headsigns: list[str]) -> SubentryFlowResult:
+        """Add the board, or update the one being reconfigured."""
+        data = {
+            CONF_STOP_IDS: self._stop_ids,
+            CONF_NAME: self._name,
+            CONF_ROUTE_IDS: self._route_ids,
+            CONF_HEADSIGNS: headsigns,
+        }
+        unique_id = unique_id_of(self._stop_ids, self._route_ids, headsigns)
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(title=self._name, data=data, unique_id=unique_id)
+
+
+class TripSubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding a trip: departures from one station toward another."""
+
+    location_named = False
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._stations: dict[str, StationGroup] = {}
+        self._origin: StationGroup | None = None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle the origin is picked in."""
+        self._feed()
+        return self.async_show_menu(
+            step_id="user", menu_options=["origin_zone", "origin_location"]
+        )
+
+    async def async_step_origin_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the zone the origin is in."""
+        return await self._async_step_zone("origin_zone", user_input, None)
+
+    async def async_step_origin_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the spot on the map the origin is near."""
+        return await self._async_step_location(
+            "origin_location", user_input, self._new_location()
+        )
+
+    async def async_step_destination(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle the destination is picked in."""
+        return self.async_show_menu(
+            step_id="destination",
+            menu_options=["destination_zone", "destination_location"],
+        )
+
+    async def async_step_destination_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the zone the destination is in."""
+        return await self._async_step_zone("destination_zone", user_input, None)
+
+    async def async_step_destination_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the spot on the map the destination is near."""
+        return await self._async_step_location(
+            "destination_location", user_input, self._new_location()
+        )
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """List the stations in the circle of the end being picked.
+
+        The destination can't be the origin, so the origin isn't listed; a
+        circle holding only the origin is asked for again.
+        """
+        self._stations = stations_in(self.hass, self._feed(), data)
+        if self._origin is None:
+            return await self.async_step_origin_station()
+        self._stations.pop(self._origin.id, None)
+        if not self._stations:
+            raise CircleRejected("same_station")
+        return await self.async_step_destination_station()
+
+    async def async_step_origin_station(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the station the trip starts at."""
+        if user_input is not None:
+            self._origin = self._stations[user_input[CONF_STATION_ID]]
+            return await self.async_step_destination()
+        return self.async_show_form(
+            step_id="origin_station",
+            data_schema=station_schema(self._stations.values()),
+        )
+
+    async def async_step_destination_station(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the station the trip goes to."""
+        assert self._origin is not None
+        if user_input is not None:
+            destination = self._stations[user_input[CONF_STATION_ID]]
+            return self.async_create_entry(
+                title=f"{self._origin.name} → {destination.name}",
+                data={
+                    CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
+                    CONF_ORIGIN_NAME: self._origin.name,
+                    CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
+                    CONF_DESTINATION_NAME: destination.name,
+                },
+                unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
+            )
+        return self.async_show_form(
+            step_id="destination_station",
+            data_schema=station_schema(self._stations.values()),
+        )
+
+
+class OnDemandSubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding on-demand (GTFS-Flex) service in a circle."""
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._title = ""
+        self._circle: dict[str, Any] = {}
+        self._routes: list[SelectOptionDict] = []
+        self._route_ids: list[str] = []
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle."""
+        self._feed()
+        return self.async_show_menu(
+            step_id="user", menu_options=["zone", "tracker", "location"]
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Narrow the service to other routes: those near the circle now, or kept.
+
+        The routes stored stay offered, so a tracker away from service or
+        without a position, or a zone moved or deleted, keeps them; with
+        neither, there's nothing to pick.
+        """
+        data = self._get_reconfigure_subentry().data
+        self._circle = {
+            key: value for key, value in data.items() if key != CONF_ROUTE_IDS
+        }
+        self._route_ids = list(data[CONF_ROUTE_IDS])
+        with self._reading() as handle:
+            circle = data_circle(self.hass, self._circle)
+            services = (
+                await handle.get_on_demand_services(circle)
+                if circle is not None
+                else ()
+            )
+            stored = stored_route_labels(handle, self._route_ids)
+        if circle is None and not stored:
+            return self.async_abort(reason="circle_unavailable")
+        self._routes = labelled_options({**stored, **service_route_labels(services)})
+        if not self._routes:
+            return self.async_abort(reason="no_on_demand_in_zone")
+        return await self.async_step_routes()
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """List the routes of the on-demand service in the circle.
+
+        A tracker is taken without them, away from service or without a
+        position: it moves, and service may be where it goes.
+        """
+        self._title = title
+        self._circle = data
+        self._routes = await self._async_route_options()
+        if self._routes:
+            return await self.async_step_routes()
+        if data_circle_kind(data) is CircleKind.TRACKER:
+            return self._async_finish([])
+        raise CircleRejected("no_on_demand_in_zone")
+
+    async def _async_route_options(self) -> list[SelectOptionDict]:
+        """Return the routes of the on-demand service in the circle now."""
+        with self._reading() as handle:
+            if (circle := data_circle(self.hass, self._circle)) is None:
+                return []
+            services = await handle.get_on_demand_services(circle)
+        return labelled_options(service_route_labels(services))
+
+    async def async_step_routes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Optionally narrow the service to some of its routes."""
+        if user_input is not None:
+            return self._async_finish(user_input.get(CONF_ROUTE_IDS, []))
+        # A reconfigure offers every stored route; adding stores none yet.
+        return self.async_show_form(
+            step_id="routes",
+            data_schema=self.add_suggested_values_to_schema(
+                choices_schema(CONF_ROUTE_IDS, self._routes),
+                {CONF_ROUTE_IDS: self._route_ids},
+            ),
+        )
+
+    def _async_finish(self, route_ids: list[str]) -> SubentryFlowResult:
+        """Add the service, or update the one being reconfigured."""
+        data = {**self._circle, CONF_ROUTE_IDS: route_ids}
+        unique_id = json.dumps(
+            [circle_unique_id(self._circle), sorted(route_ids)], separators=(",", ":")
+        )
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(
+            title=self._title, data=data, unique_id=unique_id
+        )

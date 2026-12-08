@@ -1,0 +1,182 @@
+# serializer version: 1
+# name: test_next_vehicle[device_tracker.central_station_next_vehicle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='stop' title='Central Station'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_central')]>,
+    'disabled_by': None,
+    'domain': 'device_tracker',
+    'entity_category': None,
+    'entity_id': 'device_tracker.central_station_next_vehicle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next vehicle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next vehicle',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_vehicle',
+    'unique_id': 'https://transit.example.com/gtfs.zip_central_next_vehicle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_next_vehicle[device_tracker.central_station_next_vehicle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Central Station Next vehicle',
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'device_tracker.central_station_next_vehicle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unavailable',
+  })
+# ---
+# name: test_next_vehicle[device_tracker.main_st_central_next_vehicle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='trip' title='Main St → Central'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_to_central')]>,
+    'disabled_by': None,
+    'domain': 'device_tracker',
+    'entity_category': None,
+    'entity_id': 'device_tracker.main_st_central_next_vehicle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next vehicle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next vehicle',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_vehicle',
+    'unique_id': 'https://transit.example.com/gtfs.zip_to_central_next_vehicle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_next_vehicle[device_tracker.main_st_central_next_vehicle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main St → Central Next vehicle',
+      <TrackerEntityStateAttribute.GPS_ACCURACY: 'gps_accuracy'>: 0,
+      'headsign': 'Central & Depot',
+      <DeviceTrackerEntityStateAttribute.IN_ZONES: 'in_zones'>: list([
+      ]),
+      <EntityStateAttribute.LATITUDE: 'latitude'>: 40.9921875,
+      <EntityStateAttribute.LONGITUDE: 'longitude'>: -86.9921875,
+      'occupancy_status': 'many_seats_available',
+      'route_id': 'LOC',
+      'route_name': '3 Local',
+      <DeviceTrackerEntityStateAttribute.SOURCE_TYPE: 'source_type'>: <SourceType.GPS: 'gps'>,
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+      'trip_id': 'LOC1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'device_tracker.main_st_central_next_vehicle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'not_home',
+  })
+# ---
+# name: test_next_vehicle[device_tracker.main_st_next_vehicle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='stop' title='Main St'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_main_st')]>,
+    'disabled_by': None,
+    'domain': 'device_tracker',
+    'entity_category': None,
+    'entity_id': 'device_tracker.main_st_next_vehicle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next vehicle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next vehicle',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_vehicle',
+    'unique_id': 'https://transit.example.com/gtfs.zip_main_st_next_vehicle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_next_vehicle[device_tracker.main_st_next_vehicle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main St Next vehicle',
+      <TrackerEntityStateAttribute.GPS_ACCURACY: 'gps_accuracy'>: 0,
+      'headsign': 'Depot',
+      <DeviceTrackerEntityStateAttribute.IN_ZONES: 'in_zones'>: list([
+      ]),
+      <EntityStateAttribute.LATITUDE: 'latitude'>: 40.9990234375,
+      <EntityStateAttribute.LONGITUDE: 'longitude'>: -86.9990234375,
+      'occupancy_status': 'many_seats_available',
+      'route_id': 'DEV',
+      'route_name': '1 Deviated Line',
+      <DeviceTrackerEntityStateAttribute.SOURCE_TYPE: 'source_type'>: <SourceType.GPS: 'gps'>,
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+      'trip_id': 'DEV1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'device_tracker.main_st_next_vehicle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'not_home',
+  })
+# ---

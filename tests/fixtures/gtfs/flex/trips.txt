@@ -1,3 +1,8 @@
-route_id,service_id,trip_id,trip_headsign
-DEV,WEEKDAYS,DEV1,Depot
-ZONE,WEEKDAYS,ZONE1,
+route_id,service_id,trip_id,trip_headsign,direction_id
+DEV,WEEKDAYS,DEV1,Depot,0
+ZONE,WEEKDAYS,ZONE1,,
+EXP,DAILY,EXP1,Depot,0
+EXP,DAILY,EXP2,Depot,0
+EXP,DAILY,EXP3,Main St,1
+LOC,DAILY,LOC1,Depot,0
+LOC,DAILY,LOC2,Depot,0

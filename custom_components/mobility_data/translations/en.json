@@ -108,7 +108,7 @@
         "data_description": {
           "api_key": "The key the producer gave you for its realtime updates."
         },
-        "description": "The realtime updates of {name} need a new API key. Enter it below. The feed's page lists its realtime feeds and how to get a key: {url}",
+        "description": "The realtime updates of {name} refuse requests without a valid API key. Enter one. The feed's page lists its realtime feeds and how to get a key: {url}",
         "title": "New API key"
       },
       "reconfigure": {
@@ -224,6 +224,72 @@
         }
       }
     },
+    "on_demand": {
+      "abort": {
+        "already_configured": "This on-demand service is already added.",
+        "circle_unavailable": "The zone or tracker can't be placed right now: the zone is gone, or the tracker reports no position. Try again once it can be placed.",
+        "no_on_demand_in_zone": "There's no on-demand service here right now, so there are no routes to pick.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+      },
+      "entry_type": "On-demand service",
+      "error": {
+        "entity_not_found": "That person or device tracker doesn't exist.",
+        "invalid_radius": "The radius must be greater than 0.",
+        "no_on_demand_in_zone": "There's no on-demand service here. This feed may have none at all.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "reconfigure": "Change routes",
+        "user": "Add on-demand service"
+      },
+      "step": {
+        "location": {
+          "data": {
+            "location": "Location",
+            "name": "Name"
+          },
+          "data_description": {
+            "location": "On-demand service picking up or dropping off inside the circle is shown.",
+            "name": "Shown as the service's device name."
+          }
+        },
+        "routes": {
+          "data": {
+            "route_ids": "Routes"
+          },
+          "data_description": {
+            "route_ids": "Show only these routes' service. Leave empty for all."
+          },
+          "title": "Narrow by route"
+        },
+        "tracker": {
+          "data": {
+            "entity_id": "Person or device tracker",
+            "radius": "Radius"
+          },
+          "data_description": {
+            "entity_id": "The service shown moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
+            "radius": "On-demand service within this distance of it is shown."
+          }
+        },
+        "user": {
+          "menu_options": {
+            "location": "A spot on the map",
+            "tracker": "A person or device tracker",
+            "zone": "A zone"
+          },
+          "title": "Where should on-demand service be shown?"
+        },
+        "zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "The service shown follows the zone when you move or resize it."
+          }
+        }
+      }
+    },
     "station": {
       "abort": {
         "already_configured": "This station is already added.",
@@ -248,10 +314,179 @@
           }
         }
       }
+    },
+    "stop": {
+      "abort": {
+        "already_configured": "This board is already added.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
+        "nothing_to_change": "No route or headsign serves this board's station now, and none is stored, so there's nothing to change."
+      },
+      "entry_type": "Stop",
+      "error": {
+        "invalid_radius": "The radius must be greater than 0.",
+        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "reconfigure": "Change routes and headsigns",
+        "user": "Add stop"
+      },
+      "step": {
+        "headsigns": {
+          "data": {
+            "headsigns": "Headsigns"
+          },
+          "data_description": {
+            "headsigns": "Show only departures toward these destinations. Leave empty for all."
+          },
+          "title": "Narrow by headsign"
+        },
+        "location": {
+          "data": {
+            "location": "Location"
+          },
+          "data_description": {
+            "location": "Stations inside the circle are listed next."
+          }
+        },
+        "routes": {
+          "data": {
+            "route_ids": "Routes"
+          },
+          "data_description": {
+            "route_ids": "Show only departures on these routes. Leave empty for all."
+          },
+          "title": "Narrow by route"
+        },
+        "stop": {
+          "data": {
+            "station_id": "Station"
+          },
+          "data_description": {
+            "station_id": "Departures from all of its platforms are shown."
+          },
+          "title": "Pick a station"
+        },
+        "user": {
+          "menu_options": {
+            "location": "A spot on the map",
+            "zone": "A zone"
+          },
+          "title": "Where is the station?"
+        },
+        "zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "Stations inside the zone are listed next."
+          }
+        }
+      }
+    },
+    "trip": {
+      "abort": {
+        "already_configured": "This trip is already added.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+      },
+      "entry_type": "Trip",
+      "error": {
+        "invalid_radius": "The radius must be greater than 0.",
+        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
+        "same_station": "The only station here is the one the trip starts from. Pick another place, or a larger radius.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "user": "Add trip"
+      },
+      "step": {
+        "destination": {
+          "menu_options": {
+            "destination_location": "A spot on the map",
+            "destination_zone": "A zone"
+          },
+          "title": "Where does the trip go?"
+        },
+        "destination_location": {
+          "data": {
+            "location": "Location"
+          },
+          "data_description": {
+            "location": "Stations inside the circle are listed next."
+          },
+          "title": "Destination"
+        },
+        "destination_station": {
+          "data": {
+            "station_id": "Station"
+          },
+          "data_description": {
+            "station_id": "Trips between any of its platforms and the other station's are shown."
+          },
+          "title": "Pick the destination station"
+        },
+        "destination_zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "Stations inside the zone are listed next."
+          },
+          "title": "Destination"
+        },
+        "origin_location": {
+          "data": {
+            "location": "Location"
+          },
+          "data_description": {
+            "location": "Stations inside the circle are listed next."
+          },
+          "title": "Origin"
+        },
+        "origin_station": {
+          "data": {
+            "station_id": "Station"
+          },
+          "data_description": {
+            "station_id": "Trips between any of its platforms and the other station's are shown."
+          },
+          "title": "Pick the origin station"
+        },
+        "origin_zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "Stations inside the zone are listed next."
+          },
+          "title": "Origin"
+        },
+        "user": {
+          "menu_options": {
+            "origin_location": "A spot on the map",
+            "origin_zone": "A zone"
+          },
+          "title": "Where does the trip start?"
+        }
+      }
     }
   },
   "entity": {
+    "binary_sensor": {
+      "available_now": {
+        "name": "Available now"
+      }
+    },
+    "device_tracker": {
+      "next_vehicle": {
+        "name": "Next vehicle"
+      }
+    },
     "sensor": {
+      "active_alerts": {
+        "name": "Active alerts",
+        "unit_of_measurement": "alerts"
+      },
       "cargo_bikes": {
         "name": "Cargo bikes",
         "unit_of_measurement": "bikes"
@@ -279,6 +514,12 @@
       "nearest_vehicle": {
         "name": "Nearest vehicle"
       },
+      "next_departure": {
+        "name": "Next departure"
+      },
+      "next_window": {
+        "name": "Next window"
+      },
       "other_vehicles": {
         "name": "Other vehicles",
         "unit_of_measurement": "vehicles"
@@ -286,6 +527,16 @@
       "scooters": {
         "name": "Scooters",
         "unit_of_measurement": "scooters"
+      },
+      "second_departure": {
+        "name": "Second departure"
+      },
+      "service_alerts": {
+        "name": "Service alerts",
+        "unit_of_measurement": "alerts"
+      },
+      "third_departure": {
+        "name": "Third departure"
       },
       "vehicles_available": {
         "name": "Vehicles available",
@@ -296,6 +547,20 @@
   "exceptions": {
     "system_changed": {
       "message": "{url} now serves a different GBFS system ({system_id}, not {expected_system_id}). Use Reconfigure to point this entry at its system's URL, or remove it."
+    }
+  },
+  "issues": {
+    "feed_unavailable": {
+      "title": "The schedule of {name} can't be read",
+      "description": "{name} can't open or update its schedule: {reason}.\n\nTrying again soon won't help, so it's tried once a day. Its boards keep the schedule they have meanwhile; until a schedule opens, its entities are unavailable. This issue goes away once the schedule opens or updates again.\n\nIf the catalog no longer lists the feed or its schedule, delete {name} and add the feed the catalog lists now. For a feed added by its URLs, delete it and add it again with a schedule URL that works. A schedule that can't be read is read again once the producer publishes a new one."
+    },
+    "realtime_auth_required": {
+      "title": "Realtime updates of {name} are refused",
+      "description": "A realtime feed of {name} refuses its requests, and a new API key can't fix that: a feed added by its URLs never gets one; the catalog doesn't say how this realtime feed takes one; or the feed's API key never reaches it, since the feed sends the request on to another server, which the key isn't sent to. Its departures show the schedule meanwhile, or are unavailable while the credentials in a realtime URL you entered are refused. This issue goes away once the realtime feed answers again.\n\nFor a feed added by its URLs, delete {name} and add it again with working credentials in that realtime URL, or without it."
+    },
+    "stop_missing": {
+      "title": "The stops of {name} are gone",
+      "description": "The schedule of {feed} no longer has the stops of {name}, so its entities are unavailable. They come back if the stops return in a later schedule.\n\nIf the agency renamed or replaced the stops, delete {name} and add it again."
     }
   }
 }

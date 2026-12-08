@@ -7,10 +7,10 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
-from custom_components.mobility_data.gtfs.const import CONF_FEED_ID
+from custom_components.mobility_data.gtfs.const import CONF_FEED_ID, CONF_STATIC_URL
 from tests import serve_catalog
 
-from . import LATEST_URL, serve_schedule
+from . import LATEST_URL, STATIC_URL, serve_schedule
 
 
 @pytest.fixture
@@ -43,3 +43,28 @@ async def init_catalog_entry(
     await hass.config_entries.async_setup(catalog_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     return catalog_entry
+
+
+@pytest.fixture
+def url_entry() -> MockConfigEntry:
+    """Return the fixture feed added by its schedule URL alone."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Flex Transit",
+        unique_id=STATIC_URL,
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_STATIC_URL: STATIC_URL},
+    )
+
+
+@pytest.fixture
+async def init_url_entry(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    url_entry: MockConfigEntry,
+) -> MockConfigEntry:
+    """Set up the feed added by URL and wait until it opened."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return url_entry

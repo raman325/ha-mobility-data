@@ -7,13 +7,13 @@ from homeassistant.core import HomeAssistant
 from .client import async_create_client
 from .const import CONF_FEED_TYPE, FeedType
 from .gbfs import async_setup_gbfs_entry
-from .gtfs import async_setup_gtfs_entry
+from .gtfs import async_open_gtfs_feed, async_setup_gtfs_entry
 from .gtfs.const import CONF_FEED_ID, CONF_STATIC_FEED_ID
 
 # The platforms with entities of each feed type.
 PLATFORMS: dict[FeedType, list[Platform]] = {
     FeedType.GBFS: [Platform.SENSOR],
-    FeedType.GTFS: [],
+    FeedType.GTFS: [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR],
 }
 
 
@@ -23,9 +23,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if feed_type is FeedType.GBFS:
         await async_setup_gbfs_entry(hass, entry)
     else:
-        await async_setup_gtfs_entry(hass, entry)
+        async_setup_gtfs_entry(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS[feed_type])
+    if feed_type is FeedType.GTFS:
+        # After the platforms: they add entities once the feed is open.
+        async_open_gtfs_feed(hass, entry)
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

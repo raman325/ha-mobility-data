@@ -21,3 +21,31 @@ STATIC_UPDATE_INTERVAL = timedelta(hours=24)
 STATIC_RETRY_INTERVAL = timedelta(minutes=15)
 # Realtime calls this soon after a download share it.
 RT_MIN_INTERVAL = timedelta(seconds=30)
+# How often departures are read, with and without a realtime source.
+REALTIME_INTERVAL = timedelta(seconds=60)
+SCHEDULE_INTERVAL = timedelta(minutes=5)
+# How many departures a board shows, and how many windows of on-demand
+# service are read.
+DEPARTURES = 3
+WINDOWS = 3
+
+SUBENTRY_TYPE_STOP = "stop"
+SUBENTRY_TYPE_TRIP = "trip"
+SUBENTRY_TYPE_ON_DEMAND = "on_demand"
+
+# Subentry data of a stop board: the station's stops, and the routes and
+# headsigns it shows (none: all). On-demand service stores its circle and
+# routes.
+CONF_STOP_IDS = "stop_ids"
+CONF_ROUTE_IDS = "route_ids"
+CONF_HEADSIGNS = "headsigns"
+# Subentry data of a trip: the stops and names of both stations.
+CONF_ORIGIN_STOP_IDS = "origin_stop_ids"
+CONF_ORIGIN_NAME = "origin_name"
+CONF_DESTINATION_STOP_IDS = "destination_stop_ids"
+CONF_DESTINATION_NAME = "destination_name"
+# The station picked in a subentry flow.
+CONF_STATION_ID = "station_id"
+
+# The radius a new map circle starts with, in meters.
+DEFAULT_RADIUS = 1000
