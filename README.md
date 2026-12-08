@@ -5,9 +5,10 @@ available at docking stations and in areas you choose, for any system that
 publishes a [GBFS](https://gbfs.org) feed.
 
 For transit feeds (GTFS), it shows the next departures from the stations
-and trips you choose, with realtime predictions, service alerts and
-vehicle positions where the feed publishes them, and when on-demand
-service (GTFS-Flex) is available where you are.
+and trips you choose, or from the stations nearest a person wherever they
+are, with realtime predictions, service alerts and vehicle positions where
+the feed publishes them, and when on-demand service (GTFS-Flex) is
+available where you are.
 
 ## Install
 
@@ -252,6 +253,43 @@ Each one gets:
 They follow the zone or tracker as an area does, and are unavailable while
 it can't be placed.
 
+## Nearby departures
+
+**Add nearby departures** shows the next departures from the stations
+nearest a person or device tracker, wherever it goes. Pick the tracker, a
+radius (500 m at first) and how many stations to keep (5 at first, up to
+20). The board keeps the stations with a stop within the radius, nearest
+first by the distance to their closest stop in it (stations as far away
+go by station ID), and shows every platform of each, also those outside
+the circle, as a stop does. A tracker without a position now is accepted:
+it may get one later. **Change tracker, radius or stations** changes any of
+the three. A board's title includes its radius, such as "Alex nearby
+(500 m)"; two boards can follow one tracker with different radii or
+station counts.
+
+Each board gets these entities:
+
+- Next departure, second departure and third departure (the last two are
+  disabled at first): the soonest departures from all its stations
+  together, with the same state and attributes as a stop's, plus
+  `station_name`, `station_id` and `distance_m` (how far the departure's
+  station is from the tracker, in whole meters).
+- Nearest station: the nearest station's name. Attributes: `station_id`
+  and `distance_m`.
+- Service alerts, when the feed publishes service alerts: as on a stop
+  showing every route, for the board's stations.
+
+The board follows the tracker as an area does (a tracker reporting only
+the zone it's in is placed at that zone's center). When it moves, the
+distances update at once; departures are read again only when the stations
+it keeps change, and until then those of a station it no longer keeps
+aren't shown. While the tracker can't be placed, every entity of the board
+is unavailable. With stations in range but no departures, the departure
+sensors are unknown and the nearest station still shows; with no station
+in range, all its entities are unknown. A nearby board has no route or
+headsign filter and no next vehicle tracker. Positions never leave Home
+Assistant: the schedule and realtime feeds are downloaded whole.
+
 ## Alerts
 
 A transit feed that publishes service alerts gets an **Active alerts**
@@ -272,7 +310,9 @@ sensors become unavailable.
 
 Transit departures are read every minute when the feed has realtime, else
 every 5 minutes, and again just after a board's first departure leaves or
-on-demand service starts or stops, so the sensors move on at once. If a
+on-demand service starts or stops, so the sensors move on at once, and when
+a nearby board's tracker moves to other stations (at most once every 10
+seconds). If a
 realtime feed can't be read, departures show the schedule until it can,
 and the log says once when it stops working and once when it's back. If
 a catalog feed's realtime refuses its API key, or wants one the feed was
