@@ -73,7 +73,7 @@ vehicles inside a circle. Choose one of:
 
 - A zone: the area follows the zone's position and size.
 - A person or device tracker, and a radius: the area moves with it.
-- A spot on the map and a radius.
+- A spot on the map, a radius and a name.
 
 **Change area** later moves or renames a map area, points a zone area at
 another zone, or gives a tracker area another tracker or radius.
@@ -101,7 +101,8 @@ station.
   platform.
 - Then narrow the board to some routes, and to some headsigns (where the
   vehicle is going, as shown at the station); leave either empty for all.
-- **Change routes and headsigns** narrows it differently later.
+
+**Change routes and headsigns** narrows it differently later.
 
 | Entity | What it shows | Notable attributes |
 | --- | --- | --- |
@@ -127,7 +128,7 @@ More: [details](docs/details.md#stops).
 | --- | --- | --- |
 | Next departure | As on a stop | As on a stop, plus `scheduled_arrival`, `predicted_arrival`, `is_first`, `is_last` |
 | Second departure, Third departure | As on a stop | As above |
-| Service alerts | As on a stop, for both stations narrowed to the routes serving both, plus those on its departures | `alerts` |
+| Service alerts | As on a stop, for a board of both stations narrowed to the routes serving both, plus those on its departures | `alerts` |
 | Next vehicle (device tracker) | As on a stop | As on a stop |
 
 More: [details](docs/details.md#trips).
@@ -141,7 +142,8 @@ circle.
 - A zone; a person or device tracker and a radius; or a spot on the map, a
   radius and a name, as for an area.
 - Narrow it to some of the routes picking up there.
-- **Change routes** narrows it differently later.
+
+**Change routes** narrows it differently later.
 
 | Entity | What it shows | Notable attributes |
 | --- | --- | --- |
