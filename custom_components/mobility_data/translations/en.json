@@ -316,6 +316,92 @@
           }
         }
       }
+    },
+    "trip": {
+      "abort": {
+        "already_configured": "This trip is already added.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+      },
+      "entry_type": "Trip",
+      "error": {
+        "invalid_radius": "The radius must be greater than 0.",
+        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
+        "same_station": "Pick a different station than the one the trip starts from.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "user": "Add trip"
+      },
+      "step": {
+        "destination": {
+          "menu_options": {
+            "destination_location": "A spot on the map",
+            "destination_zone": "A zone"
+          },
+          "title": "Where does the trip go?"
+        },
+        "destination_location": {
+          "data": {
+            "location": "Location"
+          },
+          "data_description": {
+            "location": "Stations inside the circle are listed next."
+          },
+          "title": "Destination"
+        },
+        "destination_station": {
+          "data": {
+            "station_id": "Station"
+          },
+          "data_description": {
+            "station_id": "Trips between any of its platforms and the other station's are shown."
+          },
+          "title": "Pick the destination station"
+        },
+        "destination_zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "Stations inside the zone are listed next."
+          },
+          "title": "Destination"
+        },
+        "origin_location": {
+          "data": {
+            "location": "Location"
+          },
+          "data_description": {
+            "location": "Stations inside the circle are listed next."
+          },
+          "title": "Origin"
+        },
+        "origin_station": {
+          "data": {
+            "station_id": "Station"
+          },
+          "data_description": {
+            "station_id": "Trips between any of its platforms and the other station's are shown."
+          },
+          "title": "Pick the origin station"
+        },
+        "origin_zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "Stations inside the zone are listed next."
+          },
+          "title": "Origin"
+        },
+        "user": {
+          "menu_options": {
+            "origin_location": "A spot on the map",
+            "origin_zone": "A zone"
+          },
+          "title": "Where does the trip start?"
+        }
+      }
     }
   },
   "entity": {

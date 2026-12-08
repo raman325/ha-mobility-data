@@ -23,12 +23,18 @@ STATIC_RETRY_INTERVAL = timedelta(minutes=15)
 RT_MIN_INTERVAL = timedelta(seconds=30)
 
 SUBENTRY_TYPE_STOP = "stop"
+SUBENTRY_TYPE_TRIP = "trip"
 
 # Subentry data of a stop board: the station's stops, and the routes and
 # headsigns it shows (none: all).
 CONF_STOP_IDS = "stop_ids"
 CONF_ROUTE_IDS = "route_ids"
 CONF_HEADSIGNS = "headsigns"
+# Subentry data of a trip: the stops and names of both stations.
+CONF_ORIGIN_STOP_IDS = "origin_stop_ids"
+CONF_ORIGIN_NAME = "origin_name"
+CONF_DESTINATION_STOP_IDS = "destination_stop_ids"
+CONF_DESTINATION_NAME = "destination_name"
 # The station picked in a subentry flow.
 CONF_STATION_ID = "station_id"
 

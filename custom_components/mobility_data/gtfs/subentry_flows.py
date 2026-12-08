@@ -1,4 +1,4 @@
-"""Subentry flows of a GTFS feed: stop boards."""
+"""Subentry flows of a GTFS feed: stop boards and trips."""
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -30,7 +30,11 @@ from custom_components.mobility_data.zones import (
 )
 
 from .const import (
+    CONF_DESTINATION_NAME,
+    CONF_DESTINATION_STOP_IDS,
     CONF_HEADSIGNS,
+    CONF_ORIGIN_NAME,
+    CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STATION_ID,
     CONF_STOP_IDS,
@@ -260,3 +264,108 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
                 unique_id=unique_id,
             )
         return self.async_create_entry(title=self._name, data=data, unique_id=unique_id)
+
+
+class TripSubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding a trip: departures from one station toward another."""
+
+    location_named = False
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._stations: dict[str, StationGroup] = {}
+        self._origin: StationGroup | None = None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle the origin is picked in."""
+        self._feed()
+        return self.async_show_menu(
+            step_id="user", menu_options=["origin_zone", "origin_location"]
+        )
+
+    async def async_step_origin_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the zone the origin is in."""
+        return await self._async_step_zone("origin_zone", user_input, None)
+
+    async def async_step_origin_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the spot on the map the origin is near."""
+        return await self._async_step_location(
+            "origin_location", user_input, self._new_location()
+        )
+
+    async def async_step_destination(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle the destination is picked in."""
+        return self.async_show_menu(
+            step_id="destination",
+            menu_options=["destination_zone", "destination_location"],
+        )
+
+    async def async_step_destination_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the zone the destination is in."""
+        return await self._async_step_zone("destination_zone", user_input, None)
+
+    async def async_step_destination_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the spot on the map the destination is near."""
+        return await self._async_step_location(
+            "destination_location", user_input, self._new_location()
+        )
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """List the stations in the circle of the end being picked."""
+        self._stations = stations_in(self.hass, self._feed(), data)
+        if self._origin is None:
+            return await self.async_step_origin_station()
+        return await self.async_step_destination_station()
+
+    async def async_step_origin_station(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the station the trip starts at."""
+        if user_input is not None:
+            self._origin = self._stations[user_input[CONF_STATION_ID]]
+            return await self.async_step_destination()
+        return self.async_show_form(
+            step_id="origin_station",
+            data_schema=station_schema(self._stations.values()),
+        )
+
+    async def async_step_destination_station(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the station the trip goes to."""
+        assert self._origin is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            destination = self._stations[user_input[CONF_STATION_ID]]
+            if destination.id == self._origin.id:
+                errors["base"] = "same_station"
+            else:
+                return self.async_create_entry(
+                    title=f"{self._origin.name} → {destination.name}",
+                    data={
+                        CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
+                        CONF_ORIGIN_NAME: self._origin.name,
+                        CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
+                        CONF_DESTINATION_NAME: destination.name,
+                    },
+                    unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
+                )
+        return self.async_show_form(
+            step_id="destination_station",
+            data_schema=station_schema(self._stations.values()),
+            errors=errors,
+        )
