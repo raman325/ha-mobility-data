@@ -60,6 +60,8 @@ REALTIME = {CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL}
 LAKESIDE_LATEST_URL = "https://files.mobilitydatabase.org/mdb-4/latest.zip"
 LAKESIDE_TRIP_UPDATES_URL = "https://lakeside.example.com/trip-updates.pb"
 LAKESIDE_RAIL_TRIP_UPDATES_URL = "https://lakeside.example.com/rail-trip-updates.pb"
+# Another origin mdb-1's service alerts can redirect to.
+OTHER_ALERTS_URL = "https://cdn.transit.example.com/alerts.pb"
 
 
 def _requests(aioclient_mock: AiohttpClientMocker, url: str) -> int:
@@ -197,9 +199,14 @@ async def test_realtime_down_and_back_logged_once(
 
 
 async def test_refused_api_key_starts_reauth(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test realtime refusing a catalog feed's API key asks for a new one."""
+    """Test realtime refusing a catalog feed's API key asks for a new one.
+
+    The poll fails, and no repair issue is raised: a new key fixes it.
+    """
     serve_catalog(aioclient_mock)
     serve_schedule(aioclient_mock, LATEST_URL)
     aioclient_mock.get(ALERTS_URL, status=HTTPStatus.UNAUTHORIZED)
@@ -217,6 +224,10 @@ async def test_refused_api_key_starts_reauth(
     [flow] = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert flow["context"]["source"] == SOURCE_REAUTH
     assert flow["context"]["entry_id"] == entry.entry_id
+    assert not entry.runtime_data.realtime.last_update_success
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
 
 
 async def test_realtime_needing_a_key_repair(
@@ -384,6 +395,37 @@ async def test_realtime_url_credentials_refused(
     assert "secret" not in caplog.text
 
 
+async def test_realtime_url_credentials_refused_until_answered(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test refused URL credentials fail polls that don't fetch the source too.
+
+    The source counts as refusing until it answers again, so a poll whose
+    reads didn't need it still fails, and the issue stays.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, status=HTTPStatus.UNAUTHORIZED)
+    entry = url_feed(
+        stop_board("depot", "Depot", ["S2"]),
+        **{
+            CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL.replace(
+                "https://", "https://rider:secret@"
+            )
+        },
+    )
+    await setup_feed(hass, entry)
+    with patch.object(TransitFeedHandle, "get_arrivals", return_value=[[]]):
+        await _tick(hass, freezer, timedelta(seconds=61))
+    assert not entry.runtime_data.realtime.last_update_success
+    assert hass.states.get("sensor.depot_next_departure").state == STATE_UNAVAILABLE
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+
+
 async def test_catalog_feed_without_a_key_asks_for_one(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
@@ -457,4 +499,58 @@ async def test_schedule_unreadable(
     await _tick(hass, freezer, timedelta(minutes=5, seconds=1))
     assert hass.states.get("sensor.depot_next_departure").state == (
         "2026-12-07T14:20:00+00:00"
+    )
+
+
+async def test_stored_key_shed_by_a_redirect(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a stored key a redirect sheds raises the issue, never a reauth.
+
+    The service alerts redirect to another origin, which the key isn't sent
+    to, and that refuses the request: a new key can't help, so none is
+    asked for, the schedule is shown, and the issue stays until the source
+    answers.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    aioclient_mock.get(
+        ALERTS_URL, status=HTTPStatus.FOUND, headers={"Location": OTHER_ALERTS_URL}
+    )
+    aioclient_mock.get(OTHER_ALERTS_URL, status=HTTPStatus.UNAUTHORIZED)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Buses",
+        unique_id="mdb-1",
+        data={
+            CONF_FEED_TYPE: FeedType.GTFS,
+            CONF_FEED_ID: "mdb-1",
+            CONF_API_KEY: "good",
+        },
+        subentries_data=[stop_board("depot", "Depot", ["S2"])],
+    )
+    await setup_feed(hass, entry)
+    error = entry.runtime_data.static.data.realtime_source_errors["mdb-2"]
+    assert isinstance(error, SourceAuthenticationError)
+    assert not error.credentials_sent
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
+    )
+    assert hass.states.get("sensor.depot_next_departure").state == (
+        "2026-12-07T14:20:00+00:00"
+    )
+
+    await _tick(hass, freezer, timedelta(seconds=61))
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert entry.runtime_data.realtime.last_update_success
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(ALERTS_URL, content=alerts_message())
+    await _tick(hass, freezer, timedelta(seconds=61))
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"realtime_auth_required_{entry.entry_id}"
     )

@@ -554,7 +554,7 @@
     },
     "realtime_auth_required": {
       "title": "Realtime updates of {name} are refused",
-      "description": "A realtime feed of {name} refuses its requests, and asking for an API key can't fix that: a feed added by its URLs never gets one, and the catalog doesn't say how this realtime feed takes one. Its departures show the schedule meanwhile, or are unavailable while the credentials in a realtime URL you entered are refused. This issue goes away once the realtime feed answers again.\n\nFor a feed added by its URLs, delete {name} and add it again with working credentials in that realtime URL, or without it."
+      "description": "A realtime feed of {name} refuses its requests, and a new API key can't fix that: a feed added by its URLs never gets one; the catalog doesn't say how this realtime feed takes one; or the feed's API key never reaches it, since the feed sends the request on to another server, which the key isn't sent to. Its departures show the schedule meanwhile, or are unavailable while the credentials in a realtime URL you entered are refused. This issue goes away once the realtime feed answers again.\n\nFor a feed added by its URLs, delete {name} and add it again with working credentials in that realtime URL, or without it."
     },
     "stop_missing": {
       "title": "The stops of {name} are gone",

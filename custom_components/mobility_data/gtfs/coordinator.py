@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import Enum, auto
 import logging
 import math
 import sqlite3
@@ -12,6 +13,7 @@ from typing import Any, override
 from aiomobilitydatabase import (
     Circle,
     EntityType,
+    GtfsRtFeed,
     MobilityDatabaseError,
     MobilityDatabaseNotFoundError,
 )
@@ -32,6 +34,7 @@ from aiomobilitydatabase.feeds import (
 
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -39,7 +42,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -258,6 +261,46 @@ def subentries_of_type(entry: ConfigEntry, subentry_type: str) -> list[ConfigSub
     ]
 
 
+class Refusal(Enum):
+    """What a realtime source refusing requests (401 or 403) calls for."""
+
+    # The catalog feed's API key went to the source and was refused: the poll
+    # fails, asking for a new key.
+    KEY_REFUSED = auto()
+    # The source takes a key and the catalog feed has none stored: one is
+    # asked for, and the poll succeeds.
+    NO_KEY = auto()
+    # Credentials in a realtime URL the user entered were refused: the
+    # repair issue is raised, and the poll fails until they're fixed.
+    CREDENTIALS_REFUSED = auto()
+    # Nothing the entry has, or a new key, would change it: the repair issue
+    # is raised, and the poll succeeds.
+    ISSUE = auto()
+
+
+def source_refusal(
+    entry: ConfigEntry, feed: GtfsRtFeed, error: SourceAuthenticationError
+) -> Refusal:
+    """Decide what a realtime source refusing requests calls for.
+
+    A key only helps a catalog feed's source that takes one: it is asked
+    for when the stored one was sent and refused, or none is stored. A key
+    stored but never sent (a redirect to another origin shed it) can't be
+    fixed by a new one, nor can a source that takes none. A feed added by
+    its URLs has no reauth: its refused URL credentials fail the poll, and
+    anything else it refuses only raises the issue.
+    """
+    if CONF_FEED_ID not in entry.data:
+        return Refusal.CREDENTIALS_REFUSED if error.credentials_sent else Refusal.ISSUE
+    if not takes_api_key(feed):
+        return Refusal.ISSUE
+    if error.credentials_sent:
+        return Refusal.KEY_REFUSED
+    if not entry.data.get(CONF_API_KEY):
+        return Refusal.NO_KEY
+    return Refusal.ISSUE
+
+
 class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     """Poll a feed's departures once its schedule is open.
 
@@ -398,22 +441,17 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     async def _async_update_data(self) -> GtfsRealtimeData:
         """Poll the feed, then tell how its realtime fared.
 
-        A realtime source that fails is skipped, showing the schedule. Only
-        the entry's own credentials being refused fails the poll: a catalog
-        feed's API key, which is asked for again; or credentials in a
-        realtime URL of a feed added by its URLs, which has no reauth, so a
-        repair issue says so.
+        A realtime source that fails is skipped, showing the schedule. What
+        each source refusing requests calls for is decided the same way
+        whether or not the poll raised (see :meth:`_async_refusals`).
         """
         self._poll = asyncio.current_task()
         try:
             data = await self._async_poll()
         except SourceAuthenticationError as err:
-            if CONF_FEED_ID in self.config_entry.data:
-                raise ConfigEntryAuthFailed(
-                    f"The realtime feed refused the API key: {err}"
-                ) from err
-            async_set_realtime_auth_issue(self.hass, self.config_entry, True)
-            raise UpdateFailed(
+            # The library raises only when credentials the entry gave were
+            # refused, which a source's refusal always fails the poll for.
+            raise self._async_refusals() or UpdateFailed(
                 f"Error reading departures: {failure_text(err)}"
             ) from err
         except MobilityDatabaseError as err:
@@ -421,21 +459,15 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         finally:
             self._poll = None
         self._async_realtime_fared()
+        if (failure := self._async_refusals()) is not None:
+            raise failure
         return data
 
     @callback
     def _async_realtime_fared(self) -> None:
-        """Log a realtime layer going down or coming back, once each.
-
-        A source refusing requests without the entry's credentials asks for
-        an API key when one would reach it: a catalog feed's source that
-        takes one (the catalog listed a key after the feed was added).
-        Any other refusal (a catalog source that takes no key, any source of
-        a feed added by its URLs) raises a repair issue until none is left.
-        """
-        handle = self.handle
+        """Log a realtime layer going down or coming back, once each."""
         title = self.config_entry.title
-        for layer, error in handle.realtime_errors.items():
+        for layer, error in self.handle.realtime_errors.items():
             if error is not None and layer not in self._down:
                 self._down.add(layer)
                 _LOGGER.info(
@@ -447,19 +479,42 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             elif error is None and layer in self._down:
                 self._down.discard(layer)
                 _LOGGER.info("%s of %s are back", _LAYER_NAMES[layer], title)
+
+    @callback
+    def _async_refusals(self) -> HomeAssistantError | None:
+        """Act on the realtime sources refusing requests; return what fails the poll.
+
+        Each is decided by :func:`source_refusal`. The repair issue is
+        raised while any source calls for it, and deleted once none does. A
+        refused key fails the poll as refused authentication, which asks
+        for a new key, and refused URL credentials fail it as an update; a
+        key missing asks for one and lets the poll succeed.
+        """
         # Decided per source: a layer's error is only its last failing source's.
+        handle = self.handle
         errors = handle.realtime_source_errors
-        catalog = CONF_FEED_ID in self.config_entry.data
-        # For each source refusing requests, whether a key would reach it.
-        keyed = [
-            catalog and takes_api_key(feed)
-            for feed in handle.rt_feeds
-            if feed.id is not None
-            and isinstance(errors.get(feed.id), SourceAuthenticationError)
-        ]
-        if any(keyed):
+        refused: dict[Refusal, SourceAuthenticationError] = {}
+        for feed in handle.rt_feeds:
+            if feed.id is not None and isinstance(
+                error := errors.get(feed.id), SourceAuthenticationError
+            ):
+                refused.setdefault(
+                    source_refusal(self.config_entry, feed, error), error
+                )
+        async_set_realtime_auth_issue(
+            self.hass,
+            self.config_entry,
+            Refusal.ISSUE in refused or Refusal.CREDENTIALS_REFUSED in refused,
+        )
+        if (error := refused.get(Refusal.KEY_REFUSED)) is not None:
+            return ConfigEntryAuthFailed(
+                f"The realtime feed refused the API key: {error}"
+            )
+        if (error := refused.get(Refusal.CREDENTIALS_REFUSED)) is not None:
+            return UpdateFailed(f"Error reading departures: {failure_text(error)}")
+        if Refusal.NO_KEY in refused:
             self.config_entry.async_start_reauth(self.hass)
-        async_set_realtime_auth_issue(self.hass, self.config_entry, not all(keyed))
+        return None
 
     async def _async_poll(self) -> GtfsRealtimeData:
         """Read departures, windows and alerts, and when to poll again."""

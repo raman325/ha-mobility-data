@@ -16,11 +16,12 @@ def realtime_auth_issue_id(entry: ConfigEntry) -> str:
 def async_set_realtime_auth_issue(
     hass: HomeAssistant, entry: ConfigEntry, needed: bool
 ) -> None:
-    """Raise, or delete, the issue that realtime wants a key it can't get.
+    """Raise, or delete, the issue that realtime refuses what a key can't fix.
 
-    A feed added by its URLs carries no key, and a catalog feed's key only
-    goes to realtime feeds that say where it belongs. The issue is the
-    entry's: removing the entry deletes it.
+    A feed added by its URLs carries no key; a catalog feed's key only goes
+    to realtime feeds that say where it belongs, and a redirect to another
+    origin can shed it on the way. The issue is the entry's: removing the
+    entry deletes it.
     """
     if not needed:
         ir.async_delete_issue(hass, DOMAIN, realtime_auth_issue_id(entry))
