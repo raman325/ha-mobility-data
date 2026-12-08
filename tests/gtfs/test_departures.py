@@ -1,4 +1,4 @@
-"""Tests for the departure sensors of stop boards."""
+"""Tests for the departure sensors of stop boards and trips."""
 
 from datetime import timedelta
 
@@ -21,6 +21,7 @@ from . import (
     serve_schedule,
     setup_feed,
     stop_board,
+    trip,
     trip_updates_message,
     url_feed,
 )
@@ -31,6 +32,8 @@ MAIN_ST_BOARD = stop_board("main_st", "Main St", ["S1"])
 CENTRAL_EXPRESS_BOARD = stop_board(
     "central", "Central Station", ["C1", "C2"], route_ids=["EXP"]
 )
+# LOC1 reaches both platforms from Main St, LOC2 only platform 2.
+MAIN_ST_TO_CENTRAL = trip("to_central", ("Main St", ["S1"]), ("Central", ["C1", "C2"]))
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -123,3 +126,57 @@ async def test_departure_passes(
     state = hass.states.get("sensor.main_st_next_departure")
     assert state.state == "2026-12-07T14:05:00+00:00"
     assert state.attributes["trip_id"] == "LOC1"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_trip_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a trip's next three departures, LOC1 two minutes late.
+
+    A boarding reaching both platforms is one row, its earliest arrival:
+    LOC1 at platform 1.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(
+        TRIP_UPDATES_URL, content=trip_updates_message(("LOC1", "S1", 120))
+    )
+    entry = url_feed(MAIN_ST_TO_CENTRAL, **{CONF_TRIP_UPDATES_URL: TRIP_UPDATES_URL})
+    await setup_feed(hass, entry)
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+    state = hass.states.get("sensor.main_st_central_next_departure")
+    assert state.state == "2026-12-07T14:07:00+00:00"
+    assert state.attributes["trip_id"] == "LOC1"
+    assert state.attributes["predicted_arrival"].isoformat() == (
+        "2026-12-07T14:17:00+00:00"
+    )
+    state = hass.states.get("sensor.main_st_central_second_departure")
+    assert state.state == "2026-12-07T15:05:00+00:00"
+    assert state.attributes["trip_id"] == "LOC2"
+    state = hass.states.get("sensor.main_st_central_third_departure")
+    assert state.state == "2026-12-08T14:05:00+00:00"
+    assert state.attributes["trip_id"] == "LOC1"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_trip_boardings(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test each boarding of a run is a row: LOC1 leaves from both platforms."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    await setup_feed(
+        hass, url_feed(trip("to_depot", ("Central", ["C1", "C2"]), ("Depot", ["S2"])))
+    )
+    rows = [
+        hass.states.get(f"sensor.central_depot_{which}_departure")
+        for which in ("next", "second", "third")
+    ]
+    assert [(row.state, row.attributes["trip_id"]) for row in rows] == [
+        ("2026-12-07T14:10:00+00:00", "EXP1"),
+        ("2026-12-07T14:15:00+00:00", "LOC1"),
+        ("2026-12-07T14:17:00+00:00", "LOC1"),
+    ]

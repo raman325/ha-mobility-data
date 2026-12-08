@@ -10,7 +10,13 @@ import sqlite3
 from typing import Any, override
 
 from aiomobilitydatabase import EntityType, MobilityDatabaseError
-from aiomobilitydatabase.feeds import ArrivalsQuery, StopArrival, TransitFeedHandle
+from aiomobilitydatabase.feeds import (
+    ArrivalsQuery,
+    StopArrival,
+    TransitFeedHandle,
+    TripQuery,
+    UpcomingTrip,
+)
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -21,7 +27,9 @@ from custom_components.mobility_data.client import failure_text
 from custom_components.mobility_data.const import DOMAIN
 
 from .const import (
+    CONF_DESTINATION_STOP_IDS,
     CONF_HEADSIGNS,
+    CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STOP_IDS,
     DEPARTURES,
@@ -30,6 +38,7 @@ from .const import (
     STATIC_RETRY_INTERVAL,
     STATIC_UPDATE_INTERVAL,
     SUBENTRY_TYPE_STOP,
+    SUBENTRY_TYPE_TRIP,
 )
 from .feed import async_open_feed
 
@@ -37,6 +46,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # How long after a departure leaves the board is polled again.
 _PASSED = timedelta(seconds=1)
+# A board's departure, or a trip's.
+type Departure = StopArrival | UpcomingTrip
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -105,9 +116,9 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
 
 @dataclass(frozen=True, kw_only=True)
 class GtfsRealtimeData:
-    """One poll of a feed: each board's departures, by subentry ID."""
+    """One poll of a feed: each board's and trip's departures, by subentry ID."""
 
-    departures: dict[str, list[StopArrival]]
+    departures: dict[str, Sequence[Departure]]
 
 
 def board_filter(ids: Sequence[str]) -> Sequence[str] | None:
@@ -220,6 +231,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Read each board's next departures, and when to poll again."""
         self.update_interval = self._interval
         departures = await self._async_departures()
+        departures.update(await self._async_trips())
         self._poll_again_by(
             first
             for rows in departures.values()
@@ -227,7 +239,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
         return GtfsRealtimeData(departures=departures)
 
-    async def _async_departures(self) -> dict[str, list[StopArrival]]:
+    async def _async_departures(self) -> dict[str, Sequence[Departure]]:
         """Read the next departures of each stop board."""
         boards = subentries_of_type(self.config_entry, SUBENTRY_TYPE_STOP)
         if not boards:
@@ -247,6 +259,32 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
         return {
             board.subentry_id: rows for board, rows in zip(boards, results, strict=True)
+        }
+
+    async def _async_trips(self) -> dict[str, Sequence[Departure]]:
+        """Read the next departures of each trip, station to station.
+
+        The library asks for each pair of the stations' platforms and merges
+        the answers: a boarding reaching several destination platforms is
+        one row, its earliest arrival.
+        """
+        trips = subentries_of_type(self.config_entry, SUBENTRY_TYPE_TRIP)
+        if not trips:
+            return {}
+        results = await self.handle.get_upcoming_trips(
+            [
+                TripQuery(
+                    origin_stop_ids=trip.data[CONF_ORIGIN_STOP_IDS],
+                    destination_stop_ids=trip.data[CONF_DESTINATION_STOP_IDS],
+                    limit=DEPARTURES,
+                )
+                for trip in trips
+            ],
+            with_vehicles=EntityType.VEHICLE_POSITIONS in self.layers,
+            with_alerts=EntityType.SERVICE_ALERTS in self.layers,
+        )
+        return {
+            trip.subentry_id: rows for trip, rows in zip(trips, results, strict=True)
         }
 
     def _poll_again_by(self, changes: Iterable[datetime]) -> None:

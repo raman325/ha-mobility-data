@@ -365,3 +365,198 @@
     'state': '2026-12-07T14:45:00+00:00',
   })
 # ---
+# name: test_trip_sensors[sensor.main_st_central_next_departure-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='trip' title='Main St → Central'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_to_central')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.main_st_central_next_departure',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next departure',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Next departure',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_departure',
+    'unique_id': 'https://transit.example.com/gtfs.zip_to_central_next_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_trip_sensors[sensor.main_st_central_next_departure-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'canceled': False,
+      'delay_seconds': 120,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main St → Central Next departure',
+      'headsign': 'Depot',
+      'is_first': True,
+      'is_last': True,
+      'predicted_arrival': HAFakeDatetime(2026, 12, 7, 14, 17, tzinfo=datetime.timezone.utc),
+      'predicted_departure': HAFakeDatetime(2026, 12, 7, 14, 7, tzinfo=datetime.timezone.utc),
+      'realtime': True,
+      'route_id': 'LOC',
+      'route_name': '3 Local',
+      'scheduled_arrival': HAFakeDatetime(2026, 12, 7, 14, 15, tzinfo=datetime.timezone.utc),
+      'scheduled_departure': HAFakeDatetime(2026, 12, 7, 14, 5, tzinfo=datetime.timezone.utc),
+      'service_date': HAFakeDate(2026, 12, 7),
+      'trip_id': 'LOC1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.main_st_central_next_departure',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-07T14:07:00+00:00',
+  })
+# ---
+# name: test_trip_sensors[sensor.main_st_central_second_departure-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='trip' title='Main St → Central'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_to_central')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.main_st_central_second_departure',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Second departure',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Second departure',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'second_departure',
+    'unique_id': 'https://transit.example.com/gtfs.zip_to_central_second_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_trip_sensors[sensor.main_st_central_second_departure-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'canceled': False,
+      'delay_seconds': None,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main St → Central Second departure',
+      'headsign': 'Depot',
+      'is_first': False,
+      'is_last': True,
+      'predicted_arrival': None,
+      'predicted_departure': None,
+      'realtime': False,
+      'route_id': 'LOC',
+      'route_name': '3 Local',
+      'scheduled_arrival': HAFakeDatetime(2026, 12, 7, 15, 15, tzinfo=datetime.timezone.utc),
+      'scheduled_departure': HAFakeDatetime(2026, 12, 7, 15, 5, tzinfo=datetime.timezone.utc),
+      'service_date': HAFakeDate(2026, 12, 7),
+      'trip_id': 'LOC2',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.main_st_central_second_departure',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-07T15:05:00+00:00',
+  })
+# ---
+# name: test_trip_sensors[sensor.main_st_central_third_departure-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='trip' title='Main St → Central'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'https://transit.example.com/gtfs.zip_to_central')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.main_st_central_third_departure',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Third departure',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Third departure',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'third_departure',
+    'unique_id': 'https://transit.example.com/gtfs.zip_to_central_third_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_trip_sensors[sensor.main_st_central_third_departure-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'canceled': False,
+      'delay_seconds': None,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main St → Central Third departure',
+      'headsign': 'Depot',
+      'is_first': True,
+      'is_last': True,
+      'predicted_arrival': None,
+      'predicted_departure': None,
+      'realtime': False,
+      'route_id': 'LOC',
+      'route_name': '3 Local',
+      'scheduled_arrival': HAFakeDatetime(2026, 12, 8, 14, 15, tzinfo=datetime.timezone.utc),
+      'scheduled_departure': HAFakeDatetime(2026, 12, 8, 14, 5, tzinfo=datetime.timezone.utc),
+      'service_date': HAFakeDate(2026, 12, 8),
+      'trip_id': 'LOC1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.main_st_central_third_departure',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-12-08T14:05:00+00:00',
+  })
+# ---

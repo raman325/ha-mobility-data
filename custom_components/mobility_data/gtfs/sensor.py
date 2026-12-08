@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, override
 
-from aiomobilitydatabase.feeds import StopArrival
+from aiomobilitydatabase.feeds import UpcomingTrip
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -14,8 +14,8 @@ from homeassistant.components.sensor import (
 from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import SUBENTRY_TYPE_STOP
-from .coordinator import GtfsConfigEntry, subentries_of_type
+from .const import SUBENTRY_TYPE_STOP, SUBENTRY_TYPE_TRIP
+from .coordinator import Departure, GtfsConfigEntry, subentries_of_type
 from .entity import GtfsSubentryEntity
 
 
@@ -55,12 +55,15 @@ DEPARTURE_SENSORS = (
 def async_setup_sensors(
     entry: GtfsConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    """Add each board's sensors once the feed was first polled."""
+    """Add each board's and trip's sensors once the feed was first polled."""
     coordinator = entry.runtime_data.realtime
 
     @callback
     def add_entities() -> None:
-        for subentry in subentries_of_type(entry, SUBENTRY_TYPE_STOP):
+        for subentry in (
+            *subentries_of_type(entry, SUBENTRY_TYPE_STOP),
+            *subentries_of_type(entry, SUBENTRY_TYPE_TRIP),
+        ):
             async_add_entities(
                 (
                     GtfsDepartureSensor(coordinator, subentry, description)
@@ -72,9 +75,9 @@ def async_setup_sensors(
     coordinator.async_when_ready(add_entities)
 
 
-def departure_attributes(row: StopArrival) -> dict[str, Any]:
+def departure_attributes(row: Departure) -> dict[str, Any]:
     """Return the state attributes of a departure."""
-    return {
+    attributes: dict[str, Any] = {
         "route_id": row.route_id,
         "route_name": row.route.display_name if row.route is not None else None,
         "headsign": row.headsign,
@@ -86,14 +89,22 @@ def departure_attributes(row: StopArrival) -> dict[str, Any]:
         "trip_id": row.trip_id,
         "service_date": row.service_date,
     }
+    if isinstance(row, UpcomingTrip):
+        attributes.update(
+            scheduled_arrival=row.scheduled_arrival,
+            predicted_arrival=row.predicted_arrival,
+            is_first=row.is_first,
+            is_last=row.is_last,
+        )
+    return attributes
 
 
 class GtfsDepartureSensor(GtfsSubentryEntity, SensorEntity):
-    """One of a board's next departures: when it leaves, and what it is."""
+    """One of a board's or trip's next departures: when, and what it is."""
 
     entity_description: GtfsDepartureSensorEntityDescription
 
-    def _row(self) -> StopArrival | None:
+    def _row(self) -> Departure | None:
         """Return the departure, or None when the board has fewer."""
         rows = self.coordinator.data.departures[self._subentry.subentry_id]
         index = self.entity_description.index

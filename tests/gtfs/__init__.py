@@ -36,13 +36,18 @@ from custom_components.mobility_data.const import (
 )
 from custom_components.mobility_data.gtfs.const import (
     CONF_API_KEY_URL,
+    CONF_DESTINATION_NAME,
+    CONF_DESTINATION_STOP_IDS,
     CONF_FEED_ID,
     CONF_HEADSIGNS,
     CONF_NEEDS_API_KEY,
+    CONF_ORIGIN_NAME,
+    CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STATIC_URL,
     CONF_STOP_IDS,
     SUBENTRY_TYPE_STOP,
+    SUBENTRY_TYPE_TRIP,
 )
 
 # The catalog's hosted copy of mdb-1's latest dataset (feeds_v2.csv).
@@ -247,6 +252,28 @@ def stop_board(
         title=name,
         unique_id=json.dumps(
             [sorted(stop_ids), sorted(routes), sorted(signs)], separators=(",", ":")
+        ),
+    )
+
+
+def trip(
+    subentry_id: str,
+    origin: tuple[str, list[str]],
+    destination: tuple[str, list[str]],
+) -> ConfigSubentryDataWithId:
+    """Return a trip's subentry from (name, stop ids) of each end."""
+    return ConfigSubentryDataWithId(
+        data={
+            CONF_ORIGIN_STOP_IDS: origin[1],
+            CONF_ORIGIN_NAME: origin[0],
+            CONF_DESTINATION_STOP_IDS: destination[1],
+            CONF_DESTINATION_NAME: destination[0],
+        },
+        subentry_id=subentry_id,
+        subentry_type=SUBENTRY_TYPE_TRIP,
+        title=f"{origin[0]} → {destination[0]}",
+        unique_id=json.dumps(
+            [sorted(origin[1]), sorted(destination[1])], separators=(",", ":")
         ),
     )
 
