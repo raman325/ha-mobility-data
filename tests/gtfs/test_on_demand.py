@@ -306,3 +306,50 @@ async def test_move_during_a_long_poll(
         (40.7, -74.0),
         MAIN_ST,
     ]
+
+
+async def test_move_during_the_first_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tracker moving during the first poll is read within the cooldown.
+
+    It isn't followed until the first poll ends; polling is off.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place_alex(hass, (40.7, -74.0))
+    entry = url_feed(ALEX)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    read = TransitFeedHandle.get_on_demand_windows
+    release = asyncio.Event()
+    circles: list[Circle] = []
+
+    async def get_on_demand_windows(
+        handle: TransitFeedHandle, circle: Circle, **kwargs: Any
+    ) -> Any:
+        circles.append(circle)
+        if len(circles) == 1:
+            await release.wait()
+        return await read(handle, circle, **kwargs)
+
+    with patch.object(
+        TransitFeedHandle, "get_on_demand_windows", get_on_demand_windows
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        while not circles:
+            await _let_run()
+        _place_alex(hass, MAIN_ST)
+        await _let_run()
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        for _ in range(4):
+            await _tick(hass, freezer, timedelta(seconds=10))
+    assert [(circle.latitude, circle.longitude) for circle in circles] == [
+        (40.7, -74.0),
+        MAIN_ST,
+    ]
+    assert hass.states.get("sensor.alex_500_m_next_window").state == (
+        "2026-12-07T14:05:00+00:00"
+    )

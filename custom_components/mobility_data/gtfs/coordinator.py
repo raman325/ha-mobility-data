@@ -732,7 +732,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             ],
             now,
         )
-        self._async_read_again_if_moved(nearby, services, on_demand)
+        self._async_read_again_if_moved(nearby_boards, nearby, services, on_demand)
         return GtfsRealtimeData(
             departures=departures,
             board_alerts=board_alerts,
@@ -746,6 +746,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     @callback
     def _async_read_again_if_moved(
         self,
+        nearby_boards: Sequence[ConfigSubentry],
         nearby: Mapping[str, NearbyRead],
         services: Sequence[ConfigSubentry],
         on_demand: Mapping[str, OnDemandRead],
@@ -753,15 +754,19 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Ask for another poll if what this one read moved while it ran.
 
         A move asks for a refresh itself, but the debouncer drops it when
-        its cooldown ends while a poll still holds its lock. So the poll
-        asks again as it ends, if a nearby board keeps stations other than
-        those it read (see :meth:`NearbyRead.needs_read`), or on-demand
-        service's circle is no longer the one it read. The poll holds the
-        lock now, so the debouncer calls a refresh once a cooldown from now
-        ends, rate-limited as any requested refresh, whether this poll was
-        requested or on the interval, and with the entry's polling turned
-        off. A later poll that ends stale asks again.
+        its cooldown ends while a poll still holds its lock, and no move is
+        followed until the first poll ends. So the poll asks again as it
+        ends, if a nearby board keeps stations other than those it read
+        (see :meth:`NearbyRead.needs_read`), kept again here from where its
+        tracker is now, or on-demand service's circle is no longer the one
+        it read. The poll holds the lock now, so the debouncer calls a
+        refresh once a cooldown from now ends, rate-limited as any
+        requested refresh, whether this poll was requested or on the
+        interval, and with the entry's polling turned off. A later poll
+        that ends stale asks again.
         """
+        for board in nearby_boards:
+            self._async_keep_stations(board)
         if not any(
             self.nearby[subentry_id].needs_read(read.station_ids)
             for subentry_id, read in nearby.items()

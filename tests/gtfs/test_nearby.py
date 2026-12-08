@@ -348,6 +348,50 @@ async def test_move_during_a_poll(
     assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
 
 
+@pytest.mark.parametrize("polling", [True, False], ids=["polling", "no_polling"])
+async def test_move_during_the_first_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    polling: bool,
+) -> None:
+    """Test a move during the first poll is read within the cooldown after it.
+
+    The tracker isn't followed until the first poll ends, so no move tells
+    the board; the poll finds the stations moved as it ends.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place(hass, MAIN_ST)
+    entry = url_feed(nearby_board("alex", "person.alex", 700, 5))
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=not polling)
+    release = asyncio.Event()
+    asked: list[list[Sequence[str]]] = []
+    with _hold_first_read(asked, release):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        while not asked:
+            await _let_run()
+        _place(hass, (41.006, -87.006))
+        await _let_run()
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        await _let_run()
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(asked) == 1
+        assert hass.states.get(f"{ALEX_700}_nearest_station").state == (
+            "Central Station"
+        )
+        await _tick(hass, freezer, 10)
+        assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
+        for _ in range(3):
+            await _tick(hass, freezer, 10)
+    assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
+    assert hass.states.get(f"{ALEX_700}_second_departure").attributes["station_id"] == (
+        "CENTRAL"
+    )
+
+
 async def test_moving_during_every_poll(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
