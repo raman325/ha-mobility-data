@@ -466,6 +466,34 @@ async def test_vanished_catalog_feed(
     }
 
 
+async def test_feed_id_now_realtime_is_not_listed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test an id the catalog now lists as a GTFS Realtime feed isn't opened.
+
+    The entry was added for a schedule feed: the open decides as the daily
+    check does, so the feed isn't listed (lasting) and the schedule that
+    realtime feed references isn't downloaded.
+    """
+    serve_catalog(aioclient_mock)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Transit – Alerts",
+        unique_id="mdb-2",
+        data={CONF_FEED_TYPE: FeedType.GTFS, CONF_FEED_ID: "mdb-2"},
+    )
+    await setup_feed(hass, entry)
+    coordinator = entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [CATALOG_URL]
+    issue = _feed_issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders["reason"] == (
+        "The catalog no longer lists the feed"
+    )
+
+
 async def test_lost_hosted_copy(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
