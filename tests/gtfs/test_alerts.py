@@ -1,9 +1,17 @@
 """Tests for service alerts: the feed's, each board's, and each departure's."""
 
 from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
 
+from aiomobilitydatabase.feeds import ServiceAlert, TransitFeedHandle
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import get_fixture_path, snapshot_platform
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    get_fixture_path,
+    snapshot_platform,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
@@ -294,3 +302,38 @@ async def test_alerts_where_no_route_serves(
         "Hospital East entrance moved"
     ]
     assert _service_alerts(hass, "sensor.main_st_hospital_east_service_alerts") == []
+
+
+async def test_board_removed_during_a_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a board removed while a poll reads alerts doesn't break the poll.
+
+    The poll reads the boards it started with; the removal's reload polls
+    again without the board.
+    """
+    serve_alerts(aioclient_mock)
+    entry = url_feed(*BOARDS, **REALTIME)
+    await setup_feed(hass, entry)
+    get_alerts = TransitFeedHandle.get_alerts
+
+    async def remove_central(
+        handle: TransitFeedHandle, **kwargs: Any
+    ) -> list[ServiceAlert]:
+        alerts = await get_alerts(handle, **kwargs)
+        # Removed between a board's alerts and the next board's.
+        if "central" in entry.subentries and kwargs:
+            hass.config_entries.async_remove_subentry(entry, "central")
+        return alerts
+
+    with patch.object(TransitFeedHandle, "get_alerts", remove_central):
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert "central" not in entry.subentries
+    assert "Unexpected error" not in caplog.text
+    assert hass.states.get("sensor.central_station_service_alerts") is None
+    assert hass.states.get("sensor.main_st_service_alerts").state == "3"

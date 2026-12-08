@@ -252,13 +252,18 @@ def board_filter(ids: Sequence[str]) -> Sequence[str] | None:
     return ids or None
 
 
+def of_type(
+    subentries: Iterable[ConfigSubentry], subentry_type: str
+) -> list[ConfigSubentry]:
+    """Return the subentries of one type."""
+    return [
+        subentry for subentry in subentries if subentry.subentry_type == subentry_type
+    ]
+
+
 def subentries_of_type(entry: ConfigEntry, subentry_type: str) -> list[ConfigSubentry]:
     """Return the entry's subentries of one type."""
-    return [
-        subentry
-        for subentry in entry.subentries.values()
-        if subentry.subentry_type == subentry_type
-    ]
+    return of_type(entry.subentries.values(), subentry_type)
 
 
 class Refusal(Enum):
@@ -517,17 +522,28 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         return None
 
     async def _async_poll(self) -> GtfsRealtimeData:
-        """Read departures, windows and alerts, and when to poll again."""
+        """Read departures, windows and alerts, and when to poll again.
+
+        The subentries are those the poll starts with: one removed meanwhile
+        is still read, and the reload its removal starts polls again.
+        """
         self.update_interval = self._interval
-        departures = await self._async_departures()
-        departures.update(await self._async_trips())
-        on_demand = await self._async_on_demand()
+        subentries = list(self.config_entry.subentries.values())
+        boards = of_type(subentries, SUBENTRY_TYPE_STOP)
+        trips = of_type(subentries, SUBENTRY_TYPE_TRIP)
+        departures = await self._async_departures(boards)
+        departures.update(await self._async_trips(trips))
+        on_demand = await self._async_on_demand(
+            of_type(subentries, SUBENTRY_TYPE_ON_DEMAND)
+        )
         alerts = (
             await self.handle.get_alerts()
             if EntityType.SERVICE_ALERTS in self.layers
             else None
         )
-        board_alerts = await self._async_board_alerts(alerts or (), departures)
+        board_alerts = await self._async_board_alerts(
+            alerts or (), departures, [*boards, *trips]
+        )
         now = dt_util.utcnow()
         self._poll_again_by(
             [
@@ -553,9 +569,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             alerts=alerts,
         )
 
-    async def _async_departures(self) -> dict[str, Sequence[Departure]]:
+    async def _async_departures(
+        self, boards: Sequence[ConfigSubentry]
+    ) -> dict[str, Sequence[Departure]]:
         """Read the next departures of each stop board."""
-        boards = subentries_of_type(self.config_entry, SUBENTRY_TYPE_STOP)
         if not boards:
             return {}
         results = await self.handle.get_arrivals(
@@ -575,14 +592,15 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             board.subentry_id: rows for board, rows in zip(boards, results, strict=True)
         }
 
-    async def _async_trips(self) -> dict[str, Sequence[Departure]]:
+    async def _async_trips(
+        self, trips: Sequence[ConfigSubentry]
+    ) -> dict[str, Sequence[Departure]]:
         """Read the next departures of each trip, station to station.
 
         The library asks for each pair of the stations' platforms and merges
         the answers: a boarding reaching several destination platforms is
         one row, its earliest arrival.
         """
-        trips = subentries_of_type(self.config_entry, SUBENTRY_TYPE_TRIP)
         if not trips:
             return {}
         results = await self.handle.get_upcoming_trips(
@@ -605,6 +623,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self,
         alerts: Sequence[ServiceAlert],
         departures: dict[str, Sequence[Departure]],
+        subentries: Sequence[ConfigSubentry],
     ) -> dict[str, Sequence[ServiceAlert]]:
         """Return the alerts that apply to each board and trip, in feed order.
 
@@ -614,10 +633,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         if not alerts:
             return dict.fromkeys(departures, ())
         board_alerts: dict[str, Sequence[ServiceAlert]] = {}
-        for subentry_id, rows in departures.items():
-            scoped = await self._async_scoped_alert_ids(
-                self.config_entry.subentries[subentry_id]
-            )
+        for subentry in subentries:
+            subentry_id = subentry.subentry_id
+            rows = departures[subentry_id]
+            scoped = await self._async_scoped_alert_ids(subentry)
             on_rows = {alert.id for row in rows for alert in row.alerts}
             board_alerts[subentry_id] = [
                 alert for alert in alerts if alert.id in scoped or alert.id in on_rows
@@ -654,10 +673,12 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             for alert in await handle.get_alerts(stop_ids=stop_ids, route_ids=route_ids)
         }
 
-    async def _async_on_demand(self) -> dict[str, OnDemandRead]:
+    async def _async_on_demand(
+        self, services: Sequence[ConfigSubentry]
+    ) -> dict[str, OnDemandRead]:
         """Read the next windows of each on-demand service, in its circle now."""
         reads: dict[str, OnDemandRead] = {}
-        for service in subentries_of_type(self.config_entry, SUBENTRY_TYPE_ON_DEMAND):
+        for service in services:
             circle = subentry_circle(self.hass, service)
             windows = (
                 await self.handle.get_on_demand_windows(
