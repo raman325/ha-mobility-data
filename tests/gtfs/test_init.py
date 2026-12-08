@@ -7,7 +7,11 @@ import sqlite3
 from typing import Any
 from unittest.mock import patch
 
-from aiomobilitydatabase.feeds import StaticDataInterruptedError
+from aiomobilitydatabase.feeds import (
+    FeedParseError,
+    PublicCatalog,
+    StaticDataInterruptedError,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -673,6 +677,33 @@ async def test_unreadable_export_at_open_passes(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=15))
     await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.last_update_success
+
+
+async def test_export_released_while_opening_passes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test an export error raised while the feed opens passes.
+
+    The library names the export it couldn't read back: the error is the
+    export's, not the schedule's, so there's no issue and the feed is
+    tried again in 15 minutes.
+    """
+    serve_catalog(aioclient_mock)
+    with patch.object(
+        PublicCatalog,
+        "get_transit_feed",
+        side_effect=FeedParseError(
+            "Public catalog export was released while being read; try again",
+            url=CATALOG_URL,
+        ),
+    ):
+        await setup_feed(hass, catalog_entry)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
 
 
 @pytest.mark.freeze_time(NOW)
