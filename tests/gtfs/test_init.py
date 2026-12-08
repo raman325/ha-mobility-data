@@ -8,9 +8,11 @@ import sqlite3
 from typing import Any
 from unittest.mock import patch
 
+import aiohttp
 from aiomobilitydatabase.feeds import (
     PublicCatalog,
     PublicCatalogParseError,
+    SourceConnectionError,
     StaticDataInterruptedError,
 )
 from aiomobilitydatabase.feeds._catalog_csv import CatalogRows
@@ -54,6 +56,9 @@ from . import (
     stop_board,
     url_feed,
 )
+
+# A hosted copy's URL the library refuses before any request.
+MALFORMED_LATEST_URL = "ftp://files.mobilitydatabase.org/mdb-1/latest.zip"
 
 RENAMED_AGENCY = (
     "agency_id,agency_name,agency_url,agency_timezone\n"
@@ -586,6 +591,61 @@ async def test_lost_hosted_copy(
     assert _feed_issue(hass, catalog_entry) is None
 
 
+async def test_malformed_hosted_copy_lasts(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a hosted copy's URL the library refuses to fetch raises the issue.
+
+    The refusal comes before any request and lasts until the catalog
+    changes, as the daily check decides: tried daily, not every 15 minutes.
+    """
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN).replace(
+            LATEST_URL, MALFORMED_LATEST_URL
+        ),
+        headers={"ETag": '"v0"', "Cache-Control": "max-age=3600"},
+    )
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [CATALOG_URL]
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, catalog_entry)
+    assert issue is not None
+    assert issue.translation_placeholders["reason"] == (
+        "Refusing to fetch hosted GTFS dataset URL: unsupported URL scheme"
+    )
+
+
+async def test_unreachable_hosted_copy_passes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a hosted copy that can't be reached is tried again in 15 minutes.
+
+    The failure has no HTTP status either, but the URL is one the library
+    fetches: it passes, no issue.
+    """
+    serve_catalog(aioclient_mock)
+    aioclient_mock.head(LATEST_URL, exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(LATEST_URL, exc=aiohttp.ClientConnectionError())
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert isinstance(coordinator.last_exception.__cause__, SourceConnectionError)
+    assert coordinator.last_exception.__cause__.status is None
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
+
+
 async def test_interrupted_build_is_retried_soon(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -847,6 +907,12 @@ def _changed_catalog(feeds: str, old: str, new: str) -> str:
         ),
         pytest.param(
             LATEST_URL, "", "The feed has no hosted static dataset", id="no_copy"
+        ),
+        pytest.param(
+            LATEST_URL,
+            MALFORMED_LATEST_URL,
+            "Refusing to fetch hosted GTFS dataset URL: unsupported URL scheme",
+            id="malformed_copy",
         ),
     ],
 )

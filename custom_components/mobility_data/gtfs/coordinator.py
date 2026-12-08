@@ -25,6 +25,7 @@ from aiomobilitydatabase.feeds import (
     PublicCatalogParseError,
     ServiceAlert,
     SourceAuthenticationError,
+    SourceConnectionError,
     StaticDataInterruptedError,
     StaticDataUnavailableError,
     StationGroup,
@@ -33,6 +34,7 @@ from aiomobilitydatabase.feeds import (
     TripQuery,
     UpcomingTrip,
     WrongFeedTypeError,
+    feed_url_problem,
     takes_api_key,
 )
 
@@ -136,10 +138,29 @@ def _lasting_reason(err: Exception) -> str | None:
         return "The catalog now lists the feed as another kind of feed"
     if isinstance(err, (StaticDataUnavailableError, SourceAuthenticationError)):
         return failure_text(err)
+    if isinstance(err, SourceConnectionError) and _refused_before_request(err):
+        # A malformed hosted copy's URL, until the catalog changes; a feed
+        # added by URL, until the user changes it.
+        return failure_text(err)
     if isinstance(err, FeedParseError):
         # The dataset stays unreadable until the producer publishes another.
         return f"The schedule can't be read: {err}"
     return None
+
+
+def _refused_before_request(err: SourceConnectionError) -> bool:
+    """Whether the library refused the URL before making any request.
+
+    Such a refusal has no HTTP status, and its URL is one the library
+    won't fetch: one that doesn't parse (no ``url``) or one
+    ``feed_url_problem`` refuses, such as an ``ftp://`` URL. A failure to
+    reach a source has no status either, but a URL it fetches. A URL
+    refused only for its credentials can't be told apart: the error's
+    ``url`` is given without them.
+    """
+    return err.status is None and (
+        err.url is None or feed_url_problem(err.url) is not None
+    )
 
 
 class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
