@@ -487,6 +487,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         # The stations each nearby board keeps now, by subentry ID: kept at
         # each poll, and again whenever a board's tracker moves.
         self.nearby: dict[str, NearbyRead] = {}
+        # The routes serving both ends of each trip, by subentry ID: they
+        # scope its alerts, and are read again when the schedule updates. A
+        # trip reconfigured reloads the entry, starting this afresh.
+        self._trip_routes: dict[str, list[str]] = {}
 
     @callback
     def async_when_ready(self, action: CALLBACK_TYPE) -> None:
@@ -500,6 +504,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     @callback
     def async_static_updated(self) -> None:
         """Start polling once the schedule opens; poll again when it changes."""
+        self._trip_routes.clear()
         if self._started:
             self.config_entry.async_create_background_task(
                 self.hass,
@@ -987,13 +992,18 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             if not (stop_ids := nearby[subentry.subentry_id].stop_ids):
                 return None
             return AlertsQuery(stop_ids=stop_ids, route_ids=None)
-        handle = self.handle
         origin = subentry.data[CONF_ORIGIN_STOP_IDS]
         destination = subentry.data[CONF_DESTINATION_STOP_IDS]
-        route_ids = sorted(
-            {route.id for route in await handle.get_routes_serving_stops(origin)}
-            & {route.id for route in await handle.get_routes_serving_stops(destination)}
-        )
+        if (route_ids := self._trip_routes.get(subentry.subentry_id)) is None:
+            handle = self.handle
+            route_ids = sorted(
+                {route.id for route in await handle.get_routes_serving_stops(origin)}
+                & {
+                    route.id
+                    for route in await handle.get_routes_serving_stops(destination)
+                }
+            )
+            self._trip_routes[subentry.subentry_id] = route_ids
         if not route_ids:
             return None
         return AlertsQuery(stop_ids=[*origin, *destination], route_ids=route_ids)

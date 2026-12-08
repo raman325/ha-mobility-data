@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import timedelta
 from http import HTTPStatus
+from typing import Any
 from unittest.mock import patch
 
 from aiomobilitydatabase.feeds import AlertsQuery, ServiceAlert, TransitFeedHandle
@@ -307,6 +308,49 @@ async def test_alerts_where_no_route_serves(
         "Hospital East entrance moved"
     ]
     assert _service_alerts(hass, "sensor.main_st_hospital_east_service_alerts") == []
+
+
+async def test_trip_routes_read_once_per_schedule(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a trip's routes serving both ends are read once per schedule.
+
+    They scope the trip's alerts, and change only with the schedule: polls
+    reuse them, and a schedule check reads them again.
+    """
+    serve_alerts(aioclient_mock)
+    asked: list[list[str]] = []
+    read = TransitFeedHandle.get_routes_serving_stops
+
+    async def routes_serving_stops(
+        self: TransitFeedHandle, stop_ids: Sequence[str]
+    ) -> Any:
+        asked.append(list(stop_ids))
+        return await read(self, stop_ids)
+
+    with patch.object(
+        TransitFeedHandle, "get_routes_serving_stops", routes_serving_stops
+    ):
+        entry = url_feed(*BOARDS, **REALTIME)
+        await setup_feed(hass, entry)
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert asked == [["S1"], ["C1", "C2"]]
+
+        freezer.tick(timedelta(hours=24))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert entry.runtime_data.static.last_update_success
+    assert asked == [["S1"], ["C1", "C2"], ["S1"], ["C1", "C2"]]
+    assert _service_alerts(hass, "sensor.main_st_central_service_alerts") == [
+        "Main St stop closed",
+        "Express detour",
+        "Central Station elevator out",
+        "LOC1 delayed",
+    ]
 
 
 async def test_board_removed_during_a_poll(
