@@ -132,6 +132,36 @@ async def test_user_flow_sends_the_credentials_to_every_file(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_a_files_own_credentials_win(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a listed file URL with credentials of its own is sent those.
+
+    The URL's credentials go to every other file at its origin.
+    """
+
+    def own_credentials(document: dict[str, Any]) -> None:
+        for feed in document["data"]["feeds"]:
+            if feed["name"] == "station_status":
+                feed["url"] = feed["url"].replace("https://", "https://feed:own@")
+
+    await serve_edited_feed(hass, aioclient_mock, {"gbfs": own_credentials})
+    result = await start_gbfs_url_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: V3_URL.replace("https://", "https://rider:secret@")},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    sent = {url.path: headers for _, url, _, headers in aioclient_mock.mock_calls}
+    assert sent["/v3/station_status.json"]["Authorization"] == encode_basic_auth(
+        "feed", "own"
+    )
+    assert sent["/v3/station_information.json"]["Authorization"] == (
+        encode_basic_auth("rider", "secret")
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_credentials_not_sent_to_another_origin(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
