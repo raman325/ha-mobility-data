@@ -19,6 +19,7 @@ from aiomobilitydatabase import (
 )
 from aiomobilitydatabase.feeds import (
     ArrivalsQuery,
+    FeedParseError,
     OnDemandWindow,
     ServiceAlert,
     SourceAuthenticationError,
@@ -107,7 +108,7 @@ type GtfsConfigEntry = ConfigEntry[GtfsRuntimeData]
 
 
 def _lasting_reason(err: Exception) -> str | None:
-    """Say why a schedule fails until the catalog or a source changes, if so.
+    """Say why a schedule fails until the catalog, a source or the data changes.
 
     None for a failure that passes, an interrupted build among them (it is
     a missing hosted copy too).
@@ -120,6 +121,9 @@ def _lasting_reason(err: Exception) -> str | None:
         return "The catalog now lists the feed as a bike or scooter system"
     if isinstance(err, (StaticDataUnavailableError, SourceAuthenticationError)):
         return failure_text(err)
+    if isinstance(err, FeedParseError):
+        # The dataset stays unreadable until the producer publishes another.
+        return f"The schedule can't be read: {err}"
     return None
 
 

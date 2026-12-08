@@ -550,7 +550,7 @@
   "issues": {
     "feed_unavailable": {
       "title": "The schedule of {name} can't be read",
-      "description": "{name} can't open or update its schedule: {reason}.\n\nTrying again soon won't help, so it's tried once a day. Its boards keep the schedule they have meanwhile; until a schedule opens, its entities are unavailable. This issue goes away once the schedule opens or updates again.\n\nIf the catalog no longer lists the feed or its schedule, delete {name} and add the feed the catalog lists now. For a feed added by its URLs, delete it and add it again with a schedule URL that works."
+      "description": "{name} can't open or update its schedule: {reason}.\n\nTrying again soon won't help, so it's tried once a day. Its boards keep the schedule they have meanwhile; until a schedule opens, its entities are unavailable. This issue goes away once the schedule opens or updates again.\n\nIf the catalog no longer lists the feed or its schedule, delete {name} and add the feed the catalog lists now. For a feed added by its URLs, delete it and add it again with a schedule URL that works. A schedule that can't be read is read again once the producer publishes a new one."
     },
     "realtime_auth_required": {
       "title": "Realtime updates of {name} are refused",

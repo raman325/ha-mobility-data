@@ -568,6 +568,65 @@ async def test_lasting_check_failure_keeps_the_boards(
     assert _feed_issue(hass, entry) is None
 
 
+async def test_unreadable_schedule_lasts(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a schedule that can't be read raises the issue, tried daily.
+
+    The dataset stays broken until the producer publishes another, so
+    trying again in 15 minutes doesn't help.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL, b"not a zip")
+    entry = url_feed()
+    await setup_feed(hass, entry)
+    coordinator = entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders["reason"].startswith(
+        "The schedule can't be read: "
+    )
+
+
+@pytest.mark.freeze_time(NOW)
+async def test_unreadable_new_schedule_keeps_the_boards(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new dataset that can't be read keeps the old schedule.
+
+    The issue is raised and the feed is checked daily; once the producer
+    publishes a readable dataset, the next check deletes the issue.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL, etag='"v1"')
+    entry = url_feed(stop_board("main_st", "Main St", ["S1"]))
+    await setup_feed(hass, entry)
+    coordinator = entry.runtime_data.static
+    handle = coordinator.data
+
+    aioclient_mock.clear_requests()
+    serve_schedule(aioclient_mock, STATIC_URL, b"not a zip", etag='"v2"')
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not coordinator.last_update_success
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert coordinator.data is handle
+    assert _feed_issue(hass, entry) is not None
+    state = hass.states.get("sensor.main_st_next_departure")
+    assert state.state != STATE_UNAVAILABLE
+
+    aioclient_mock.clear_requests()
+    serve_schedule(aioclient_mock, STATIC_URL, etag='"v3"')
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+    assert _feed_issue(hass, entry) is None
+
+
 def _changed_catalog(feeds: str, old: str, new: str) -> str:
     """Return the catalog export with one change to a row."""
     assert old in feeds
