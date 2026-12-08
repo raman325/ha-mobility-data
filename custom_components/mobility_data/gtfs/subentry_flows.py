@@ -55,34 +55,28 @@ def unique_id_of(*parts: Iterable[str]) -> str:
 
 
 def headsign_choices(
-    headsigns_by_route: Mapping[str, AbstractSet[str]],
+    shown: AbstractSet[str],
+    anywhere: AbstractSet[str],
+    serving: AbstractSet[str],
     route_ids: Sequence[str],
     stored: Sequence[str],
 ) -> tuple[set[str], list[str]]:
     """Return the headsigns a board offers, and those of them it picks.
 
-    ``headsigns_by_route``: the headsigns each route serving the station
-    now shows there; ``route_ids``: the routes picked (none: every route);
-    ``stored``: the headsigns the board has (none for a new one).
+    ``shown``: the headsigns the picked routes show at the station now
+    (every route's, with none picked); ``anywhere``: those every route
+    shows there now; ``serving``: the routes serving the station now;
+    ``route_ids``: the routes picked; ``stored``: the headsigns the board
+    has (none for a new one).
 
-    Offered: those the picked routes show now, and every stored one. Picked:
-    the stored ones, but for those known to match nothing on the picked
-    routes: shown at the station now only by unpicked routes, while every
-    picked route serves it (so what they show is known). While a picked
-    route doesn't serve the station now, none is dropped: it may show them
-    when it's back.
+    Offered: ``shown``, and every stored one. Picked: the stored ones, but
+    for those known to match nothing on the picked routes: shown at the
+    station now only by unpicked routes, while every picked route serves
+    it (so what they show is known). While a picked route doesn't serve
+    the station now, none is dropped: it may show them when it's back.
     """
-    picked = route_ids or list(headsigns_by_route)
-    shown = {
-        headsign
-        for route_id in picked
-        for headsign in headsigns_by_route.get(route_id, ())
-    }
-    anywhere = {
-        headsign for headsigns in headsigns_by_route.values() for headsign in headsigns
-    }
-    known = all(route_id in headsigns_by_route for route_id in picked)
-    return shown | set(stored), [
+    known = all(route_id in serving for route_id in route_ids)
+    return set(shown) | set(stored), [
         headsign
         for headsign in stored
         if not (known and headsign in anywhere and headsign not in shown)
@@ -323,18 +317,31 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         if user_input is not None:
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
         with self._reading() as handle:
-            headsigns_by_route = {
-                route.id: {
-                    headsign
-                    for stop_id in self._stop_ids
-                    for headsign in await handle.get_headsigns_serving(
-                        stop_id, route.id
-                    )
-                }
+            serving = {
+                route.id
                 for route in await handle.get_routes_serving_stops(self._stop_ids)
             }
+            anywhere = {
+                headsign
+                for stop_id in self._stop_ids
+                for headsign in await handle.get_headsigns_serving(stop_id)
+            }
+            # Only the picked routes serving the station show any there.
+            shown = (
+                {
+                    headsign
+                    for stop_id in self._stop_ids
+                    for route_id in self._route_ids
+                    if route_id in serving
+                    for headsign in await handle.get_headsigns_serving(
+                        stop_id, route_id
+                    )
+                }
+                if self._route_ids
+                else anywhere
+            )
         offered, picked = headsign_choices(
-            headsigns_by_route, self._route_ids, self._headsigns
+            shown, anywhere, serving, self._route_ids, self._headsigns
         )
         if not offered and self.source != SOURCE_RECONFIGURE:
             return self._async_finish([])

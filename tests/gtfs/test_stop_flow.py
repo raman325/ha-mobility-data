@@ -2,7 +2,9 @@
 
 from http import HTTPStatus
 from types import MappingProxyType
+from unittest.mock import patch
 
+from aiomobilitydatabase.feeds import TransitFeedHandle
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -684,7 +686,57 @@ def test_headsign_choices(
     picked: list[str],
 ) -> None:
     """Test which headsigns a board offers and picks."""
-    assert headsign_choices(CENTRAL_HEADSIGNS, route_ids, stored) == (offered, picked)
+    anywhere = set().union(*CENTRAL_HEADSIGNS.values())
+    shown = (
+        set().union(*(CENTRAL_HEADSIGNS.get(route_id, set()) for route_id in route_ids))
+        if route_ids
+        else anywhere
+    )
+    assert headsign_choices(
+        shown, anywhere, set(CENTRAL_HEADSIGNS), route_ids, stored
+    ) == (offered, picked)
+
+
+async def test_headsigns_read_for_the_picked_routes_only(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test the headsigns are read once per stop, and per picked route there.
+
+    Main St is served by three routes; picking the Local reads the stop's
+    headsigns of every route and of the Local, not of each route.
+    """
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        {
+            CONF_STOP_IDS: ["S1"],
+            CONF_NAME: "Main St",
+            CONF_ROUTE_IDS: [],
+            CONF_HEADSIGNS: [],
+        },
+        subentry_id="main_st",
+        title="Main St",
+        unique_id='[["S1"],[],[]]',
+    )
+    handle = init_url_entry.runtime_data.static.data
+    assert {route.id for route in await handle.get_routes_serving_stops(["S1"])} == {
+        "DEV",
+        "EXP",
+        "LOC",
+    }
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "main_st")
+    with patch.object(
+        TransitFeedHandle,
+        "get_headsigns_serving",
+        autospec=True,
+        side_effect=TransitFeedHandle.get_headsigns_serving,
+    ) as reads:
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_ROUTE_IDS: ["LOC"]}
+        )
+    assert result["step_id"] == "headsigns"
+    assert [call.args[1:] for call in reads.call_args_list] == [("S1",), ("S1", "LOC")]
 
 
 async def test_feed_closed_during_the_flow(
