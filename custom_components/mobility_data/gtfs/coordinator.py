@@ -111,7 +111,8 @@ def _lasting_reason(err: Exception) -> str | None:
     """Say why a schedule fails until the catalog, a source or the data changes.
 
     None for a failure that passes, an interrupted build among them (it is
-    a missing hosted copy too).
+    a missing hosted copy too), and an export that can't be read
+    (``CatalogUnreadableError``): MobilityData republishes it.
     """
     if isinstance(err, StaticDataInterruptedError):
         return None
@@ -123,6 +124,7 @@ def _lasting_reason(err: Exception) -> str | None:
         return failure_text(err)
     if isinstance(err, FeedParseError):
         # The dataset stays unreadable until the producer publishes another.
+        # The export's own parse error comes as CatalogUnreadableError.
         return f"The schedule can't be read: {err}"
     return None
 

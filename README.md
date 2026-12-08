@@ -286,8 +286,8 @@ come back.
 Transit schedules are kept in `.cache/mobility_data` in your
 configuration directory, which backups leave out. Each is checked for a new
 version once a day and rebuilt only when it changed; removing the feed
-deletes it. If a schedule can't be downloaded, or the daily check fails,
-the integration tries again in 15 minutes. When trying again soon can't
+deletes it. If a schedule can't be downloaded, the catalog can't be read,
+or the daily check fails, the integration tries again in 15 minutes. When trying again soon can't
 help (the catalog no longer lists the feed or a copy of its schedule, it
 now lists the feed's ID as a bike or scooter system, the schedule's
 download is refused, or the schedule can't be read until the producer

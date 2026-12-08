@@ -627,6 +627,82 @@ async def test_unreadable_new_schedule_keeps_the_boards(
     assert _feed_issue(hass, entry) is None
 
 
+async def test_unreadable_catalog_schedule_lasts(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a catalog feed's hosted dataset that can't be read lasts.
+
+    The export reads, so the dataset is what's broken: the issue is raised
+    and the feed is tried daily.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, b"not a zip")
+    await setup_feed(hass, catalog_entry)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, catalog_entry)
+    assert issue is not None
+    assert issue.translation_placeholders["reason"].startswith(
+        "The schedule can't be read: "
+    )
+
+
+async def test_unreadable_export_at_open_passes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test an export that can't be read passes when the feed opens.
+
+    MobilityData republishes it: no issue, and the feed is tried again in
+    15 minutes, opening once the export reads.
+    """
+    aioclient_mock.get(CATALOG_URL, text="not an export")
+    await setup_feed(hass, catalog_entry)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
+
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=15))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+
+
+@pytest.mark.freeze_time(NOW)
+async def test_unreadable_export_at_check_passes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test an export that can't be read at the daily check passes.
+
+    The schedule is kept, with no issue, and tried again in 15 minutes.
+    """
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    await setup_feed(hass, catalog_entry)
+    coordinator = catalog_entry.runtime_data.static
+    handle = coordinator.data
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(CATALOG_URL, text="not an export", headers={"ETag": '"v2"'})
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not coordinator.last_update_success
+    assert coordinator.data is handle
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
+
+
 def _changed_catalog(feeds: str, old: str, new: str) -> str:
     """Return the catalog export with one change to a row."""
     assert old in feeds
