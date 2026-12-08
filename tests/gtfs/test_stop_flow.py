@@ -1,11 +1,12 @@
 """Tests for adding and reconfiguring GTFS stop boards."""
 
 from http import HTTPStatus
+from types import MappingProxyType
 
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigSubentry
 from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LOCATION,
@@ -453,3 +454,62 @@ async def test_feed_closed_before_the_headsigns(
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ready"
+
+
+async def test_reconfigure_not_ready(
+    hass: HomeAssistant, catalog_entry: MockConfigEntry
+) -> None:
+    """Test a board can't be changed before the feed's schedule opens."""
+    catalog_entry.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(
+        catalog_entry,
+        ConfigSubentry(
+            data=MappingProxyType(
+                {
+                    CONF_STOP_IDS: ["S1"],
+                    CONF_NAME: "Main St",
+                    CONF_ROUTE_IDS: [],
+                    CONF_HEADSIGNS: [],
+                }
+            ),
+            subentry_id="main_st",
+            subentry_type=SUBENTRY_TYPE_STOP,
+            title="Main St",
+            unique_id='[["S1"],[],[]]',
+        ),
+    )
+    result = await catalog_entry.start_subentry_reconfigure_flow(hass, "main_st")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
+
+
+async def test_reconfigure_to_another_boards_filters(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a board can't be narrowed to the filters another board has."""
+    for subentry_id, route_ids, unique_id in (
+        ("all", [], '[["S1"],[],[]]'),
+        ("express", ["EXP"], '[["S1"],["EXP"],[]]'),
+    ):
+        await add_subentry(
+            hass,
+            init_url_entry,
+            SUBENTRY_TYPE_STOP,
+            {
+                CONF_STOP_IDS: ["S1"],
+                CONF_NAME: "Main St",
+                CONF_ROUTE_IDS: route_ids,
+                CONF_HEADSIGNS: [],
+            },
+            subentry_id=subentry_id,
+            title="Main St",
+            unique_id=unique_id,
+        )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "express")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: []}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert init_url_entry.subentries["express"].data[CONF_ROUTE_IDS] == ["EXP"]

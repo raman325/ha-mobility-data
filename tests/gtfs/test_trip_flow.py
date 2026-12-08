@@ -203,3 +203,15 @@ async def test_trip_ends_stored_with_all_their_platforms(
     [subentry] = init_url_entry.subentries.values()
     assert subentry.unique_id == '[["C1","C2"],["S2"]]'
     assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C1", "C2"]
+
+
+async def test_not_ready_until_the_schedule_opens(
+    hass: HomeAssistant, catalog_entry: MockConfigEntry
+) -> None:
+    """Test trips can't be added before the feed is loaded and its schedule open."""
+    catalog_entry.add_to_hass(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (catalog_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"

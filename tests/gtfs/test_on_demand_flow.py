@@ -1,8 +1,10 @@
 """Tests for adding and reconfiguring GTFS on-demand service."""
 
+from types import MappingProxyType
+
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigSubentry
 from homeassistant.const import (
     CONF_ENTITY_ID,
     CONF_LATITUDE,
@@ -358,3 +360,54 @@ async def test_feed_closed_before_reconfiguring(
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ready"
+
+
+async def test_not_ready_until_the_schedule_opens(
+    hass: HomeAssistant, catalog_entry: MockConfigEntry
+) -> None:
+    """Test service can't be added or changed before the schedule opens."""
+    set_zone(hass, "zone.town", MAIN_ST, 500)
+    catalog_entry.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(
+        catalog_entry,
+        ConfigSubentry(
+            data=MappingProxyType({CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []}),
+            subentry_id="town",
+            subentry_type=SUBENTRY_TYPE_ON_DEMAND,
+            title="town",
+            unique_id='["zone.town",[]]',
+        ),
+    )
+    result = await hass.config_entries.subentries.async_init(
+        (catalog_entry.entry_id, SUBENTRY_TYPE_ON_DEMAND),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
+    result = await catalog_entry.start_subentry_reconfigure_flow(hass, "town")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
+
+
+async def test_reconfigure_to_another_services_routes(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test routes another service of the same zone has can't be picked."""
+    set_zone(hass, "zone.town", MAIN_ST, 500)
+    for subentry_id, route_ids in (("dev", ["DEV"]), ("zone", ["ZONE"])):
+        await add_subentry(
+            hass,
+            init_url_entry,
+            SUBENTRY_TYPE_ON_DEMAND,
+            {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: route_ids},
+            subentry_id=subentry_id,
+            title="town",
+            unique_id=f'["zone.town",["{route_ids[0]}"]]',
+        )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "zone")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["DEV"]}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert init_url_entry.subentries["zone"].data[CONF_ROUTE_IDS] == ["ZONE"]
