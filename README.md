@@ -67,8 +67,8 @@ in it, as `https://user:password@host/…`. They are sent to each of the
 system's files at that URL's address (scheme, host and port), through a
 redirect too while it stays there, and never to another address: a system
 whose files elsewhere refuse access can't be added. A file the system
-lists with a user name and password of its own gets those instead. They
-are kept out of the entry's ID and title.
+lists with a user name and password of its own gets those instead. The
+URL's credentials are kept out of the entry's ID and title.
 
 The search lists transit feeds too, under **Transit schedules (GTFS)**.
 Feeds the catalog gives a status other than active (inactive, deprecated,
@@ -220,9 +220,9 @@ Each trip gets the same entities as a stop. Its departure sensors also have
 `scheduled_arrival` and `predicted_arrival` at the destination, and
 `is_first` and `is_last` (whether it is the first or last scheduled
 departure of its service day between the two stations). Its service alerts
-are those of a board of both stations narrowed to the routes serving both;
-when no route serves both, it shows none. A trip can't be changed; remove
-it and add another.
+are those of a board of both stations narrowed to the routes serving both,
+and those on its departures; when no route serves both, only those on its
+departures. A trip can't be changed; remove it and add another.
 
 ## On-demand service
 
@@ -242,8 +242,9 @@ Each one gets:
 
 - Next window, a timestamp: when service next picks up, or started while
   it is picking up. Attributes: `window_end`, `route_id`, `route_name`,
-  `pickup_type` (`regular`, `phone_agency` or `coordinate_with_driver`)
-  and `drop_off_type` (the same, or `none` when it doesn't drop off
+  `pickup_type` (`regular`, `phone_agency` or `coordinate_with_driver`;
+  empty when the schedule's value can't be read, which counts as picking
+  up) and `drop_off_type` (the same, or `none` when it doesn't drop off
   there), and, for each of pickup and drop-off that must be booked:
   `*_booking_earliest`, `*_booking_latest`, `*_phone_number`,
   `*_booking_url`, `*_info_url` and `*_message`. The message is the
