@@ -1,6 +1,5 @@
 """Tests for what the recorder keeps of a GTFS feed's entities."""
 
-from collections.abc import AsyncGenerator
 from datetime import timedelta
 
 import pytest
@@ -17,8 +16,8 @@ from .test_alerts import BOARDS, REALTIME, serve_alerts
 pytestmark = pytest.mark.freeze_time(NOW)
 
 
-# The recorder must be set up before Home Assistant, so these autouse
-# fixtures, which need Home Assistant, ask for it first here.
+# The recorder must be set up before Home Assistant, so this autouse
+# fixture, which needs Home Assistant, asks for it first here.
 
 
 @pytest.fixture(autouse=True)
@@ -26,15 +25,6 @@ def home_location(recorder_mock: Recorder, hass: HomeAssistant) -> None:
     """Put home at the Main St & 1st Ave station."""
     hass.config.latitude = 40.7
     hass.config.longitude = -74.0
-
-
-@pytest.fixture(autouse=True)
-async def finish_reloads(
-    recorder_mock: Recorder, hass: HomeAssistant
-) -> AsyncGenerator[None]:
-    """Let the reloads a test started open their feeds before it ends."""
-    yield
-    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def test_alerts_not_recorded(
