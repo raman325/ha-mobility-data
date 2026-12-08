@@ -1,7 +1,7 @@
 """Coordinators of a GTFS feed: its schedule; its departures, windows and alerts."""
 
 import asyncio
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum, auto
@@ -649,7 +649,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self.nearby = dict(nearby)
         boards = of_type(subentries, SUBENTRY_TYPE_STOP)
         trips = of_type(subentries, SUBENTRY_TYPE_TRIP)
-        departures = await self._async_departures(boards)
+        departures = await self._async_departures(boards, nearby)
         departures.update(await self._async_trips(trips))
         on_demand = await self._async_on_demand(
             of_type(subentries, SUBENTRY_TYPE_ON_DEMAND)
@@ -690,27 +690,40 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
 
     async def _async_departures(
-        self, boards: Sequence[ConfigSubentry]
+        self, boards: Sequence[ConfigSubentry], nearby: Mapping[str, NearbyRead]
     ) -> dict[str, Sequence[Departure]]:
-        """Read the next departures of each stop board."""
-        if not boards:
-            return {}
-        results = await self.handle.get_arrivals(
-            [
-                ArrivalsQuery(
-                    stop_ids=board.data[CONF_STOP_IDS],
-                    route_ids=board_filter(board.data[CONF_ROUTE_IDS]),
-                    headsigns=board_filter(board.data[CONF_HEADSIGNS]),
-                    limit=DEPARTURES,
+        """Read the next departures of each stop board and nearby board.
+
+        In one arrivals read. A nearby board asks at every stop of the
+        stations it keeps, unfiltered; one keeping none has no departures
+        and asks nothing.
+        """
+        queries = {
+            board.subentry_id: ArrivalsQuery(
+                stop_ids=board.data[CONF_STOP_IDS],
+                route_ids=board_filter(board.data[CONF_ROUTE_IDS]),
+                headsigns=board_filter(board.data[CONF_HEADSIGNS]),
+                limit=DEPARTURES,
+            )
+            for board in boards
+        }
+        for subentry_id, read in nearby.items():
+            if stop_ids := read.stop_ids:
+                # No route or headsign filter: None, as an empty one matches
+                # nothing.
+                queries[subentry_id] = ArrivalsQuery(
+                    stop_ids=stop_ids, route_ids=None, headsigns=None, limit=DEPARTURES
                 )
-                for board in boards
-            ],
+        departures: dict[str, Sequence[Departure]] = dict.fromkeys(nearby, ())
+        if not queries:
+            return departures
+        results = await self.handle.get_arrivals(
+            list(queries.values()),
             with_vehicles=EntityType.VEHICLE_POSITIONS in self.layers,
             with_alerts=EntityType.SERVICE_ALERTS in self.layers,
         )
-        return {
-            board.subentry_id: rows for board, rows in zip(boards, results, strict=True)
-        }
+        departures.update(zip(queries, results, strict=True))
+        return departures
 
     async def _async_trips(
         self, trips: Sequence[ConfigSubentry]
