@@ -224,6 +224,49 @@
         }
       }
     },
+    "nearby": {
+      "abort": {
+        "already_configured": "This nearby board is already added.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+      },
+      "entry_type": "Nearby departures",
+      "error": {
+        "entity_not_found": "That person or device tracker doesn't exist.",
+        "invalid_radius": "The radius must be greater than 0.",
+        "invalid_station_cap": "The number of stations must be a whole number."
+      },
+      "initiate_flow": {
+        "reconfigure": "Change tracker, radius or stations",
+        "user": "Add nearby departures"
+      },
+      "step": {
+        "change_tracker": {
+          "data": {
+            "entity_id": "Person or device tracker",
+            "radius": "Radius",
+            "max_stations": "Stations"
+          },
+          "data_description": {
+            "entity_id": "The board shows departures near it, wherever it goes. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
+            "radius": "Stations with a stop within this distance of it are shown.",
+            "max_stations": "Show departures from at most this many of the nearest stations."
+          }
+        },
+        "tracker": {
+          "title": "Whose nearby departures should be shown?",
+          "data": {
+            "entity_id": "Person or device tracker",
+            "radius": "Radius",
+            "max_stations": "Stations"
+          },
+          "data_description": {
+            "entity_id": "The board shows departures near it, wherever it goes. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
+            "radius": "Stations with a stop within this distance of it are shown.",
+            "max_stations": "Show departures from at most this many of the nearest stations."
+          }
+        }
+      }
+    },
     "on_demand": {
       "abort": {
         "already_configured": "This on-demand service is already added.",

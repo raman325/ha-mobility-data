@@ -104,13 +104,15 @@ class CircleKind(StrEnum):
 class CircleRejected(Exception):
     """Raised by a handler that can't use the circle a step placed.
 
-    The step shows its form again, with ``error`` as the form's error.
+    The step shows its form again, with ``error`` as the error of ``field``
+    (the whole form's by default).
     """
 
-    def __init__(self, error: str) -> None:
-        """Keep the error's translation key."""
+    def __init__(self, error: str, field: str = "base") -> None:
+        """Keep the error's translation key, and the field it's shown on."""
         super().__init__(error)
         self.error = error
+        self.field = field
 
 
 def data_circle_kind(data: Mapping[str, Any]) -> CircleKind:
@@ -295,6 +297,12 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     # Whether a map circle is named: False when it only picks something in it,
     # whose name the subentry then takes (its title is empty).
     location_named = True
+    # What the tracker step asks for: a tracker and a radius, and any more
+    # fields a handler adds, which the circle's data keeps.
+    tracker_schema: probatio.Schema = TRACKER_SCHEMA
+    # A tracker circle's title, from the tracker's name and the rounded radius:
+    # the radius tells apart circles that follow the same tracker.
+    tracker_title = "{name} ({radius} m)"
 
     async def async_circle_placed(
         self, title: str, data: dict[str, Any], unique_id: str
@@ -334,7 +342,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                         state.name, {CONF_ZONE: zone_id}, zone_id
                     )
                 except CircleRejected as err:
-                    errors["base"] = err.error
+                    errors[err.field] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
@@ -348,8 +356,12 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Pick a person or device tracker for the circle to follow, and a radius."""
         return await self._async_step_tracker(
-            "tracker", user_input, {CONF_RADIUS: self.default_radius}
+            "tracker", user_input, self._new_tracker()
         )
+
+    def _new_tracker(self) -> dict[str, Any]:
+        """Return what a new tracker circle starts with: the default radius."""
+        return {CONF_RADIUS: self.default_radius}
 
     async def async_step_change_tracker(
         self, user_input: dict[str, Any] | None = None
@@ -376,15 +388,22 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             if (state := self.hass.states.get(entity_id)) is None:
                 errors[CONF_ENTITY_ID] = "entity_not_found"
             elif not errors:
-                data = {CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
-                # The radius tells apart circles that follow the same tracker.
-                return await self.async_circle_placed(
-                    f"{state.name} ({round(radius)} m)", data, tracker_unique_id(data)
-                )
+                # The tracker, its radius and the handler's own fields.
+                data = {**user_input, CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
+                try:
+                    return await self.async_circle_placed(
+                        self.tracker_title.format(
+                            name=state.name, radius=round(radius)
+                        ),
+                        data,
+                        tracker_unique_id(data),
+                    )
+                except CircleRejected as err:
+                    errors[err.field] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                TRACKER_SCHEMA, user_input or current
+                self.tracker_schema, user_input or current
             ),
             errors=errors,
         )
@@ -445,7 +464,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                         user_input.get(CONF_NAME, ""), data, location_unique_id(data)
                     )
                 except CircleRejected as err:
-                    errors["base"] = err.error
+                    errors[err.field] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(

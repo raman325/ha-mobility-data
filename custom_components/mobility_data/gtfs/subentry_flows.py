@@ -1,4 +1,4 @@
-"""Subentry flows of a GTFS feed: stop boards, trips and on-demand service."""
+"""Subentry flows of a GTFS feed: stop boards, trips, on-demand service, nearby boards."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
@@ -20,6 +20,9 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -27,6 +30,7 @@ from homeassistant.helpers.selector import (
 )
 
 from custom_components.mobility_data.zones import (
+    TRACKER_SCHEMA,
     CircleKind,
     CircleRejected,
     CircleSubentryFlow,
@@ -39,12 +43,16 @@ from .const import (
     CONF_DESTINATION_NAME,
     CONF_DESTINATION_STOP_IDS,
     CONF_HEADSIGNS,
+    CONF_MAX_STATIONS,
     CONF_ORIGIN_NAME,
     CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STATION_ID,
     CONF_STOP_IDS,
+    DEFAULT_MAX_STATIONS,
+    DEFAULT_NEARBY_RADIUS,
     DEFAULT_RADIUS,
+    MAX_STATIONS,
 )
 from .coordinator import GtfsConfigEntry
 
@@ -592,3 +600,66 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         return self.async_create_entry(
             title=self._title, data=data, unique_id=unique_id
         )
+
+
+class NearbySubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding a nearby board: departures at the stations near a tracker.
+
+    One step: the tracker, a radius and how many of the nearest stations to
+    keep. The stations are found wherever the tracker is whenever it moves,
+    so none are picked or stored here.
+    """
+
+    default_radius = DEFAULT_NEARBY_RADIUS
+    tracker_schema = TRACKER_SCHEMA.extend(
+        {
+            probatio.Required(CONF_MAX_STATIONS): NumberSelector(
+                NumberSelectorConfig(
+                    min=1, max=MAX_STATIONS, step=1, mode=NumberSelectorMode.BOX
+                )
+            )
+        }
+    )
+    tracker_title = "{name} nearby ({radius} m)"
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask for the tracker, once the feed is open."""
+        self._feed()
+        return await self.async_step_tracker()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Follow another tracker, or change the radius or how many stations."""
+        return await self.async_step_change_tracker()
+
+    def _new_tracker(self) -> dict[str, Any]:
+        """Return what a new board starts with: 500 m and 5 stations."""
+        return {**super()._new_tracker(), CONF_MAX_STATIONS: DEFAULT_MAX_STATIONS}
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """Add the board, or update the one being reconfigured.
+
+        The number selector checks only the cap's range, so a fraction (or
+        NaN) is refused here. Its unique ID is the tracker's and rounded
+        radius's, plus the cap; moving onto another board's aborts as
+        already_configured.
+        """
+        cap: float = data[CONF_MAX_STATIONS]
+        if not float(cap).is_integer():
+            raise CircleRejected("invalid_station_cap", CONF_MAX_STATIONS)
+        data = {**data, CONF_MAX_STATIONS: int(cap)}
+        unique_id = f"{unique_id},{int(cap)}"
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                title=title,
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(title=title, data=data, unique_id=unique_id)
