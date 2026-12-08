@@ -120,6 +120,10 @@ def async_setup_sensors(
             nearby.append(
                 GtfsNearestStationSensor(coordinator, subentry, NEAREST_STATION)
             )
+            if has_alerts:
+                nearby.append(
+                    GtfsNearbyServiceAlertsSensor(coordinator, subentry, SERVICE_ALERTS)
+                )
             async_add_entities(nearby, config_subentry_id=subentry.subentry_id)
         for subentry in subentries_of_type(entry, SUBENTRY_TYPE_ON_DEMAND):
             async_add_entities(
@@ -280,13 +284,13 @@ class GtfsServiceAlertsSensor(GtfsSubentryEntity, SensorEntity):
 
     @property
     @override
-    def native_value(self) -> int:
+    def native_value(self) -> int | None:
         """Return how many alerts apply."""
         return len(self._alerts())
 
     @property
     @override
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return what each alert says."""
         return {
             "alerts": [
@@ -299,6 +303,25 @@ class GtfsServiceAlertsSensor(GtfsSubentryEntity, SensorEntity):
                 for alert in self._alerts()
             ]
         }
+
+
+class GtfsNearbyServiceAlertsSensor(GtfsNearbyEntity, GtfsServiceAlertsSensor):
+    """How many alerts active now apply to a nearby board, and what they say.
+
+    Unknown while the board keeps no station.
+    """
+
+    @property
+    @override
+    def native_value(self) -> int | None:
+        """Return how many alerts apply, None without a station."""
+        return super().native_value if self._read.stations else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return what each alert says, None without a station."""
+        return super().extra_state_attributes if self._read.stations else None
 
 
 class GtfsActiveAlertsSensor(GtfsFeedEntity, SensorEntity):

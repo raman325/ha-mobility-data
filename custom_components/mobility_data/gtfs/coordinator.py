@@ -651,9 +651,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         subentries = list(self.config_entry.subentries.values())
         # Kept again each poll, for a schedule that changed; a move while the
         # poll runs keeps them again, from this copy.
+        nearby_boards = of_type(subentries, SUBENTRY_TYPE_NEARBY)
         nearby = {
             board.subentry_id: nearby_read(self.hass, self.handle, board)
-            for board in of_type(subentries, SUBENTRY_TYPE_NEARBY)
+            for board in nearby_boards
         }
         self.nearby = dict(nearby)
         boards = of_type(subentries, SUBENTRY_TYPE_STOP)
@@ -670,7 +671,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
         board_alerts = await self._async_board_alerts(
             departures,
-            [*boards, *trips],
+            [*boards, *trips, *nearby_boards],
+            nearby,
             scoped=bool(alerts),
         )
         now = dt_util.utcnow()
@@ -765,6 +767,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         self,
         departures: dict[str, Sequence[Departure]],
         subentries: Sequence[ConfigSubentry],
+        nearby: Mapping[str, NearbyRead],
         *,
         scoped: bool,
     ) -> dict[str, Sequence[ServiceAlert]]:
@@ -792,7 +795,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             rows = departures[subentry.subentry_id]
             found: list[ServiceAlert] = []
             for alert in (
-                *(await self._async_scoped_alerts(subentry) if scoped else ()),
+                *(await self._async_scoped_alerts(subentry, nearby) if scoped else ()),
                 *(alert for row in rows for alert in row.alerts),
             ):
                 if alert not in found:
@@ -801,19 +804,25 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         return board_alerts
 
     async def _async_scoped_alerts(
-        self, subentry: ConfigSubentry
+        self, subentry: ConfigSubentry, nearby: Mapping[str, NearbyRead]
     ) -> Sequence[ServiceAlert]:
         """Return the alerts for a board or trip, as the library scopes them.
 
-        A board passes its stops and its routes (None: every route); a trip
-        both ends' stops and the routes serving both ends, and gets none when
-        no route serves both.
+        A stop board passes its stops and its routes (None: every route); a
+        nearby board every stop of the stations it keeps and every route,
+        and gets none while it keeps none; a trip both ends' stops and the
+        routes serving both ends, and gets none when no route serves both.
         """
         handle = self.handle
         route_ids: Sequence[str] | None
         if subentry.subentry_type == SUBENTRY_TYPE_STOP:
             stop_ids = subentry.data[CONF_STOP_IDS]
             route_ids = board_filter(subentry.data[CONF_ROUTE_IDS])
+        elif subentry.subentry_type == SUBENTRY_TYPE_NEARBY:
+            stop_ids = nearby[subentry.subentry_id].stop_ids
+            route_ids = None
+            if not stop_ids:
+                return ()
         else:
             origin = subentry.data[CONF_ORIGIN_STOP_IDS]
             destination = subentry.data[CONF_DESTINATION_STOP_IDS]

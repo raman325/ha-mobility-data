@@ -1,0 +1,144 @@
+"""Tests for the service alerts of nearby boards."""
+
+from collections.abc import Generator
+from unittest.mock import MagicMock, call, patch
+
+from aiomobilitydatabase.feeds import TransitFeedHandle
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.const import (
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from . import (
+    MAIN_ST,
+    NOW,
+    STATIC_URL,
+    nearby_board,
+    serve_schedule,
+    setup_feed,
+    url_feed,
+)
+from .test_alerts import REALTIME, serve_alerts
+
+pytestmark = pytest.mark.freeze_time(NOW)
+
+ALEX = nearby_board("alex", "person.alex", 1000, 5)
+SERVICE_ALERTS = "sensor.alex_nearby_1000_m_service_alerts"
+
+
+def _place(hass: HomeAssistant, place: tuple[float, float]) -> None:
+    """Set Alex's state at a place, away from home."""
+    hass.states.async_set(
+        "person.alex",
+        STATE_NOT_HOME,
+        {
+            EntityStateAttribute.LATITUDE: place[0],
+            EntityStateAttribute.LONGITUDE: place[1],
+        },
+    )
+
+
+@pytest.fixture
+def get_alerts() -> Generator[MagicMock]:
+    """Watch the feed's alerts reads."""
+    with patch.object(
+        TransitFeedHandle,
+        "get_alerts",
+        autospec=True,
+        side_effect=TransitFeedHandle.get_alerts,
+    ) as spy:
+        yield spy
+
+
+async def _setup(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> MockConfigEntry:
+    serve_alerts(aioclient_mock)
+    entry = url_feed(ALEX, **REALTIME)
+    await setup_feed(hass, entry)
+    return entry
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_nearby_alert_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a board's alerts, and each of its departures', near Main St."""
+    _place(hass, MAIN_ST)
+    entry = await _setup(hass, aioclient_mock)
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+
+async def test_alerts_that_apply(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, get_alerts: MagicMock
+) -> None:
+    """Test a board counts its rows' alerts and those scoped to its stations.
+
+    Read for every stop of the stations kept, with no route filter (None):
+    the elevator alert names Central Station, whose platform 1 has no stop
+    inside the circle; matched as objects, each counted once.
+    """
+    _place(hass, MAIN_ST)
+    await _setup(hass, aioclient_mock)
+    state = hass.states.get(SERVICE_ALERTS)
+    headers = [alert["header"] for alert in state.attributes["alerts"]]
+    assert sorted(headers) == [
+        "Central Station elevator out",
+        "Express detour",
+        "LOC1 delayed",
+        "Main St stop closed",
+    ]
+    assert state.state == "4"
+    assert (
+        call(
+            get_alerts.call_args_list[0].args[0],
+            stop_ids=("S1", "C1", "C2"),
+            route_ids=None,
+        )
+        in get_alerts.call_args_list
+    )
+
+
+async def test_no_station_in_range(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, get_alerts: MagicMock
+) -> None:
+    """Test the board's alerts are unknown with no station in range, unread."""
+    _place(hass, (40.7, -74.0))
+    await _setup(hass, aioclient_mock)
+    state = hass.states.get(SERVICE_ALERTS)
+    assert state.state == STATE_UNKNOWN
+    assert "alerts" not in state.attributes
+    # Only the feed-wide read.
+    assert [c.kwargs for c in get_alerts.call_args_list] == [{}]
+
+
+async def test_no_position(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the board's alerts are unavailable while the tracker has no position."""
+    hass.states.async_set("person.alex", STATE_UNKNOWN)
+    await _setup(hass, aioclient_mock)
+    assert hass.states.get(SERVICE_ALERTS).state == STATE_UNAVAILABLE
+
+
+async def test_no_alerts_source(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a feed without a service alerts source has no board alerts sensor."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place(hass, MAIN_ST)
+    await setup_feed(hass, url_feed(ALEX))
+    assert hass.states.get("sensor.alex_nearby_1000_m_next_departure") is not None
+    assert hass.states.get(SERVICE_ALERTS) is None
