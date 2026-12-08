@@ -24,6 +24,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -466,6 +467,38 @@ async def test_move_just_after_the_first_end_check(
             await _tick(hass, freezer, 10)
     assert asked == [[("S1", "C1", "C2")], [("C1", "C2")]]
     assert hass.states.get(f"{ALEX_700}_nearest_station").state == "Central Station"
+
+
+async def test_moves_after_a_refused_key_ask_for_no_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tracker moving after the key was refused doesn't send it again.
+
+    Reauthentication reloads the entry; until then, as Home Assistant stops
+    polling, a move asks for no poll.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place(hass, MAIN_ST)
+    entry = url_feed(nearby_board("alex", "person.alex", 700, 5))
+    entry.add_to_hass(hass)
+    polls = 0
+
+    async def refused(coordinator: GtfsRealtimeCoordinator) -> Any:
+        nonlocal polls
+        polls += 1
+        raise ConfigEntryAuthFailed("key refused")
+
+    with patch.object(GtfsRealtimeCoordinator, "_async_update_data", refused):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert polls == 1
+        for spot in (HOSPITAL, (41.006, -87.006), MAIN_ST):
+            _place(hass, spot)
+            await _tick(hass, freezer, 11)
+        await _tick(hass, freezer, 60)
+    assert polls == 1
 
 
 async def test_moving_during_every_poll(

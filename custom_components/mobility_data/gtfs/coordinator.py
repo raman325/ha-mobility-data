@@ -523,13 +523,17 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         tracker moved keeps the stations near it now; it asks for a poll
         only when it keeps some, other than before, and one poll serves
         every board.
-        Without a poll that worked, any change is a reason to try again.
+        Without a poll that worked, any change is a reason to try again,
+        except after the key was refused: as Home Assistant stops polling
+        then, a move asks for none until reauthentication reloads the entry.
         """
         data = self.data_or_none
         moved = [
             self._async_keep_stations(board)
             for board in subentries_of_type(self.config_entry, SUBENTRY_TYPE_NEARBY)
         ]
+        if isinstance(self.last_exception, ConfigEntryAuthFailed):
+            return
         if (
             data is None
             or any(moved)
