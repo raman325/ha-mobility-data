@@ -7,10 +7,14 @@ from typing import Any
 from unittest.mock import patch
 
 from aiomobilitydatabase import Circle
-from aiomobilitydatabase.feeds import TransitFeedHandle
+from aiomobilitydatabase.feeds import PickupDropOffType, TransitFeedHandle
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    get_fixture_path,
+    snapshot_platform,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
@@ -32,6 +36,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gtfs.const import CONF_ROUTE_IDS
 from custom_components.mobility_data.gtfs.coordinator import GtfsRealtimeCoordinator
 
@@ -40,6 +45,7 @@ from . import (
     MAIN_ST,
     NOW,
     STATIC_URL,
+    gtfs_zip,
     on_demand,
     only_platform,
     serve_schedule,
@@ -52,7 +58,8 @@ pytestmark = pytest.mark.freeze_time(NOW)
 
 # The on-demand service around Main St: the deviated route DEV1 between 08:05
 # and 08:25, booked by phone until 08:25, then Dial-a-Ride (drop-off only)
-# from 09:00 to 17:00, booked by the day before.
+# from 09:00 to 17:00, booked by the day before. Only the deviated route
+# picks up there.
 DOWNTOWN = on_demand(
     "downtown",
     "Downtown",
@@ -111,11 +118,53 @@ async def test_windows_open_and_close(
     next_window = hass.states.get("sensor.downtown_next_window")
     assert next_window.state == "2026-12-07T14:05:00+00:00"
 
+    # Dial-a-Ride only drops off downtown from 09:00: the next pickup is the
+    # deviated route's, the next weekday.
     await _tick(hass, freezer, timedelta(minutes=20))
     assert hass.states.get("binary_sensor.downtown_available_now").state == STATE_OFF
     next_window = hass.states.get("sensor.downtown_next_window")
-    assert next_window.state == "2026-12-07T15:00:00+00:00"
-    assert next_window.attributes["route_id"] == "ZONE"
+    assert next_window.state == "2026-12-08T14:05:00+00:00"
+    assert next_window.attributes["route_id"] == "DEV"
+
+
+# Three Dial-a-Ride trips dropping off in town, but not picking up, from
+# 07:50 to 08:00: open now, and sorting before the deviated route's window.
+DROP_OFF_FIRST = {
+    "trips.txt": get_fixture_path("gtfs/flex/trips.txt", DOMAIN).read_text()
+    + "".join(f"ZONE,WEEKDAYS,DROP{n},,\n" for n in range(3)),
+    "stop_times.txt": get_fixture_path("gtfs/flex/stop_times.txt", DOMAIN).read_text()
+    + "".join(
+        f"DROP{n},,,,,HOSPITAL,07:50:00,08:00:00,1,2,1,,,\n"
+        f"DROP{n},,,,TOWN,,07:50:00,08:00:00,2,1,2,,,\n"
+        for n in range(3)
+    ),
+}
+
+
+async def test_drop_off_only_windows_are_left_out(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test windows a rider can't be picked up in don't count, before the limit.
+
+    Downtown, three drop-off-only windows are open now and sort first: the
+    service isn't available now, its next window is the deviated route's
+    pickup, which a limit of three windows still reaches, and the next
+    poll is at the interval, not when the drop-off windows close.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip(DROP_OFF_FIRST))
+    entry = url_feed(DOWNTOWN)
+    await setup_feed(hass, entry)
+    assert hass.states.get("binary_sensor.downtown_available_now").state == STATE_OFF
+    next_window = hass.states.get("sensor.downtown_next_window")
+    assert next_window.state == "2026-12-07T14:05:00+00:00"
+    assert next_window.attributes["route_id"] == "DEV"
+    realtime = entry.runtime_data.realtime
+    windows = realtime.data.on_demand["downtown"].windows
+    assert windows
+    assert all(
+        window.service.pickup_type is not PickupDropOffType.NONE for window in windows
+    )
+    assert realtime.update_interval == timedelta(minutes=5)
 
 
 async def test_booking_message_of_each_side(
@@ -156,16 +205,26 @@ async def test_booking_message_falls_back(
 ) -> None:
     """Test a side booked alone without its own message shows the rule's.
 
-    Dial-a-Ride drops off downtown, booked by a rule with no drop-off
-    message.
+    Here Dial-a-Ride also picks up downtown, unbooked, and its drop-offs
+    there are booked by a rule with no drop-off message.
     """
-    serve_schedule(aioclient_mock, STATIC_URL)
+    stop_times = (
+        get_fixture_path("gtfs/flex/stop_times.txt", DOMAIN)
+        .read_text()
+        .replace(
+            "ZONE1,,,,TOWN,,09:00:00,17:00:00,2,1,2,,DAY_BEFORE,",
+            "ZONE1,,,,TOWN,,09:00:00,17:00:00,2,2,2,,DAY_BEFORE,",
+        )
+    )
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stop_times.txt": stop_times}))
     await setup_feed(hass, url_feed(DOWNTOWN))
     await _tick(hass, freezer, timedelta(minutes=28))
-    drop_off_only = hass.states.get("sensor.downtown_next_window").attributes
-    assert drop_off_only["route_id"] == "ZONE"
-    assert drop_off_only["drop_off_message"] == "Book by 5PM the business day before"
-    assert "pickup_message" not in drop_off_only
+    drop_off_booked = hass.states.get("sensor.downtown_next_window").attributes
+    assert drop_off_booked["route_id"] == "ZONE"
+    assert drop_off_booked["drop_off_message"] == (
+        "Book by 5PM the business day before"
+    )
+    assert "pickup_message" not in drop_off_booked
 
 
 async def test_following_a_zone(

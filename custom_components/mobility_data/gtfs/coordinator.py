@@ -18,11 +18,14 @@ from aiomobilitydatabase import (
     MobilityDatabaseNotFoundError,
 )
 from aiomobilitydatabase.feeds import (
+    AlertsQuery,
     ArrivalsQuery,
     FeedParseError,
     OnDemandWindow,
+    PublicCatalogParseError,
     ServiceAlert,
     SourceAuthenticationError,
+    SourceConnectionError,
     StaticDataInterruptedError,
     StaticDataUnavailableError,
     StationGroup,
@@ -31,6 +34,7 @@ from aiomobilitydatabase.feeds import (
     TripQuery,
     UpcomingTrip,
     WrongFeedTypeError,
+    feed_url_problem,
     takes_api_key,
 )
 
@@ -56,7 +60,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from custom_components.mobility_data.client import failure_text
+from custom_components.mobility_data.client import async_create_client, failure_text
 from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.zones import (
     CircleKind,
@@ -84,13 +88,12 @@ from .const import (
     SUBENTRY_TYPE_TRIP,
     WINDOWS,
 )
-from .feed import async_check_listed, async_open_feed
+from .feed import async_open_feed
 from .repairs import (
     async_set_feed_unavailable_issue,
     async_set_realtime_auth_issue,
     async_set_stop_missing_issue,
 )
-from .stations import whole_stations
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -123,21 +126,41 @@ def _lasting_reason(err: Exception) -> str | None:
 
     None for a failure that passes, an interrupted build among them (it is
     a missing hosted copy too), and an export that can't be read
-    (``CatalogUnreadableError``): MobilityData republishes it.
+    (``PublicCatalogParseError``, a ``FeedParseError``): MobilityData
+    republishes it.
     """
-    if isinstance(err, StaticDataInterruptedError):
+    if isinstance(err, (StaticDataInterruptedError, PublicCatalogParseError)):
         return None
     if isinstance(err, MobilityDatabaseNotFoundError):
         return "The catalog no longer lists the feed"
     if isinstance(err, WrongFeedTypeError):
-        return "The catalog now lists the feed as a bike or scooter system"
+        # A GBFS system's id, or a GTFS Realtime feed's.
+        return "The catalog now lists the feed as another kind of feed"
     if isinstance(err, (StaticDataUnavailableError, SourceAuthenticationError)):
+        return failure_text(err)
+    if isinstance(err, SourceConnectionError) and _refused_before_request(err):
+        # A malformed hosted copy's URL, until the catalog changes; a feed
+        # added by URL, until the user changes it.
         return failure_text(err)
     if isinstance(err, FeedParseError):
         # The dataset stays unreadable until the producer publishes another.
-        # The export's own parse error comes as CatalogUnreadableError.
         return f"The schedule can't be read: {err}"
     return None
+
+
+def _refused_before_request(err: SourceConnectionError) -> bool:
+    """Whether the library refused the URL before making any request.
+
+    Such a refusal has no HTTP status, and its URL is one the library
+    won't fetch: one that doesn't parse (no ``url``) or one
+    ``feed_url_problem`` refuses, such as an ``ftp://`` URL. A failure to
+    reach a source has no status either, but a URL it fetches. A URL
+    refused only for its credentials can't be told apart: the error's
+    ``url`` is given without them.
+    """
+    return err.status is None and (
+        err.url is None or feed_url_problem(err.url) is not None
+    )
 
 
 class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
@@ -163,6 +186,9 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         )
         # The boards and trips whose stops are gone, by subentry ID.
         self.missing: frozenset[str] = frozenset()
+        # The client the feed opens with, which its listing checks read the
+        # catalog export through.
+        self._client = async_create_client(hass)
 
     @override
     async def _async_update_data(self) -> TransitFeedHandle:
@@ -170,13 +196,20 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         handle = self.data_or_none
         try:
             if handle is None:
-                handle = await async_open_feed(self.hass, self.config_entry.data)
+                handle = await async_open_feed(
+                    self.hass, self.config_entry.data, client=self._client
+                )
             else:
-                if (feed_id := self.config_entry.data.get(CONF_FEED_ID)) is not None:
-                    # Lasting when the catalog dropped the feed or its copy:
-                    # the old schedule keeps serving the boards.
-                    await async_check_listed(self.hass, feed_id)
-                await handle.refresh_static()
+                # A catalog feed's listing is read first: lasting when the
+                # catalog dropped the feed or its copy, or lists its id as
+                # another kind of feed, the old schedule serving the boards
+                # meanwhile. A feed added by URL has no listing.
+                try:
+                    await handle.refresh_static(check_listing=True)
+                finally:
+                    # Drops the parsed export the listing was read from now,
+                    # as the open did, rather than when its freshness ends.
+                    await self._client.close()
         # A feed the library refuses (ValueError) or a disk or index error (a
         # full disk, say) fails this try like a download error, instead of
         # logging a traceback every time; the flow's build fails on the same.
@@ -233,6 +266,8 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         await self.config_entry.runtime_data.realtime.async_shutdown()
         if (handle := self.data_or_none) is not None:
             handle.close()
+        # A listing check still reading the export keeps nothing then.
+        await self._client.close()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -309,7 +344,7 @@ def nearby_read(
     if (circle := subentry_circle(hass, board)) is None:
         return NearbyRead(circle=None, stations=())
     near = handle.stations_near(circle, limit=board.data[CONF_MAX_STATIONS])
-    whole = whole_stations(handle, [nearby.station for nearby in near])
+    whole = handle.stations_by_id
     return NearbyRead(
         circle=circle,
         stations=tuple(
@@ -452,6 +487,13 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         # The stations each nearby board keeps now, by subentry ID: kept at
         # each poll, and again whenever a board's tracker moves.
         self.nearby: dict[str, NearbyRead] = {}
+        # The routes serving both ends of each trip, by subentry ID: they
+        # scope its alerts, and are read again when the schedule updates. A
+        # trip reconfigured reloads the entry, starting this afresh.
+        self._trip_routes: dict[str, list[str]] = {}
+        # Counts the schedule's opens and updates, so that routes read across
+        # one aren't kept.
+        self._schedule_generation = 0
 
     @callback
     def async_when_ready(self, action: CALLBACK_TYPE) -> None:
@@ -465,6 +507,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     @callback
     def async_static_updated(self) -> None:
         """Start polling once the schedule opens; poll again when it changes."""
+        self._schedule_generation += 1
+        self._trip_routes.clear()
         if self._started:
             self.config_entry.async_create_background_task(
                 self.hass,
@@ -750,16 +794,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         departures.update(await self._async_trips(trips))
         services = of_type(subentries, SUBENTRY_TYPE_ON_DEMAND)
         on_demand = await self._async_on_demand(services)
-        alerts = (
-            await self.handle.get_alerts()
-            if EntityType.SERVICE_ALERTS in self.layers
-            else None
-        )
-        board_alerts = await self._async_board_alerts(
-            departures,
-            [*boards, *trips, *nearby_boards],
-            nearby,
-            scoped=bool(alerts),
+        alerts, board_alerts = await self._async_alerts(
+            departures, [*boards, *trips, *nearby_boards], nearby
         )
         now = dt_util.utcnow()
         self._poll_again_by(
@@ -895,70 +931,76 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             trip.subentry_id: rows for trip, rows in zip(trips, results, strict=True)
         }
 
-    async def _async_board_alerts(
+    async def _async_alerts(
         self,
         departures: dict[str, Sequence[Departure]],
         subentries: Sequence[ConfigSubentry],
         nearby: Mapping[str, NearbyRead],
-        *,
-        scoped: bool,
-    ) -> dict[str, Sequence[ServiceAlert]]:
-        """Return the alerts that apply to each board and trip.
+    ) -> tuple[Sequence[ServiceAlert] | None, dict[str, Sequence[ServiceAlert]]]:
+        """Return the feed's alerts, and those that apply to each board and trip.
 
-        Those the library scopes to it (see :meth:`_async_scoped_alerts`),
-        then those on its departures, each once. Alerts are matched as
-        objects: an alert's id is unique only within its source. None apply
-        without a service alerts source.
+        A board's or trip's are those the library scopes to it (see
+        :meth:`_async_alerts_query`), then those on its departures, each
+        once. Alerts are matched as objects: an alert's id is unique only
+        within its source. None without a service alerts source, the
+        feed's alerts None too.
 
-        Without ``scoped`` (the feed-wide read found no alerts: none are
-        published, or every source failed), the scoped reads are skipped,
-        so a failing source isn't asked again for each board and trip; the
-        alerts on the departures are still kept. When some source works,
-        each board and trip reads its scoped alerts, so an alert naming
-        only its stops, station or routes shows even with no departure to
-        carry it; a failing source beside it is then asked again in each of
-        those reads, since the library shares a failure only within one
-        call.
+        The feed's alerts and every board's and trip's scoped ones are read
+        in one call, from one fetch of each alerts source, so a failing
+        source is asked once for all of them. A board's scoped alerts are
+        among the feed's, so with none feed-wide (none published, or every
+        source failed) a board keeps only the alerts on its departures. An
+        alert naming only a board's stops, station or routes shows even
+        with no departure to carry it.
         """
         if EntityType.SERVICE_ALERTS not in self.layers:
-            return dict.fromkeys(departures, ())
+            return None, dict.fromkeys(departures, ())
+        queries: dict[str, AlertsQuery] = {}
+        for subentry in subentries:
+            if (query := await self._async_alerts_query(subentry, nearby)) is not None:
+                queries[subentry.subentry_id] = query
+        alerts, *scoped = await self.handle.get_board_alerts(
+            [AlertsQuery(), *queries.values()]
+        )
+        scoped_alerts = dict(zip(queries, scoped, strict=True))
         board_alerts: dict[str, Sequence[ServiceAlert]] = {}
         for subentry in subentries:
             rows = departures[subentry.subentry_id]
             found: list[ServiceAlert] = []
             for alert in (
-                *(await self._async_scoped_alerts(subentry, nearby) if scoped else ()),
+                *scoped_alerts.get(subentry.subentry_id, ()),
                 *(alert for row in rows for alert in row.alerts),
             ):
                 if alert not in found:
                     found.append(alert)
             board_alerts[subentry.subentry_id] = found
-        return board_alerts
+        return alerts, board_alerts
 
-    async def _async_scoped_alerts(
+    async def _async_alerts_query(
         self, subentry: ConfigSubentry, nearby: Mapping[str, NearbyRead]
-    ) -> Sequence[ServiceAlert]:
-        """Return the alerts for a board or trip, as the library scopes them.
+    ) -> AlertsQuery | None:
+        """Return how the library scopes a board's or trip's alerts; None for none.
 
         A stop board passes its stops and its routes (None: every route); a
         nearby board every stop of the stations it keeps and every route,
         and gets none while it keeps none; a trip both ends' stops and the
         routes serving both ends, and gets none when no route serves both.
+        No filter is ever empty: the library reads one as matching nothing.
         """
-        handle = self.handle
-        route_ids: Sequence[str] | None
         if subentry.subentry_type == SUBENTRY_TYPE_STOP:
-            stop_ids = subentry.data[CONF_STOP_IDS]
-            route_ids = board_filter(subentry.data[CONF_ROUTE_IDS])
-        elif subentry.subentry_type == SUBENTRY_TYPE_NEARBY:
-            stop_ids = nearby[subentry.subentry_id].stop_ids
-            route_ids = None
-            if not stop_ids:
-                return ()
-        else:
-            origin = subentry.data[CONF_ORIGIN_STOP_IDS]
-            destination = subentry.data[CONF_DESTINATION_STOP_IDS]
-            stop_ids = [*origin, *destination]
+            return AlertsQuery(
+                stop_ids=subentry.data[CONF_STOP_IDS],
+                route_ids=board_filter(subentry.data[CONF_ROUTE_IDS]),
+            )
+        if subentry.subentry_type == SUBENTRY_TYPE_NEARBY:
+            if not (stop_ids := nearby[subentry.subentry_id].stop_ids):
+                return None
+            return AlertsQuery(stop_ids=stop_ids, route_ids=None)
+        origin = subentry.data[CONF_ORIGIN_STOP_IDS]
+        destination = subentry.data[CONF_DESTINATION_STOP_IDS]
+        if (route_ids := self._trip_routes.get(subentry.subentry_id)) is None:
+            handle = self.handle
+            schedule = self._schedule_generation
             route_ids = sorted(
                 {route.id for route in await handle.get_routes_serving_stops(origin)}
                 & {
@@ -966,14 +1008,23 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
                     for route in await handle.get_routes_serving_stops(destination)
                 }
             )
-            if not route_ids:
-                return ()
-        return await handle.get_alerts(stop_ids=stop_ids, route_ids=route_ids)
+            # Read from the old schedule if it updated meanwhile: used for
+            # this poll only.
+            if self._schedule_generation == schedule:
+                self._trip_routes[subentry.subentry_id] = route_ids
+        if not route_ids:
+            return None
+        return AlertsQuery(stop_ids=[*origin, *destination], route_ids=route_ids)
 
     async def _async_on_demand(
         self, services: Sequence[ConfigSubentry]
     ) -> dict[str, OnDemandRead]:
-        """Read the next windows of each on-demand service, in its circle now."""
+        """Read the next windows of each on-demand service, in its circle now.
+
+        Only windows a rider can be picked up in: the library leaves out the
+        others before taking the first ``WINDOWS``, so a drop-off-only
+        window sorting first doesn't hide a later pickup.
+        """
         reads: dict[str, OnDemandRead] = {}
         for service in services:
             circle = subentry_circle(self.hass, service)
@@ -982,6 +1033,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
                     circle,
                     limit=WINDOWS,
                     route_ids=board_filter(service.data[CONF_ROUTE_IDS]),
+                    pickup=True,
                 )
                 if circle is not None
                 else []

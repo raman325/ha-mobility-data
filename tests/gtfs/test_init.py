@@ -2,16 +2,20 @@
 
 import asyncio
 from datetime import timedelta
+import gc
 from http import HTTPStatus
 import sqlite3
 from typing import Any
 from unittest.mock import patch
 
+import aiohttp
 from aiomobilitydatabase.feeds import (
-    FeedParseError,
     PublicCatalog,
+    PublicCatalogParseError,
+    SourceConnectionError,
     StaticDataInterruptedError,
 )
+from aiomobilitydatabase.feeds._catalog_csv import CatalogRows
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -52,6 +56,9 @@ from . import (
     stop_board,
     url_feed,
 )
+
+# A hosted copy's URL the library refuses before any request.
+MALFORMED_LATEST_URL = "ftp://files.mobilitydatabase.org/mdb-1/latest.zip"
 
 RENAMED_AGENCY = (
     "agency_id,agency_name,agency_url,agency_timezone\n"
@@ -145,6 +152,57 @@ async def test_schedule_checked_daily(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.data is handle
     assert [agency.name for agency in handle.agencies] == ["Flex Transit Co"]
+
+
+async def test_check_follows_a_moved_hosted_copy(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    init_catalog_entry: MockConfigEntry,
+) -> None:
+    """Test the daily check revalidates the hosted copy where the catalog lists it.
+
+    The catalog moved mdb-1's latest dataset: the new one is read there, not
+    at the old address.
+    """
+    moved = "https://files.mobilitydatabase.org/mdb-1/moved/latest.zip"
+    coordinator = init_catalog_entry.runtime_data.static
+    handle = coordinator.data
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN).replace(LATEST_URL, moved),
+        headers={"ETag": '"v2"', "Cache-Control": "max-age=3600"},
+    )
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    serve_schedule(
+        aioclient_mock, moved, gtfs_zip({"agency.txt": RENAMED_AGENCY}), etag='"v2"'
+    )
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+    assert coordinator.data is handle
+    assert [agency.name for agency in handle.agencies] == ["Flex Transit Co"]
+    assert LATEST_URL not in [str(call[1]) for call in aioclient_mock.mock_calls]
+
+
+async def test_check_keeps_no_catalog(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    init_catalog_entry: MockConfigEntry,
+) -> None:
+    """Test the daily check lets the parsed catalog export go once it's done.
+
+    As the open does: the copy in the cache directory serves the next one.
+    """
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert init_catalog_entry.runtime_data.static.last_update_success
+    assert CATALOG_URL in [str(call[1]) for call in aioclient_mock.mock_calls]
+    gc.collect()
+    assert not [obj for obj in gc.get_objects() if isinstance(obj, CatalogRows)]
 
 
 async def test_failed_check_keeps_the_schedule(
@@ -279,7 +337,7 @@ async def test_feed_the_library_refuses_is_an_update_failure(
     assert issue is not None
     assert issue.translation_placeholders == {
         "name": "Example Bikes",
-        "reason": "The catalog now lists the feed as a bike or scooter system",
+        "reason": "The catalog now lists the feed as another kind of feed",
     }
 
 
@@ -472,8 +530,8 @@ async def test_feed_id_now_realtime_is_not_listed(
     """Test an id the catalog now lists as a GTFS Realtime feed isn't opened.
 
     The entry was added for a schedule feed: the open decides as the daily
-    check does, so the feed isn't listed (lasting) and the schedule that
-    realtime feed references isn't downloaded.
+    check does, so the feed is listed as another kind (lasting) and the
+    schedule that realtime feed references isn't downloaded.
     """
     serve_catalog(aioclient_mock)
     entry = MockConfigEntry(
@@ -490,7 +548,7 @@ async def test_feed_id_now_realtime_is_not_listed(
     issue = _feed_issue(hass, entry)
     assert issue is not None
     assert issue.translation_placeholders["reason"] == (
-        "The catalog no longer lists the feed"
+        "The catalog now lists the feed as another kind of feed"
     )
 
 
@@ -530,6 +588,61 @@ async def test_lost_hosted_copy(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.last_update_success
     assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    assert _feed_issue(hass, catalog_entry) is None
+
+
+async def test_malformed_hosted_copy_lasts(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a hosted copy's URL the library refuses to fetch raises the issue.
+
+    The refusal comes before any request and lasts until the catalog
+    changes, as the daily check decides: tried daily, not every 15 minutes.
+    """
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN).replace(
+            LATEST_URL, MALFORMED_LATEST_URL
+        ),
+        headers={"ETag": '"v0"', "Cache-Control": "max-age=3600"},
+    )
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [CATALOG_URL]
+    assert coordinator.update_interval == STATIC_UPDATE_INTERVAL
+    issue = _feed_issue(hass, catalog_entry)
+    assert issue is not None
+    assert issue.translation_placeholders["reason"] == (
+        "Refusing to fetch hosted GTFS dataset URL: unsupported URL scheme"
+    )
+
+
+async def test_unreachable_hosted_copy_passes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test a hosted copy that can't be reached is tried again in 15 minutes.
+
+    The failure has no HTTP status either, but the URL is one the library
+    fetches: it passes, no issue.
+    """
+    serve_catalog(aioclient_mock)
+    aioclient_mock.head(LATEST_URL, exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(LATEST_URL, exc=aiohttp.ClientConnectionError())
+    catalog_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = catalog_entry.runtime_data.static
+    assert coordinator.data_or_none is None
+    assert isinstance(coordinator.last_exception.__cause__, SourceConnectionError)
+    assert coordinator.last_exception.__cause__.status is None
+    assert coordinator.update_interval == STATIC_RETRY_INTERVAL
     assert _feed_issue(hass, catalog_entry) is None
 
 
@@ -707,24 +820,26 @@ async def test_unreadable_export_at_open_passes(
     assert coordinator.last_update_success
 
 
+@pytest.mark.parametrize("url", [CATALOG_URL, None])
 async def test_export_released_while_opening_passes(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     catalog_entry: MockConfigEntry,
+    url: str | None,
 ) -> None:
     """Test an export error raised while the feed opens passes.
 
-    The library names the export it couldn't read back: the error is the
-    export's, not the schedule's, so there's no issue and the feed is
-    tried again in 15 minutes.
+    The library raises the export's own parse error, whatever it names: it
+    is the export's, not the schedule's, so there's no issue and the feed
+    is tried again in 15 minutes.
     """
     serve_catalog(aioclient_mock)
     with patch.object(
         PublicCatalog,
         "get_transit_feed",
-        side_effect=FeedParseError(
+        side_effect=PublicCatalogParseError(
             "Public catalog export was released while being read; try again",
-            url=CATALOG_URL,
+            url=url,
         ),
     ):
         await setup_feed(hass, catalog_entry)
@@ -781,11 +896,23 @@ def _changed_catalog(feeds: str, old: str, new: str) -> str:
         pytest.param(
             "mdb-1,gtfs,",
             "mdb-1,gbfs,",
-            "The catalog now lists the feed as a bike or scooter system",
+            "The catalog now lists the feed as another kind of feed",
             id="gbfs",
         ),
         pytest.param(
+            "mdb-1,gtfs,,",
+            "mdb-1,gtfs_rt,vp,",
+            "The catalog now lists the feed as another kind of feed",
+            id="realtime",
+        ),
+        pytest.param(
             LATEST_URL, "", "The feed has no hosted static dataset", id="no_copy"
+        ),
+        pytest.param(
+            LATEST_URL,
+            MALFORMED_LATEST_URL,
+            "Refusing to fetch hosted GTFS dataset URL: unsupported URL scheme",
+            id="malformed_copy",
         ),
     ],
 )

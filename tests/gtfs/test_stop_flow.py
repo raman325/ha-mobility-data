@@ -1,6 +1,7 @@
 """Tests for adding and reconfiguring GTFS stop boards."""
 
 from http import HTTPStatus
+import sqlite3
 from types import MappingProxyType
 from unittest.mock import patch
 
@@ -346,6 +347,7 @@ async def test_reconfigure_stop(
     }
 
 
+@pytest.mark.usefixtures("no_stop_scan")
 async def test_station_stored_with_all_its_platforms(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
@@ -730,46 +732,71 @@ def test_headsign_choices(
     ) == (offered, picked)
 
 
-async def test_headsigns_read_for_the_picked_routes_only(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("route_ids", "reads"),
+    [
+        pytest.param([], [(("C1", "C2"), None)], id="every_route"),
+        pytest.param(
+            ["DEV", "LOC"],
+            [(("C1", "C2"), None), (("C1", "C2"), ("LOC",))],
+            id="picked",
+        ),
+        pytest.param(["DEV"], [(("C1", "C2"), None)], id="none_serving"),
+    ],
+)
+async def test_headsigns_read_once_for_the_whole_station(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    route_ids: list[str],
+    reads: list[tuple[tuple[str, ...], tuple[str, ...] | None]],
 ) -> None:
-    """Test the headsigns are read once per stop, and per picked route there.
+    """Test the headsigns are read for all the station's platforms at once.
 
-    Main St is served by three routes; picking the Local reads the stop's
-    headsigns of every route and of the Local, not of each route.
+    Once for every route, and once for the picked routes serving the
+    station (the Local; the Deviated Line doesn't serve Central), never
+    per platform or per route. With no picked route serving it, the
+    library reads nothing for an empty route filter.
     """
     await add_subentry(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_STOP,
         {
-            CONF_STOP_IDS: ["S1"],
-            CONF_NAME: "Main St",
-            CONF_ROUTE_IDS: [],
-            CONF_HEADSIGNS: [],
+            CONF_STOP_IDS: ["C1", "C2"],
+            CONF_NAME: "Central Station",
+            CONF_ROUTE_IDS: ["DEV"],
+            CONF_HEADSIGNS: ["Main St"],
         },
-        subentry_id="main_st",
-        title="Main St",
-        unique_id='[["S1"],[],[]]',
+        subentry_id="central",
+        title="Central Station",
+        unique_id='[["C1","C2"],["DEV"],["Main St"]]',
     )
-    handle = init_url_entry.runtime_data.static.data
-    assert {route.id for route in await handle.get_routes_serving_stops(["S1"])} == {
-        "DEV",
-        "EXP",
-        "LOC",
-    }
-    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "main_st")
-    with patch.object(
-        TransitFeedHandle,
-        "get_headsigns_serving",
-        autospec=True,
-        side_effect=TransitFeedHandle.get_headsigns_serving,
-    ) as reads:
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "central")
+    with (
+        patch.object(
+            TransitFeedHandle,
+            "get_headsigns_serving_stops",
+            autospec=True,
+            side_effect=TransitFeedHandle.get_headsigns_serving_stops,
+        ) as stop_set_reads,
+        patch.object(
+            TransitFeedHandle,
+            "get_headsigns_serving",
+            side_effect=AssertionError("headsigns read one stop at a time"),
+        ),
+    ):
         result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {CONF_ROUTE_IDS: ["LOC"]}
+            result["flow_id"], {CONF_ROUTE_IDS: route_ids}
         )
     assert result["step_id"] == "headsigns"
-    assert [call.args[1:] for call in reads.call_args_list] == [("S1",), ("S1", "LOC")]
+    assert [
+        (
+            tuple(call.args[1]),
+            None if (picked := call.kwargs.get("route_ids")) is None else tuple(picked),
+        )
+        for call in stop_set_reads.call_args_list
+        if call.kwargs.get("route_ids") != []
+    ] == reads
 
 
 async def test_feed_closed_during_the_flow(
@@ -812,6 +839,34 @@ async def test_feed_closed_before_the_headsigns(
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ready"
+
+
+async def test_other_index_error_is_not_a_closed_feed(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test an index error other than the feed being closed isn't read as one.
+
+    Only the library's closed-feed error aborts the flow as not ready.
+    """
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    with (
+        patch.object(
+            TransitFeedHandle,
+            "get_routes_serving_stops",
+            side_effect=sqlite3.ProgrammingError("Incorrect number of bindings"),
+        ),
+        pytest.raises(sqlite3.ProgrammingError),
+    ):
+        await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
 
 
 async def test_reconfigure_not_ready(

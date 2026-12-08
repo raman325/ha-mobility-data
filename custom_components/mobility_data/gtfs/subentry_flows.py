@@ -4,10 +4,14 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
 from contextlib import contextmanager
 import json
-import sqlite3
 from typing import Any
 
-from aiomobilitydatabase.feeds import OnDemandService, StationGroup, TransitFeedHandle
+from aiomobilitydatabase.feeds import (
+    FeedClosedError,
+    OnDemandService,
+    StationGroup,
+    TransitFeedHandle,
+)
 import probatio
 
 from homeassistant.config_entries import (
@@ -54,7 +58,6 @@ from .const import (
     MAX_STATIONS,
 )
 from .coordinator import GtfsConfigEntry
-from .stations import whole_stations
 
 
 def unique_id_of(*parts: Iterable[str]) -> str:
@@ -97,13 +100,15 @@ def stations_in(
     """Return the stations in a placed circle, or reject a circle without any.
 
     A station is listed when one of its boarding stops is in the circle, and
-    comes with all of them (see :func:`whole_stations`).
+    comes with all of them, so it is the same set of platforms wherever it
+    was found from.
     """
     if (circle := data_circle(hass, data)) is None or not (
         inside := handle.stations_in(circle)
     ):
         raise CircleRejected("no_stops_in_zone")
-    return whole_stations(handle, inside)
+    whole = handle.stations_by_id
+    return {station.id: whole[station.id] for station in inside}
 
 
 def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:
@@ -208,13 +213,13 @@ class GtfsCircleFlow(CircleSubentryFlow):
         """Read the entry's open feed, or abort while there is none.
 
         Reloading the entry closes the feed, and a read it closes under
-        raises ``sqlite3.ProgrammingError``: the flow aborts as it would
-        before the feed opened.
+        raises ``FeedClosedError``: the flow aborts as it would before the
+        feed opened.
         """
         handle = self._feed()
         try:
             yield handle
-        except sqlite3.ProgrammingError as err:
+        except FeedClosedError as err:
             raise AbortFlow("not_ready") from err
 
 
@@ -324,22 +329,21 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
             return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
         serving = self._serving
         with self._reading() as handle:
-            anywhere = {
-                headsign
-                for stop_id in self._stop_ids
-                for headsign in await handle.get_headsigns_serving(stop_id)
-            }
-            # Only the picked routes serving the station show any there.
+            # One read each for all the station's platforms.
+            anywhere = set(await handle.get_headsigns_serving_stops(self._stop_ids))
+            # Only the picked routes serving the station show any there: none
+            # serving it is an empty filter, which shows none.
             shown = (
-                {
-                    headsign
-                    for stop_id in self._stop_ids
-                    for route_id in self._route_ids
-                    if route_id in serving
-                    for headsign in await handle.get_headsigns_serving(
-                        stop_id, route_id
+                set(
+                    await handle.get_headsigns_serving_stops(
+                        self._stop_ids,
+                        route_ids=[
+                            route_id
+                            for route_id in self._route_ids
+                            if route_id in serving
+                        ],
                     )
-                }
+                )
                 if self._route_ids
                 else anywhere
             )
@@ -509,7 +513,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Narrow the service to other routes: those near the circle now, or kept.
+        """Narrow the service to other routes: those picking up near the circle now, or kept.
 
         The routes stored stay offered, so a tracker away from service or
         without a position, or a zone moved or deleted, keeps them; with
@@ -523,7 +527,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         with self._reading() as handle:
             circle = data_circle(self.hass, self._circle)
             services = (
-                await handle.get_on_demand_services(circle)
+                await handle.get_on_demand_services(circle, pickup=True)
                 if circle is not None
                 else ()
             )
@@ -553,11 +557,15 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         raise CircleRejected("no_on_demand_in_zone")
 
     async def _async_route_options(self) -> list[SelectOptionDict]:
-        """Return the routes of the on-demand service in the circle now."""
+        """Return the routes of the on-demand service picking up in the circle now.
+
+        Service that only drops off there is no service there, as the
+        windows shown count only those picking up.
+        """
         with self._reading() as handle:
             if (circle := data_circle(self.hass, self._circle)) is None:
                 return []
-            services = await handle.get_on_demand_services(circle)
+            services = await handle.get_on_demand_services(circle, pickup=True)
         return labelled_options(service_route_labels(services))
 
     async def async_step_routes(

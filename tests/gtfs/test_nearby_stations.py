@@ -166,6 +166,7 @@ async def test_station_at_the_edge(
     assert [kept.station.id for kept in _read(entry, "alex_inside").stations] == ["S1"]
 
 
+@pytest.mark.usefixtures("no_stop_scan")
 async def test_whole_station_kept(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

@@ -1,9 +1,9 @@
 """Tests for the service alerts of nearby boards."""
 
 from collections.abc import Generator
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
-from aiomobilitydatabase.feeds import TransitFeedHandle
+from aiomobilitydatabase.feeds import AlertsQuery, TransitFeedHandle
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -55,14 +55,21 @@ def _place(hass: HomeAssistant, place: tuple[float, float]) -> None:
 
 
 @pytest.fixture
-def get_alerts() -> Generator[MagicMock]:
-    """Watch the feed's alerts reads."""
-    with patch.object(
-        TransitFeedHandle,
-        "get_alerts",
-        autospec=True,
-        side_effect=TransitFeedHandle.get_alerts,
-    ) as spy:
+def get_board_alerts() -> Generator[MagicMock]:
+    """Watch the feed's alerts reads: all the boards' in one call, never one by one."""
+    with (
+        patch.object(
+            TransitFeedHandle,
+            "get_board_alerts",
+            autospec=True,
+            side_effect=TransitFeedHandle.get_board_alerts,
+        ) as spy,
+        patch.object(
+            TransitFeedHandle,
+            "get_alerts",
+            side_effect=AssertionError("a board's alerts read on their own"),
+        ),
+    ):
         yield spy
 
 
@@ -98,7 +105,9 @@ async def test_nearby_alert_entities(
 
 
 async def test_alerts_that_apply(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, get_alerts: MagicMock
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    get_board_alerts: MagicMock,
 ) -> None:
     """Test a board counts its rows' alerts and those scoped to its stations.
 
@@ -127,18 +136,18 @@ async def test_alerts_that_apply(
         "Main St stop closed",
     ]
     assert state.state == "4"
-    assert (
-        call(
-            get_alerts.call_args_list[0].args[0],
-            stop_ids=("S1", "C1", "C2"),
-            route_ids=None,
-        )
-        in get_alerts.call_args_list
-    )
+    # The feed's alerts, and the board's, in one call.
+    [read] = get_board_alerts.call_args_list
+    assert read.args[1] == [
+        AlertsQuery(),
+        AlertsQuery(stop_ids=("S1", "C1", "C2"), route_ids=None),
+    ]
 
 
 async def test_no_station_in_range(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, get_alerts: MagicMock
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    get_board_alerts: MagicMock,
 ) -> None:
     """Test the board's alerts are unknown with no station in range, unread."""
     _place(hass, (40.7, -74.0))
@@ -146,8 +155,9 @@ async def test_no_station_in_range(
     state = hass.states.get(SERVICE_ALERTS)
     assert state.state == STATE_UNKNOWN
     assert "alerts" not in state.attributes
-    # Only the feed-wide read.
-    assert [c.kwargs for c in get_alerts.call_args_list] == [{}]
+    # Only the feed's alerts.
+    [read] = get_board_alerts.call_args_list
+    assert read.args[1] == [AlertsQuery()]
 
 
 async def test_no_position(

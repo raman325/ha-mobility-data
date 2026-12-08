@@ -422,7 +422,7 @@ def window_attributes(window: OnDemandWindow) -> dict[str, Any]:
 
 
 class GtfsNextWindowSensor(GtfsOnDemandEntity, SensorEntity):
-    """When on-demand service is next available, or was since it is now."""
+    """When on-demand service next picks up, or did since it does now."""
 
     def _window(self) -> OnDemandWindow | None:
         """Return the next window, or the open one; None without any."""
