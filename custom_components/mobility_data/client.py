@@ -65,6 +65,12 @@ def async_create_client(hass: HomeAssistant) -> MobilityFeedsClient:
 
     Every client of the integration is made here, so all of them index
     schedules in the same directory, which removing an entry purges.
+
+    The clients read the library's default catalog export
+    (``PROD_PUBLIC_CATALOG_URL``): the GTFS feeds tell an export that can't
+    be read from a schedule that can't by a ``FeedParseError``'s ``url``
+    being that one (see ``gtfs.feed``), so passing another export here
+    must change that test too.
     """
     return MobilityFeedsClient(
         session=async_get_clientsession(hass), cache_dir=cache_dir(hass)
