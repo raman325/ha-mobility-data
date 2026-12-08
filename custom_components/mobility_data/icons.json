@@ -1,0 +1,70 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "available_now": {
+        "default": "mdi:calendar-remove",
+        "state": {
+          "on": "mdi:calendar-check"
+        }
+      }
+    },
+    "device_tracker": {
+      "next_vehicle": {
+        "default": "mdi:bus-marker"
+      }
+    },
+    "sensor": {
+      "active_alerts": {
+        "default": "mdi:alert"
+      },
+      "cargo_bikes": {
+        "default": "mdi:bicycle-cargo"
+      },
+      "cars": {
+        "default": "mdi:car"
+      },
+      "classic_bikes": {
+        "default": "mdi:bicycle"
+      },
+      "docks_available": {
+        "default": "mdi:parking"
+      },
+      "e_bikes": {
+        "default": "mdi:bicycle-electric"
+      },
+      "mopeds": {
+        "default": "mdi:moped-electric"
+      },
+      "nearest_station": {
+        "default": "mdi:bus-stop"
+      },
+      "nearest_vehicle": {
+        "default": "mdi:map-marker-distance"
+      },
+      "next_departure": {
+        "default": "mdi:bus-clock"
+      },
+      "next_window": {
+        "default": "mdi:calendar-clock"
+      },
+      "other_vehicles": {
+        "default": "mdi:dots-horizontal-circle-outline"
+      },
+      "scooters": {
+        "default": "mdi:scooter-electric"
+      },
+      "second_departure": {
+        "default": "mdi:bus-clock"
+      },
+      "service_alerts": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "third_departure": {
+        "default": "mdi:bus-clock"
+      },
+      "vehicles_available": {
+        "default": "mdi:bicycle"
+      }
+    }
+  }
+}
