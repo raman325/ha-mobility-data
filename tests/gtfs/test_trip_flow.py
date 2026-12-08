@@ -3,7 +3,13 @@
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_ZONE
+from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
+    CONF_RADIUS,
+    CONF_ZONE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -16,7 +22,7 @@ from custom_components.mobility_data.gtfs.const import (
     SUBENTRY_TYPE_TRIP,
 )
 
-from . import CENTRAL, DEPOT, MAIN_ST, set_zone
+from . import CENTRAL, DEPOT, MAIN_ST, PLATFORM_2, set_zone
 
 
 async def _pick_origin(
@@ -143,3 +149,42 @@ async def test_trip_already_configured(
         assert result["type"] is expected
         await hass.async_block_till_done(wait_background_tasks=True)
     assert result["reason"] == "already_configured"
+
+
+async def test_trip_ends_stored_with_all_their_platforms(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a circle around one platform stores that end's whole station."""
+    set_zone(hass, "zone.depot", DEPOT, 300)
+    result = await hass.config_entries.subentries.async_init(
+        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "origin_location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_LOCATION: {
+                CONF_LATITUDE: PLATFORM_2[0],
+                CONF_LONGITUDE: PLATFORM_2[1],
+                CONF_RADIUS: 10,
+            }
+        },
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "destination_zone"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ZONE: "zone.depot"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "S2"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.unique_id == '[["C1","C2"],["S2"]]'
+    assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C1", "C2"]

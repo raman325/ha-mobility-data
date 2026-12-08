@@ -11,6 +11,7 @@ from aiomobilitydatabase.feeds import (
     StationGroup,
     TransitFeedHandle,
 )
+from aiomobilitydatabase.feeds.transit import group_stations
 import probatio
 
 from homeassistant.config_entries import (
@@ -59,12 +60,21 @@ def unique_id_of(*parts: Iterable[str]) -> str:
 def stations_in(
     hass: HomeAssistant, handle: TransitFeedHandle, data: dict[str, Any]
 ) -> dict[str, StationGroup]:
-    """Return the stations in a placed circle, or reject a circle without any."""
+    """Return the stations in a placed circle, or reject a circle without any.
+
+    A station is listed when one of its boarding stops is in the circle, and
+    comes with all of them: the library groups only the stops inside.
+    """
     if (circle := data_circle(hass, data)) is None or not (
-        stations := handle.stations_in(circle)
+        inside := handle.stations_in(circle)
     ):
         raise CircleRejected("no_stops_in_zone")
-    return {station.id: station for station in stations}
+    # Grouped by the library's own rule, over every stop of the schedule.
+    whole = {
+        station.id: station
+        for station in group_stations(handle.stops, handle.stops_by_id)
+    }
+    return {station.id: whole.get(station.id, station) for station in inside}
 
 
 def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:

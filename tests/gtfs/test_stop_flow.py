@@ -31,6 +31,8 @@ from . import (
     HOSPITAL,
     LATEST_URL,
     MAIN_ST,
+    PLATFORM_1,
+    PLATFORM_2,
     STATIC_URL,
     add_subentry,
     gtfs_zip,
@@ -337,3 +339,46 @@ async def test_reconfigure_stop(
         CONF_ROUTE_IDS: ["LOC"],
         CONF_HEADSIGNS: [],
     }
+
+
+async def test_station_stored_with_all_its_platforms(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a circle around one platform stores the whole station.
+
+    A 10 m circle holds only one of Central Station's platforms; the board
+    gets both, so a circle around the other platform finds it added.
+    """
+    for platform, expected in (
+        (PLATFORM_1, FlowResultType.CREATE_ENTRY),
+        (PLATFORM_2, FlowResultType.ABORT),
+    ):
+        result = await _start(hass, init_url_entry)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "location"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {
+                CONF_LOCATION: {
+                    CONF_LATITUDE: platform[0],
+                    CONF_LONGITUDE: platform[1],
+                    CONF_RADIUS: 10,
+                }
+            },
+        )
+        assert _options(result, CONF_STATION_ID) == [("CENTRAL", "Central Station")]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+        assert result["type"] is expected
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert result["reason"] == "already_configured"
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.data[CONF_STOP_IDS] == ["C1", "C2"]

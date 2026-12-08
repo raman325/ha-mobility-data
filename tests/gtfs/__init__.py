@@ -77,6 +77,9 @@ NOW = datetime(2026, 12, 7, 13, 58, tzinfo=UTC)
 # away) and the two hospital stops, which only on-demand service serves.
 MAIN_ST = (41.0, -87.0)
 CENTRAL = (41.005, -87.005)
+# Central Station's platforms, 28 m apart.
+PLATFORM_1 = (41.0051, -87.0051)
+PLATFORM_2 = (41.0049, -87.0049)
 DEPOT = (41.02, -87.02)
 HOSPITAL = (41.01, -87.035)
 
