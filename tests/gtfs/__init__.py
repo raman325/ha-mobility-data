@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 import io
+from types import MappingProxyType
 from typing import Any
 import zipfile
 
@@ -14,7 +15,14 @@ from pytest_homeassistant.test_util.aiohttp import (
 )
 from yarl import URL
 
-from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigFlowResult
+from homeassistant.components.zone import ZoneEntityStateAttribute
+from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
+    ConfigEntry,
+    ConfigFlowResult,
+    ConfigSubentry,
+)
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data.const import (
@@ -36,6 +44,14 @@ STATIC_URL = "https://transit.example.com/gtfs.zip"
 # The service alerts of mdb-1 (mdb-2 in feeds_v2.csv), which take an API key
 # as the query parameter "key"; also a service alerts URL added by hand.
 ALERTS_URL = "https://transit.example.com/alerts.pb"
+
+# Places in the fixture feed (America/Chicago): Main St (stop S1), Central
+# Station (platforms C1 and C2, 700 m from Main St), Depot (stop S2, 2.8 km
+# away) and the two hospital stops, which only on-demand service serves.
+MAIN_ST = (41.0, -87.0)
+CENTRAL = (41.005, -87.005)
+DEPOT = (41.02, -87.02)
+HOSPITAL = (41.01, -87.035)
 
 
 def gtfs_zip(replace: Mapping[str, str] | None = None) -> bytes:
@@ -131,3 +147,42 @@ async def start_discovery(hass: HomeAssistant, **data: Any) -> ConfigFlowResult:
             **data,
         },
     )
+
+
+def set_zone(
+    hass: HomeAssistant, entity_id: str, place: tuple[float, float], radius: float
+) -> None:
+    """Set a zone's state at a place, with a radius in meters."""
+    hass.states.async_set(
+        entity_id,
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: place[0],
+            EntityStateAttribute.LONGITUDE: place[1],
+            ZoneEntityStateAttribute.RADIUS: radius,
+        },
+    )
+
+
+async def add_subentry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    subentry_type: str,
+    data: dict[str, Any],
+    *,
+    subentry_id: str,
+    title: str,
+    unique_id: str,
+) -> None:
+    """Add a subentry to a loaded entry and wait for the entry to reload."""
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(data),
+            subentry_id=subentry_id,
+            subentry_type=subentry_type,
+            title=title,
+            unique_id=unique_id,
+        ),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)

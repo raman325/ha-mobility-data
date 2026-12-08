@@ -86,8 +86,10 @@ from .gtfs.const import (
     CONF_STATIC_URL,
     CONF_TRIP_UPDATES_URL,
     CONF_VEHICLE_POSITIONS_URL,
+    SUBENTRY_TYPE_STOP,
 )
 from .gtfs.feed import async_open_feed
+from .gtfs.subentry_flows import StopSubentryFlowHandler
 from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
@@ -191,6 +193,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 SUBENTRY_TYPE_STATION: StationSubentryFlowHandler,
                 SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler,
             }
+        if config_entry.data.get(CONF_FEED_TYPE) == FeedType.GTFS:
+            return {SUBENTRY_TYPE_STOP: StopSubentryFlowHandler}
         return {}
 
     @override

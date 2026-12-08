@@ -248,6 +248,74 @@
           }
         }
       }
+    },
+    "stop": {
+      "abort": {
+        "already_configured": "This board is already added.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+      },
+      "entry_type": "Stop",
+      "error": {
+        "invalid_radius": "The radius must be greater than 0.",
+        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
+        "zone_not_found": "That zone doesn't exist. Pick another one."
+      },
+      "initiate_flow": {
+        "reconfigure": "Change routes and headsigns",
+        "user": "Add stop"
+      },
+      "step": {
+        "headsigns": {
+          "data": {
+            "headsigns": "Headsigns"
+          },
+          "data_description": {
+            "headsigns": "Show only departures toward these destinations. Leave empty for all."
+          },
+          "title": "Narrow by headsign"
+        },
+        "location": {
+          "data": {
+            "location": "Location"
+          },
+          "data_description": {
+            "location": "Stations inside the circle are listed next."
+          }
+        },
+        "routes": {
+          "data": {
+            "route_ids": "Routes"
+          },
+          "data_description": {
+            "route_ids": "Show only departures on these routes. Leave empty for all."
+          },
+          "title": "Narrow by route"
+        },
+        "stop": {
+          "data": {
+            "station_id": "Station"
+          },
+          "data_description": {
+            "station_id": "Departures from all of its platforms are shown."
+          },
+          "title": "Pick a station"
+        },
+        "user": {
+          "menu_options": {
+            "location": "A spot on the map",
+            "zone": "A zone"
+          },
+          "title": "Where is the station?"
+        },
+        "zone": {
+          "data": {
+            "zone": "Zone"
+          },
+          "data_description": {
+            "zone": "Stations inside the zone are listed next."
+          }
+        }
+      }
     }
   },
   "entity": {

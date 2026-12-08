@@ -1,0 +1,337 @@
+"""Tests for adding and reconfiguring GTFS stop boards."""
+
+from http import HTTPStatus
+
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
+    CONF_NAME,
+    CONF_RADIUS,
+    CONF_ZONE,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+
+from custom_components.mobility_data.gtfs.const import (
+    CONF_HEADSIGNS,
+    CONF_ROUTE_IDS,
+    CONF_STATION_ID,
+    CONF_STOP_IDS,
+    SUBENTRY_TYPE_STOP,
+)
+from tests import serve_catalog
+
+from . import (
+    CENTRAL,
+    HOSPITAL,
+    LATEST_URL,
+    MAIN_ST,
+    STATIC_URL,
+    add_subentry,
+    gtfs_zip,
+    serve_schedule,
+    set_zone,
+)
+
+CENTRAL_BOARD = '[["C1","C2"],["EXP"],["Depot"]]'
+
+
+def _options(result: dict, key: str) -> list[tuple[str, str]]:
+    """Return a select field's options as (value, label) pairs."""
+    for field, selector in result["data_schema"].schema.items():
+        if field == key:
+            return [
+                (option["value"], option["label"])
+                for option in selector.config["options"]
+            ]
+    raise KeyError(key)
+
+
+async def _start(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    return await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_STOP), context={"source": SOURCE_USER}
+    )
+
+
+async def test_add_stop_in_a_zone(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a station in a zone is picked, then routes and headsigns narrow it."""
+    set_zone(hass, "zone.central", CENTRAL, 300)
+    result = await _start(hass, init_url_entry)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["zone", "location"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "zone"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ZONE: "zone.central"}
+    )
+    assert result["step_id"] == "stop"
+    assert _options(result, CONF_STATION_ID) == [("CENTRAL", "Central Station")]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
+    )
+    assert result["step_id"] == "routes"
+    assert _options(result, CONF_ROUTE_IDS) == [
+        ("EXP", "2 Express"),
+        ("LOC", "3 Local"),
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["EXP"]}
+    )
+    assert result["step_id"] == "headsigns"
+    assert _options(result, CONF_HEADSIGNS) == [
+        ("Depot", "Depot"),
+        ("Main St", "Main St"),
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_HEADSIGNS: ["Depot"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.title == "Central Station"
+    assert subentry.unique_id == CENTRAL_BOARD
+    assert subentry.data == {
+        CONF_STOP_IDS: ["C1", "C2"],
+        CONF_NAME: "Central Station",
+        CONF_ROUTE_IDS: ["EXP"],
+        CONF_HEADSIGNS: ["Depot"],
+    }
+
+
+async def test_add_stop_on_the_map(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a station on the map is added without filters.
+
+    The map starts at home with a 1 km radius and asks for no name: the
+    board is named after its station.
+    """
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    assert result["step_id"] == "location"
+    assert list(result["data_schema"].schema) == [CONF_LOCATION]
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == {
+        CONF_LATITUDE: 40.7,
+        CONF_LONGITUDE: -74.0,
+        CONF_RADIUS: 1000,
+    }
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    assert _options(result, CONF_STATION_ID) == [
+        ("CENTRAL", "Central Station"),
+        ("S1", "Main St"),
+    ]
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "S1"}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert _options(result, CONF_HEADSIGNS) == [
+        ("Depot", "Depot"),
+        ("Main St", "Main St"),
+    ]
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.title == "Main St"
+    assert subentry.unique_id == '[["S1"],[],[]]'
+    assert subentry.data == {
+        CONF_STOP_IDS: ["S1"],
+        CONF_NAME: "Main St",
+        CONF_ROUTE_IDS: [],
+        CONF_HEADSIGNS: [],
+    }
+
+
+async def test_stop_without_service_skips_the_filters(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a stop no scheduled trip serves has nothing to narrow, so it's added."""
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: HOSPITAL[0], CONF_LONGITUDE: HOSPITAL[1]}},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "H1"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.data[CONF_ROUTE_IDS] == []
+    assert subentry.data[CONF_HEADSIGNS] == []
+
+
+async def test_stations_sharing_a_name_are_told_apart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
+) -> None:
+    """Test stations with the same name are labelled with their ids."""
+    stops = (
+        "stop_id,stop_name,stop_lat,stop_lon\n"
+        "H1,Hospital,41.010,-87.030\n"
+        "H2,Hospital,41.010,-87.040\n"
+    )
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": stops}))
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await _start(hass, url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: HOSPITAL[0], CONF_LONGITUDE: HOSPITAL[1]}},
+    )
+    assert _options(result, CONF_STATION_ID) == [
+        ("H1", "Hospital (H1)"),
+        ("H2", "Hospital (H2)"),
+    ]
+
+
+async def test_no_stops_in_zone(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone or map circle without stations asks again."""
+    set_zone(hass, "zone.home", (40.7, -74.0), 100)
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "zone"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ZONE: "zone.home"}
+    )
+    assert result["step_id"] == "zone"
+    assert result["errors"] == {"base": "no_stops_in_zone"}
+
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}}
+    )
+    assert result["step_id"] == "location"
+    assert result["errors"] == {"base": "no_stops_in_zone"}
+
+
+async def test_not_ready_until_the_schedule_opens(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_entry: MockConfigEntry,
+) -> None:
+    """Test boards can't be added before the feed is loaded and its schedule open."""
+    catalog_entry.add_to_hass(hass)
+    result = await _start(hass, catalog_entry)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
+
+    serve_catalog(aioclient_mock)
+    aioclient_mock.head(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    aioclient_mock.get(LATEST_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    await hass.config_entries.async_setup(catalog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    result = await _start(hass, catalog_entry)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ready"
+
+
+async def test_stop_already_configured(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test the same station with the same filters can't be added twice."""
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        {
+            CONF_STOP_IDS: ["S1"],
+            CONF_NAME: "Main St",
+            CONF_ROUTE_IDS: [],
+            CONF_HEADSIGNS: [],
+        },
+        subentry_id="main_st",
+        title="Main St",
+        unique_id='[["S1"],[],[]]',
+    )
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "S1"}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_reconfigure_stop(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring asks for the routes and headsigns again, as they are."""
+    subentry_id = "central"
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        {
+            CONF_STOP_IDS: ["C1", "C2"],
+            CONF_NAME: "Central Station",
+            CONF_ROUTE_IDS: ["EXP"],
+            CONF_HEADSIGNS: ["Depot"],
+        },
+        subentry_id=subentry_id,
+        title="Central Station",
+        unique_id=CENTRAL_BOARD,
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["step_id"] == "routes"
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_ROUTE_IDS) == ["EXP"]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["LOC"]}
+    )
+    assert result["step_id"] == "headsigns"
+    # Depot is still served on the Local; Main St never was.
+    assert _options(result, CONF_HEADSIGNS) == [("Depot", "Depot")]
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_HEADSIGNS) == [
+        "Depot"
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = init_url_entry.subentries[subentry_id]
+    assert subentry.title == "Central Station"
+    assert subentry.unique_id == '[["C1","C2"],["LOC"],[]]'
+    assert subentry.data == {
+        CONF_STOP_IDS: ["C1", "C2"],
+        CONF_NAME: "Central Station",
+        CONF_ROUTE_IDS: ["LOC"],
+        CONF_HEADSIGNS: [],
+    }

@@ -1,0 +1,262 @@
+"""Subentry flows of a GTFS feed: stop boards."""
+
+from collections import Counter
+from collections.abc import Iterable, Sequence
+import json
+from typing import Any
+
+from aiomobilitydatabase.feeds import Route, StationGroup, TransitFeedHandle
+import probatio
+
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntryState,
+    SubentryFlowResult,
+)
+from homeassistant.const import CONF_NAME
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
+
+from custom_components.mobility_data.zones import (
+    CircleRejected,
+    CircleSubentryFlow,
+    data_circle,
+)
+
+from .const import (
+    CONF_HEADSIGNS,
+    CONF_ROUTE_IDS,
+    CONF_STATION_ID,
+    CONF_STOP_IDS,
+    DEFAULT_RADIUS,
+)
+from .coordinator import GtfsConfigEntry
+
+
+def unique_id_of(*parts: Iterable[str]) -> str:
+    """Identify a subentry by sorted lists of ids, unambiguously."""
+    return json.dumps([sorted(part) for part in parts], separators=(",", ":"))
+
+
+def stations_in(
+    hass: HomeAssistant, handle: TransitFeedHandle, data: dict[str, Any]
+) -> dict[str, StationGroup]:
+    """Return the stations in a placed circle, or reject a circle without any."""
+    if (circle := data_circle(hass, data)) is None or not (
+        stations := handle.stations_in(circle)
+    ):
+        raise CircleRejected("no_stops_in_zone")
+    return {station.id: station for station in stations}
+
+
+def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:
+    """Ask for one of the stations, by name; ids tell apart stations sharing one."""
+    ordered = sorted(
+        stations, key=lambda station: (station.name.casefold(), station.id)
+    )
+    names = Counter(station.name for station in ordered)
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_STATION_ID): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(
+                            value=station.id,
+                            label=station.name
+                            if names[station.name] == 1
+                            else f"{station.name} ({station.id})",
+                        )
+                        for station in ordered
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
+
+
+def choices_schema(key: str, options: Sequence[SelectOptionDict]) -> probatio.Schema:
+    """Ask for any number of the options; none means all of them."""
+    return probatio.Schema(
+        {
+            probatio.Optional(key): SelectSelector(
+                SelectSelectorConfig(
+                    options=list(options),
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
+
+
+def route_options(routes: Iterable[Route]) -> list[SelectOptionDict]:
+    """Offer each route once, by its display name."""
+    unique = {route.id: route for route in routes}
+    return [
+        SelectOptionDict(value=route.id, label=route.display_name)
+        for route in sorted(
+            unique.values(), key=lambda route: (route.display_name.casefold(), route.id)
+        )
+    ]
+
+
+class GtfsCircleFlow(CircleSubentryFlow):
+    """Steps of a GTFS subentry: a circle first, in the entry's open feed."""
+
+    default_radius = DEFAULT_RADIUS
+
+    def _feed(self) -> TransitFeedHandle:
+        """Return the entry's open feed, or abort while there is none.
+
+        The schedule opens in the background after setup, and can take
+        minutes the first time.
+        """
+        entry: GtfsConfigEntry = self._get_entry()
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or (handle := entry.runtime_data.data_or_none) is None
+        ):
+            raise AbortFlow("not_ready")
+        return handle
+
+
+class StopSubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding a stop board: a station's departures, optionally narrowed."""
+
+    location_named = False
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._stations: dict[str, StationGroup] = {}
+        self._stop_ids: list[str] = []
+        self._name = ""
+        self._route_ids: list[str] = []
+        self._headsigns: list[str] = []
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask how to place the circle the station is picked in."""
+        self._feed()
+        return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Narrow the board to other routes and headsigns."""
+        self._feed()
+        data = self._get_reconfigure_subentry().data
+        self._stop_ids = list(data[CONF_STOP_IDS])
+        self._name = data[CONF_NAME]
+        self._route_ids = list(data[CONF_ROUTE_IDS])
+        self._headsigns = list(data[CONF_HEADSIGNS])
+        return await self.async_step_routes()
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """List the stations in the circle."""
+        self._stations = stations_in(self.hass, self._feed(), data)
+        return await self.async_step_stop()
+
+    async def async_step_stop(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick a station."""
+        if user_input is not None:
+            station = self._stations[user_input[CONF_STATION_ID]]
+            self._stop_ids = list(station.stop_ids)
+            self._name = station.name
+            return await self.async_step_routes()
+        return self.async_show_form(
+            step_id="stop", data_schema=station_schema(self._stations.values())
+        )
+
+    async def async_step_routes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Optionally narrow the board to routes serving the station."""
+        if user_input is not None:
+            self._route_ids = user_input.get(CONF_ROUTE_IDS, [])
+            return await self.async_step_headsigns()
+        handle = self._feed()
+        options = route_options(await handle.get_routes_serving_stops(self._stop_ids))
+        if not options:
+            self._route_ids = []
+            return await self.async_step_headsigns()
+        offered = {option["value"] for option in options}
+        return self.async_show_form(
+            step_id="routes",
+            data_schema=self.add_suggested_values_to_schema(
+                choices_schema(CONF_ROUTE_IDS, options),
+                {
+                    CONF_ROUTE_IDS: [
+                        route_id for route_id in self._route_ids if route_id in offered
+                    ]
+                },
+            ),
+        )
+
+    async def async_step_headsigns(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Optionally narrow the board to headsigns shown at the station."""
+        if user_input is not None:
+            return self._async_finish(user_input.get(CONF_HEADSIGNS, []))
+        handle = self._feed()
+        # No route picked: the headsigns of every route.
+        route_ids: list[str | None] = [*self._route_ids] or [None]
+        headsigns = sorted(
+            {
+                headsign
+                for stop_id in self._stop_ids
+                for route_id in route_ids
+                for headsign in await handle.get_headsigns_serving(stop_id, route_id)
+            }
+        )
+        if not headsigns:
+            return self._async_finish([])
+        return self.async_show_form(
+            step_id="headsigns",
+            data_schema=self.add_suggested_values_to_schema(
+                choices_schema(
+                    CONF_HEADSIGNS,
+                    [
+                        SelectOptionDict(value=headsign, label=headsign)
+                        for headsign in headsigns
+                    ],
+                ),
+                {
+                    CONF_HEADSIGNS: [
+                        headsign
+                        for headsign in self._headsigns
+                        if headsign in headsigns
+                    ]
+                },
+            ),
+        )
+
+    def _async_finish(self, headsigns: list[str]) -> SubentryFlowResult:
+        """Add the board, or update the one being reconfigured."""
+        data = {
+            CONF_STOP_IDS: self._stop_ids,
+            CONF_NAME: self._name,
+            CONF_ROUTE_IDS: self._route_ids,
+            CONF_HEADSIGNS: headsigns,
+        }
+        unique_id = unique_id_of(self._stop_ids, self._route_ids, headsigns)
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(title=self._name, data=data, unique_id=unique_id)

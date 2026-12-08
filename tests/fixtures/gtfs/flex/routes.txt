@@ -1,3 +1,5 @@
 route_id,agency_id,route_short_name,route_long_name,route_type
 DEV,A,1,Deviated Line,3
 ZONE,A,,Dial-a-Ride,3
+EXP,A,2,Express,3
+LOC,A,3,Local,3

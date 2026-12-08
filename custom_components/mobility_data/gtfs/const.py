@@ -21,3 +21,16 @@ STATIC_UPDATE_INTERVAL = timedelta(hours=24)
 STATIC_RETRY_INTERVAL = timedelta(minutes=15)
 # Realtime calls this soon after a download share it.
 RT_MIN_INTERVAL = timedelta(seconds=30)
+
+SUBENTRY_TYPE_STOP = "stop"
+
+# Subentry data of a stop board: the station's stops, and the routes and
+# headsigns it shows (none: all).
+CONF_STOP_IDS = "stop_ids"
+CONF_ROUTE_IDS = "route_ids"
+CONF_HEADSIGNS = "headsigns"
+# The station picked in a subentry flow.
+CONF_STATION_ID = "station_id"
+
+# The radius a new map circle starts with, in meters.
+DEFAULT_RADIUS = 1000
