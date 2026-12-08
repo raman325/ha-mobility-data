@@ -168,8 +168,7 @@ some headsigns (where the vehicle is going, as shown at the station);
 leave either empty for all. **Change routes and headsigns** narrows it
 differently later. The routes and headsigns it has stay on offer, picked,
 also those the station no longer has, except a headsign only routes you
-leave out show; while no route serves the station and none is picked,
-there is nothing to pick from, and the board keeps its choice.
+leave out show.
 
 Each stop gets these entities:
 

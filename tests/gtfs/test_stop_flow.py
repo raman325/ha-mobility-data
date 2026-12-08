@@ -389,31 +389,39 @@ async def test_station_stored_with_all_its_platforms(
 async def test_reconfigure_stop_without_service(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a board whose stops no route serves, with no route stored, aborts.
+    """Test a board whose stops no route serves, with no route stored.
 
-    There is no route to pick from, and saving nothing would keep showing
-    every route while dropping the headsigns stored: the flow says so
-    instead, and the board keeps its filters.
+    There is no route to pick, so the flow goes on to the headsigns: the
+    stored one is offered and picked, and can be cleared.
     """
-    data = {
-        CONF_STOP_IDS: ["H1"],
-        CONF_NAME: "Hospital East",
-        CONF_ROUTE_IDS: [],
-        CONF_HEADSIGNS: ["Depot"],
-    }
     await add_subentry(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_STOP,
-        data,
+        {
+            CONF_STOP_IDS: ["H1"],
+            CONF_NAME: "Hospital East",
+            CONF_ROUTE_IDS: [],
+            CONF_HEADSIGNS: ["Depot"],
+        },
         subentry_id="hospital",
         title="Hospital East",
         unique_id='[["H1"],[],["Depot"]]',
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_routes_served"
-    assert init_url_entry.subentries["hospital"].data == data
+    assert result["step_id"] == "headsigns"
+    assert _options(result, CONF_HEADSIGNS) == [("Depot", "Depot")]
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_HEADSIGNS) == ["Depot"]
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["hospital"].data == {
+        CONF_STOP_IDS: ["H1"],
+        CONF_NAME: "Hospital East",
+        CONF_ROUTE_IDS: [],
+        CONF_HEADSIGNS: [],
+    }
 
 
 async def test_reconfigure_keeps_routes_no_longer_served(

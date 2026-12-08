@@ -259,10 +259,8 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
                 }
             )
         if not options:
-            # Nothing to narrow: a new board shows every route. A board
-            # being reconfigured keeps its filters rather than losing them.
-            if self.source == SOURCE_RECONFIGURE:
-                return self.async_abort(reason="no_routes_served")
+            # Nothing to narrow (none stored either): every route. A board
+            # being reconfigured is still offered its stored headsigns.
             self._route_ids = []
             return await self.async_step_headsigns()
         return self.async_show_form(
