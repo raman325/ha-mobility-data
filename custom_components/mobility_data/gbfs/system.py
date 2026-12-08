@@ -58,11 +58,13 @@ def _is_listed_file_at_origin(refused_url: str | None, url: str) -> bool:
     A listed file at the URL's origin is sent them unless the system gives
     it credentials of its own, or it redirects to another origin.
     """
+    # Compared as the library writes the refused URL: yarl compares the
+    # netloc as written, keeping a default port the text leaves out.
     discovery = URL(url).with_user(None).with_query(None).with_fragment(None)
     return (
         refused_url is not None
-        and (asked := URL(refused_url)) != discovery
-        and _origin(asked) == _origin(discovery)
+        and refused_url != str(discovery)
+        and _origin(URL(refused_url)) == _origin(discovery)
     )
 
 

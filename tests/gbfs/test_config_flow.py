@@ -397,6 +397,30 @@ URL_ERROR_CASES = [
         "credentials_not_sent",
         id="redirected_to_another_origin",
     ),
+    *(
+        pytest.param(
+            # The same with the scheme's default port named in the URL, which
+            # the refused URL the library gives leaves out.
+            url,
+            lambda m, url=url: (
+                m.get(
+                    url.replace("user:secret@", ""),
+                    status=HTTPStatus.FOUND,
+                    headers={"Location": "https://cdn.example.com/v3/gbfs.json"},
+                ),
+                m.get(
+                    "https://cdn.example.com/v3/gbfs.json",
+                    status=HTTPStatus.UNAUTHORIZED,
+                ),
+            ),
+            "credentials_not_sent",
+            id=f"redirected_to_another_origin_from_port_{port}",
+        )
+        for port, url in (
+            (443, "https://user:secret@gbfs.example.com:443/v3/gbfs.json"),
+            (80, "http://user:secret@gbfs.example.com:80/v3/gbfs.json"),
+        )
+    ),
     pytest.param(
         V2_URL,
         _serve_v2_without_stations,
