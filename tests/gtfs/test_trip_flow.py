@@ -98,21 +98,36 @@ async def test_origin_in_a_zone(
 async def test_same_station(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a trip can't end at the station it starts from."""
+    """Test a trip can't end at the station it starts from.
+
+    The origin isn't listed as a destination, and a circle holding only the
+    origin is asked for again.
+    """
     result = await _pick_origin(hass, init_url_entry, "S1")
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "destination_location"}
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_STATION_ID: "S1"}
+        {
+            CONF_LOCATION: {
+                CONF_LATITUDE: MAIN_ST[0],
+                CONF_LONGITUDE: MAIN_ST[1],
+                CONF_RADIUS: 10,
+            }
+        },
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "destination_station"
+    assert result["step_id"] == "destination_location"
     assert result["errors"] == {"base": "same_station"}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    assert result["step_id"] == "destination_station"
+    selector = result["data_schema"].schema[CONF_STATION_ID]
+    assert [option["value"] for option in selector.config["options"]] == ["CENTRAL"]
 
 
 async def test_no_stops_at_the_destination(

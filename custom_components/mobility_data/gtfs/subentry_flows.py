@@ -361,10 +361,17 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
     async def async_circle_placed(
         self, title: str, data: dict[str, Any], unique_id: str
     ) -> SubentryFlowResult:
-        """List the stations in the circle of the end being picked."""
+        """List the stations in the circle of the end being picked.
+
+        The destination can't be the origin, so the origin isn't listed; a
+        circle holding only the origin is asked for again.
+        """
         self._stations = stations_in(self.hass, self._feed(), data)
         if self._origin is None:
             return await self.async_step_origin_station()
+        self._stations.pop(self._origin.id, None)
+        if not self._stations:
+            raise CircleRejected("same_station")
         return await self.async_step_destination_station()
 
     async def async_step_origin_station(
@@ -384,26 +391,21 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """Pick the station the trip goes to."""
         assert self._origin is not None
-        errors: dict[str, str] = {}
         if user_input is not None:
             destination = self._stations[user_input[CONF_STATION_ID]]
-            if destination.id == self._origin.id:
-                errors["base"] = "same_station"
-            else:
-                return self.async_create_entry(
-                    title=f"{self._origin.name} → {destination.name}",
-                    data={
-                        CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
-                        CONF_ORIGIN_NAME: self._origin.name,
-                        CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
-                        CONF_DESTINATION_NAME: destination.name,
-                    },
-                    unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
-                )
+            return self.async_create_entry(
+                title=f"{self._origin.name} → {destination.name}",
+                data={
+                    CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
+                    CONF_ORIGIN_NAME: self._origin.name,
+                    CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
+                    CONF_DESTINATION_NAME: destination.name,
+                },
+                unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
+            )
         return self.async_show_form(
             step_id="destination_station",
             data_schema=station_schema(self._stations.values()),
-            errors=errors,
         )
 
 

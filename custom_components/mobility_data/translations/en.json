@@ -393,7 +393,7 @@
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
-        "same_station": "Pick a different station than the one the trip starts from.",
+        "same_station": "The only station here is the one the trip starts from. Pick another place, or a larger radius.",
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
       "initiate_flow": {
