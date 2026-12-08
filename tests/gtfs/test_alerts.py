@@ -1,6 +1,7 @@
 """Tests for service alerts: the feed's, each board's, and each departure's."""
 
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -401,3 +402,27 @@ async def test_alert_ids_shared_by_two_sources(
         "Main St stop closed"
     ]
     assert hass.states.get("sensor.lakeside_transit_buses_active_alerts").state == "2"
+
+
+async def test_failing_alerts_source_asked_once_per_read(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failing alerts source isn't asked again for each board and trip.
+
+    A poll reads it with the boards' departures, with the trips' and once
+    feed-wide; with no alerts feed-wide, no board or trip asks for its own.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
+    aioclient_mock.get(ALERTS_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    await setup_feed(hass, url_feed(*BOARDS, **REALTIME))
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
+    aioclient_mock.get(ALERTS_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    requested = [str(call[1]) for call in aioclient_mock.mock_calls]
+    assert requested.count(ALERTS_URL) == 3

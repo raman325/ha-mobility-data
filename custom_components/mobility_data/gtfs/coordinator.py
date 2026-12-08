@@ -554,7 +554,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             if EntityType.SERVICE_ALERTS in self.layers
             else None
         )
-        board_alerts = await self._async_board_alerts(departures, [*boards, *trips])
+        board_alerts = await self._async_board_alerts(
+            alerts or (), departures, [*boards, *trips]
+        )
         now = dt_util.utcnow()
         self._poll_again_by(
             [
@@ -632,6 +634,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     async def _async_board_alerts(
         self,
+        alerts: Sequence[ServiceAlert],
         departures: dict[str, Sequence[Departure]],
         subentries: Sequence[ConfigSubentry],
     ) -> dict[str, Sequence[ServiceAlert]]:
@@ -640,9 +643,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         Those the library scopes to it (see :meth:`_async_scoped_alerts`),
         then those on its departures, each once. Alerts are matched as
         objects: an alert's id is unique only within its source. None apply
-        without a service alerts source.
+        when the feed has none (``alerts``, its feed-wide read), so a failing
+        source isn't asked again for each board and trip.
         """
-        if EntityType.SERVICE_ALERTS not in self.layers:
+        if not alerts:
             return dict.fromkeys(departures, ())
         board_alerts: dict[str, Sequence[ServiceAlert]] = {}
         for subentry in subentries:
