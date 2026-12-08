@@ -340,10 +340,10 @@ a day and rebuilt only when it changed; removing the feed deletes it. If a
 schedule can't be downloaded, the catalog can't be read, or the daily check
 fails, the integration tries again in 15 minutes. When trying again soon
 can't help (the catalog no longer lists the feed or a copy of its schedule,
-it now lists the feed's ID as a bike or scooter system, the schedule's
-download is refused, or the schedule can't be read until the producer
-publishes a new one), a repair issue says why, and the feed is tried once a
-day instead. A feed already open keeps its schedule meanwhile. The issue
+it now lists the feed's ID as another kind of feed, such as a bike or
+scooter system, the schedule's download is refused, or the schedule can't
+be read until the producer publishes a new one), a repair issue says why,
+and the feed is tried once a day instead. A feed already open keeps its schedule meanwhile. The issue
 goes once the schedule opens or updates again.
 
 ## Credits

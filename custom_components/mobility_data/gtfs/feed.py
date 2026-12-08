@@ -3,11 +3,11 @@
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from aiomobilitydatabase import MobilityDatabaseError, MobilityDatabaseNotFoundError
+from aiomobilitydatabase import MobilityDatabaseNotFoundError
 from aiomobilitydatabase.feeds import (
+    MobilityFeedsClient,
     PublicCatalog,
     StaticBuildProgress,
-    StaticDataUnavailableError,
     TransitFeedHandle,
     WrongFeedTypeError,
 )
@@ -36,6 +36,8 @@ async def async_open_feed(
     hass: HomeAssistant,
     data: Mapping[str, Any],
     on_progress: Callable[[StaticBuildProgress], None] | None = None,
+    *,
+    client: MobilityFeedsClient | None = None,
 ) -> TransitFeedHandle:
     """Open the feed that entry data names, downloading and indexing as needed.
 
@@ -44,23 +46,29 @@ async def async_open_feed(
     realtime feed that fails is skipped for that call, and realtime calls
     within ``RT_MIN_INTERVAL`` of a download share it.
 
-    A catalog feed is first checked as the daily check does (see
-    :func:`_async_check_listed`), so both decide alike whether the catalog
-    still gives its schedule: an id it now lists as a GTFS Realtime feed
-    isn't opened as the schedule that feed references. An export that
-    can't be read raises ``PublicCatalogParseError``; any other
-    ``FeedParseError`` is the schedule's.
+    A catalog feed's open decides as the daily
+    ``refresh_static(check_listing=True)`` does whether the catalog still
+    gives its schedule: an id it now lists as a GTFS Realtime feed isn't
+    opened as the schedule that feed references (see
+    :func:`_async_refuse_realtime_id`). An export that can't be read raises
+    ``PublicCatalogParseError``; any other ``FeedParseError`` is the
+    schedule's.
+
+    Opened with ``client``, or a new client. Either way the client is
+    closed as the open ends: that drops the parsed catalog export (which
+    no error of a failed open holds), and the handle keeps working on Home
+    Assistant's session. The export's copy in the cache directory makes
+    the next open a revalidation, not a download. The handle reads the
+    export through the client again for a listing check, which a caller
+    keeping it closes again afterwards.
     """
-    # A client of its own: closing it drops the parsed catalog export (which
-    # no error of a failed open holds), and the handle keeps working on Home
-    # Assistant's session. The export's copy in the cache directory makes
-    # the next open a revalidation, not a download.
-    client = async_create_client(hass)
+    if client is None:
+        client = async_create_client(hass)
     try:
         if CONF_FEED_ID in data:
             # The open reads the export's parse the check left on the client,
             # unless the export must be revalidated first.
-            await _async_check_listed(client.public_catalog, data[CONF_FEED_ID])
+            await _async_refuse_realtime_id(client.public_catalog, data[CONF_FEED_ID])
             return await client.public_catalog.get_transit_feed(
                 data[CONF_FEED_ID],
                 api_key=data.get(CONF_API_KEY),
@@ -81,46 +89,18 @@ async def async_open_feed(
         await client.close()
 
 
-async def async_check_listed(hass: HomeAssistant, feed_id: str) -> None:
-    """Raise why the catalog no longer gives a feed's schedule, if it doesn't.
+async def _async_refuse_realtime_id(catalog: PublicCatalog, feed_id: str) -> None:
+    """Raise ``WrongFeedTypeError`` if the catalog lists the id as GTFS Realtime.
 
-    A catalog feed's handle checks only its hosted copy for a new dataset,
-    so it never notices the catalog dropping the feed, listing its id as
-    another kind of feed now, or keeping no copy of it anymore: this reads
-    the catalog for that (see :func:`_async_check_listed`).
-    """
-    client = async_create_client(hass)  # closed, as for an open
-    try:
-        await _async_check_listed(client.public_catalog, feed_id)
-    finally:
-        await client.close()
-
-
-async def _async_check_listed(catalog: PublicCatalog, feed_id: str) -> None:
-    """Raise why the catalog doesn't give a feed's schedule, for open and check.
-
-    The entry was added for a GTFS schedule feed, so an id the catalog no
-    longer lists as one isn't listed: ``MobilityDatabaseNotFoundError``,
-    also for an id now a GTFS Realtime feed's, and ``WrongFeedTypeError``
-    for a GBFS system's. ``StaticDataUnavailableError`` for a feed without
-    a hosted copy, ``PublicCatalogParseError`` for an export that can't be
-    read, and whatever else reading the catalog raises.
+    The entry was added for a GTFS schedule feed, but the library opens a
+    realtime feed's id as the schedule it references. Each other answer
+    is the library's, as the daily ``refresh_static(check_listing=True)``
+    gives it: ``MobilityDatabaseNotFoundError`` for an id it doesn't list,
+    ``WrongFeedTypeError`` for a GBFS system's, and
+    ``StaticDataUnavailableError`` for a feed without a hosted copy.
     """
     try:
-        feed = await catalog.get_gtfs_feed(feed_id)
-    except MobilityDatabaseNotFoundError as err:
-        # Looked up by type: a GBFS system's id isn't found either.
-        if not await _async_lists_gbfs(catalog, feed_id):
-            raise
-        raise WrongFeedTypeError(f"Feed {feed_id} is GBFS") from err
-    if feed.latest_url is None:
-        raise StaticDataUnavailableError("The feed has no hosted static dataset")
-
-
-async def _async_lists_gbfs(catalog: PublicCatalog, feed_id: str) -> bool:
-    """Return if the catalog lists the id as a GBFS system, read as it was."""
-    try:
-        await catalog.get_gbfs_feed(feed_id)
-    except MobilityDatabaseError:
-        return False
-    return True
+        await catalog.get_gtfs_rt_feed(feed_id)
+    except MobilityDatabaseNotFoundError:
+        return
+    raise WrongFeedTypeError(f"Feed {feed_id} is listed as GTFS Realtime, not GTFS")

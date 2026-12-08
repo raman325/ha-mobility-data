@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+import gc
 from http import HTTPStatus
 import sqlite3
 from typing import Any
@@ -12,6 +13,7 @@ from aiomobilitydatabase.feeds import (
     PublicCatalogParseError,
     StaticDataInterruptedError,
 )
+from aiomobilitydatabase.feeds._catalog_csv import CatalogRows
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -147,6 +149,57 @@ async def test_schedule_checked_daily(
     assert [agency.name for agency in handle.agencies] == ["Flex Transit Co"]
 
 
+async def test_check_follows_a_moved_hosted_copy(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    init_catalog_entry: MockConfigEntry,
+) -> None:
+    """Test the daily check revalidates the hosted copy where the catalog lists it.
+
+    The catalog moved mdb-1's latest dataset: the new one is read there, not
+    at the old address.
+    """
+    moved = "https://files.mobilitydatabase.org/mdb-1/moved/latest.zip"
+    coordinator = init_catalog_entry.runtime_data.static
+    handle = coordinator.data
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        CATALOG_URL,
+        text=load_fixture("feeds_v2.csv", DOMAIN).replace(LATEST_URL, moved),
+        headers={"ETag": '"v2"', "Cache-Control": "max-age=3600"},
+    )
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    serve_schedule(
+        aioclient_mock, moved, gtfs_zip({"agency.txt": RENAMED_AGENCY}), etag='"v2"'
+    )
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.last_update_success
+    assert coordinator.data is handle
+    assert [agency.name for agency in handle.agencies] == ["Flex Transit Co"]
+    assert LATEST_URL not in [str(call[1]) for call in aioclient_mock.mock_calls]
+
+
+async def test_check_keeps_no_catalog(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    init_catalog_entry: MockConfigEntry,
+) -> None:
+    """Test the daily check lets the parsed catalog export go once it's done.
+
+    As the open does: the copy in the cache directory serves the next one.
+    """
+    aioclient_mock.clear_requests()
+    serve_catalog(aioclient_mock)
+    serve_schedule(aioclient_mock, LATEST_URL, etag='"v1"')
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=24))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert init_catalog_entry.runtime_data.static.last_update_success
+    assert CATALOG_URL in [str(call[1]) for call in aioclient_mock.mock_calls]
+    gc.collect()
+    assert not [obj for obj in gc.get_objects() if isinstance(obj, CatalogRows)]
+
+
 async def test_failed_check_keeps_the_schedule(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -279,7 +332,7 @@ async def test_feed_the_library_refuses_is_an_update_failure(
     assert issue is not None
     assert issue.translation_placeholders == {
         "name": "Example Bikes",
-        "reason": "The catalog now lists the feed as a bike or scooter system",
+        "reason": "The catalog now lists the feed as another kind of feed",
     }
 
 
@@ -472,8 +525,8 @@ async def test_feed_id_now_realtime_is_not_listed(
     """Test an id the catalog now lists as a GTFS Realtime feed isn't opened.
 
     The entry was added for a schedule feed: the open decides as the daily
-    check does, so the feed isn't listed (lasting) and the schedule that
-    realtime feed references isn't downloaded.
+    check does, so the feed is listed as another kind (lasting) and the
+    schedule that realtime feed references isn't downloaded.
     """
     serve_catalog(aioclient_mock)
     entry = MockConfigEntry(
@@ -490,7 +543,7 @@ async def test_feed_id_now_realtime_is_not_listed(
     issue = _feed_issue(hass, entry)
     assert issue is not None
     assert issue.translation_placeholders["reason"] == (
-        "The catalog no longer lists the feed"
+        "The catalog now lists the feed as another kind of feed"
     )
 
 
@@ -783,8 +836,14 @@ def _changed_catalog(feeds: str, old: str, new: str) -> str:
         pytest.param(
             "mdb-1,gtfs,",
             "mdb-1,gbfs,",
-            "The catalog now lists the feed as a bike or scooter system",
+            "The catalog now lists the feed as another kind of feed",
             id="gbfs",
+        ),
+        pytest.param(
+            "mdb-1,gtfs,,",
+            "mdb-1,gtfs_rt,vp,",
+            "The catalog now lists the feed as another kind of feed",
+            id="realtime",
         ),
         pytest.param(
             LATEST_URL, "", "The feed has no hosted static dataset", id="no_copy"

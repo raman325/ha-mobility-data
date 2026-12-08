@@ -58,7 +58,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from custom_components.mobility_data.client import failure_text
+from custom_components.mobility_data.client import async_create_client, failure_text
 from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.zones import (
     CircleKind,
@@ -86,7 +86,7 @@ from .const import (
     SUBENTRY_TYPE_TRIP,
     WINDOWS,
 )
-from .feed import async_check_listed, async_open_feed
+from .feed import async_open_feed
 from .repairs import (
     async_set_feed_unavailable_issue,
     async_set_realtime_auth_issue,
@@ -132,7 +132,8 @@ def _lasting_reason(err: Exception) -> str | None:
     if isinstance(err, MobilityDatabaseNotFoundError):
         return "The catalog no longer lists the feed"
     if isinstance(err, WrongFeedTypeError):
-        return "The catalog now lists the feed as a bike or scooter system"
+        # A GBFS system's id, or a GTFS Realtime feed's.
+        return "The catalog now lists the feed as another kind of feed"
     if isinstance(err, (StaticDataUnavailableError, SourceAuthenticationError)):
         return failure_text(err)
     if isinstance(err, FeedParseError):
@@ -164,6 +165,9 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         )
         # The boards and trips whose stops are gone, by subentry ID.
         self.missing: frozenset[str] = frozenset()
+        # The client the feed opens with, which its listing checks read the
+        # catalog export through.
+        self._client = async_create_client(hass)
 
     @override
     async def _async_update_data(self) -> TransitFeedHandle:
@@ -171,13 +175,20 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         handle = self.data_or_none
         try:
             if handle is None:
-                handle = await async_open_feed(self.hass, self.config_entry.data)
+                handle = await async_open_feed(
+                    self.hass, self.config_entry.data, client=self._client
+                )
             else:
-                if (feed_id := self.config_entry.data.get(CONF_FEED_ID)) is not None:
-                    # Lasting when the catalog dropped the feed or its copy:
-                    # the old schedule keeps serving the boards.
-                    await async_check_listed(self.hass, feed_id)
-                await handle.refresh_static()
+                # A catalog feed's listing is read first: lasting when the
+                # catalog dropped the feed or its copy, or lists its id as
+                # another kind of feed, the old schedule serving the boards
+                # meanwhile. A feed added by URL has no listing.
+                try:
+                    await handle.refresh_static(check_listing=True)
+                finally:
+                    # Drops the parsed export the listing was read from now,
+                    # as the open did, rather than when its freshness ends.
+                    await self._client.close()
         # A feed the library refuses (ValueError) or a disk or index error (a
         # full disk, say) fails this try like a download error, instead of
         # logging a traceback every time; the flow's build fails on the same.
@@ -234,6 +245,8 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
         await self.config_entry.runtime_data.realtime.async_shutdown()
         if (handle := self.data_or_none) is not None:
             handle.close()
+        # A listing check still reading the export keeps nothing then.
+        await self._client.close()
 
 
 @dataclass(frozen=True, kw_only=True)
