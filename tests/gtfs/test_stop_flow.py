@@ -346,6 +346,7 @@ async def test_reconfigure_stop(
     }
 
 
+@pytest.mark.usefixtures("no_stop_scan")
 async def test_station_stored_with_all_its_platforms(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:

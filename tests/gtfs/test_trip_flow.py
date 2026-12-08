@@ -1,5 +1,6 @@
 """Tests for adding GTFS trips."""
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_USER
@@ -166,6 +167,7 @@ async def test_trip_already_configured(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.usefixtures("no_stop_scan")
 async def test_trip_ends_stored_with_all_their_platforms(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:

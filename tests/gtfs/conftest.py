@@ -1,5 +1,9 @@
 """Fixtures for the GTFS tests."""
 
+from collections.abc import Generator
+from unittest.mock import PropertyMock, patch
+
+from aiomobilitydatabase.feeds import TransitFeedHandle
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -68,3 +72,15 @@ async def init_url_entry(
     await hass.config_entries.async_setup(url_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     return url_entry
+
+
+@pytest.fixture
+def no_stop_scan() -> Generator[None]:
+    """Fail on a read of every stop of a feed: whole stations come by id."""
+    with patch.object(
+        TransitFeedHandle,
+        "stops",
+        new_callable=PropertyMock,
+        side_effect=AssertionError("every stop of the feed was read"),
+    ):
+        yield

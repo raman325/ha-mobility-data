@@ -90,7 +90,6 @@ from .repairs import (
     async_set_realtime_auth_issue,
     async_set_stop_missing_issue,
 )
-from .stations import whole_stations
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -309,7 +308,7 @@ def nearby_read(
     if (circle := subentry_circle(hass, board)) is None:
         return NearbyRead(circle=None, stations=())
     near = handle.stations_near(circle, limit=board.data[CONF_MAX_STATIONS])
-    whole = whole_stations(handle, [nearby.station for nearby in near])
+    whole = handle.stations_by_id
     return NearbyRead(
         circle=circle,
         stations=tuple(

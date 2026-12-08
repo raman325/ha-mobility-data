@@ -54,7 +54,6 @@ from .const import (
     MAX_STATIONS,
 )
 from .coordinator import GtfsConfigEntry
-from .stations import whole_stations
 
 
 def unique_id_of(*parts: Iterable[str]) -> str:
@@ -97,13 +96,15 @@ def stations_in(
     """Return the stations in a placed circle, or reject a circle without any.
 
     A station is listed when one of its boarding stops is in the circle, and
-    comes with all of them (see :func:`whole_stations`).
+    comes with all of them, so it is the same set of platforms wherever it
+    was found from.
     """
     if (circle := data_circle(hass, data)) is None or not (
         inside := handle.stations_in(circle)
     ):
         raise CircleRejected("no_stops_in_zone")
-    return whole_stations(handle, inside)
+    whole = handle.stations_by_id
+    return {station.id: whole[station.id] for station in inside}
 
 
 def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:
