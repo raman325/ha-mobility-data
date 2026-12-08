@@ -117,6 +117,8 @@ fails, the dialog says why and nothing is added.
   for virtual stations), and one count per vehicle group the system has:
   classic bikes, e-bikes, cargo bikes, scooters, mopeds, cars and other
   vehicles.
+- A station's sensors are unavailable while the station is missing from
+  the feed, or the feed doesn't report it as installed.
 - If the system has no stations right now, the station picker aborts.
 
 ### Areas
@@ -143,8 +145,8 @@ fails, the dialog says why and nothing is added.
 - If the tracker's entity ID is renamed, the area's sensors are unavailable
   until a tracker with that entity ID exists again or you pick another
   tracker.
-- Positions never leave Home Assistant: the system's vehicle list is
-  downloaded whole and filtered locally.
+- For how the tracker's position stays in Home Assistant, see
+  [Positions](#positions).
 - A tracker area's title includes its radius, such as "Alex (500 m)". Its
   entity IDs keep the radius from when the area was added, because Home
   Assistant doesn't rename entity IDs when the title changes.
@@ -216,6 +218,8 @@ night, over a weekend or past a holiday.
 - Only when the feed publishes service alerts.
 - Shows how many alerts in effect now apply to the board, with what each
   says (`header`, `effect`, `severity`, `url`) in the `alerts` attribute.
+- Its `alerts` attribute isn't recorded in history; see
+  [Active alerts](#active-alerts).
 - An alert applies when:
   - what it names together (a route, a direction, a stop) meets in a
     departure the board shows, scheduled or added by realtime;
@@ -284,8 +288,9 @@ A binary sensor: on while service is picking up.
 #### Following the zone or tracker
 
 Next window and Available now follow the zone or tracker as an area does
-(see [Following a tracker](#following-a-tracker)), and are unavailable
-while it can't be placed.
+(see [Changing an area](#changing-an-area) and
+[Following a tracker](#following-a-tracker)), and are unavailable while it
+can't be placed.
 
 ### Nearby departures
 
@@ -314,11 +319,12 @@ while it can't be placed.
 
 #### When the tracker moves
 
-- The board follows the tracker as an area does (a tracker reporting only
+- The board follows the tracker as an area does (see
+  [Following a tracker](#following-a-tracker); a tracker reporting only
   the zone it's in is placed at that zone's center). When it moves, the
   distances update at once.
-- Its departures and service alerts are read with every regular poll (see
-  [Data and privacy](#data-and-privacy)), and between polls only when it
+- Its departures and service alerts are read with every
+  [regular poll](#transit-departures), and between polls only when it
   keeps other stations than before. Until that read lands, departures of a
   station it no longer keeps aren't shown, and service alerts are unknown.
 - Losing the tracker's position, or moving out of range of every station,
@@ -330,8 +336,8 @@ while it can't be placed.
   all its entities are unknown.
 - A nearby board has no route or headsign filter and no next vehicle
   tracker.
-- Positions never leave Home Assistant: the schedule and realtime feeds are
-  downloaded whole.
+- For how the tracker's position stays in Home Assistant, see
+  [Positions](#positions).
 
 ## Alerts and repairs
 
@@ -342,8 +348,10 @@ while it can't be placed.
 - Its `alerts` attribute lists each one in full (`id`, `header`,
   `description`, `cause`, `effect`, `severity`, `url` and
   `active_periods`).
-- The `alerts` attributes aren't recorded in history, because a large
-  agency's alerts can exceed what the recorder keeps.
+- The `alerts` attribute of the Active alerts and Service alerts sensors
+  isn't recorded in history, because a large agency's alerts can exceed
+  what the recorder keeps. The departure sensors' `alerts` attribute, which
+  holds only alert headers, is recorded.
 
 ### API keys
 

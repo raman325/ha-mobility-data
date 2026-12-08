@@ -69,13 +69,14 @@ More: [details](docs/details.md#stations).
 ### Areas
 
 If the system publishes vehicles, **Add area** counts the free-floating
-vehicles inside a circle.
+vehicles inside a circle. Choose one of:
 
 - A zone: the area follows the zone's position and size.
 - A person or device tracker, and a radius: the area moves with it.
 - A spot on the map and a radius.
-- **Change area** later moves or renames a map area, points a zone area at
-  another zone, or gives a tracker area another tracker or radius.
+
+**Change area** later moves or renames a map area, points a zone area at
+another zone, or gives a tracker area another tracker or radius.
 
 | Entity | What it shows |
 | --- | --- |
@@ -106,7 +107,7 @@ station.
 | --- | --- | --- |
 | Next departure | When it leaves | `route_name`, `headsign`, `delay_seconds`, `canceled`, `alerts` |
 | Second departure, Third departure | The same, disabled at first | As above |
-| Service alerts | Alerts in effect now that apply to the board | `alerts` |
+| Service alerts | How many alerts in effect now apply to the board | `alerts` |
 | Next vehicle (device tracker) | The vehicle of the first departure realtime places | `route_name`, `headsign`, `trip_id`, `occupancy_status` |
 
 Service alerts needs a feed that publishes service alerts, and Next vehicle
@@ -124,8 +125,9 @@ More: [details](docs/details.md#stops).
 
 | Entity | What it shows | Notable attributes |
 | --- | --- | --- |
-| Next, second and third departure | As on a stop | Adds `scheduled_arrival`, `predicted_arrival`, `is_first`, `is_last` |
-| Service alerts | Alerts for the two stations' shared routes and for its departures | `alerts` |
+| Next departure | As on a stop | As on a stop, plus `scheduled_arrival`, `predicted_arrival`, `is_first`, `is_last` |
+| Second departure, Third departure | As on a stop | As above |
+| Service alerts | As on a stop, for both stations narrowed to the routes serving both, plus those on its departures | `alerts` |
 | Next vehicle (device tracker) | As on a stop | As on a stop |
 
 More: [details](docs/details.md#trips).
@@ -151,16 +153,18 @@ More: [details](docs/details.md#on-demand-service).
 ### Nearby departures
 
 **Add nearby departures** shows the next departures from the stations
-nearest a person or device tracker, wherever it goes.
+nearest a person or device tracker, wherever it goes. Pick:
 
 - The tracker.
 - A radius (500 m at first).
 - How many stations to keep (5 at first, up to 20).
-- **Change tracker, radius or stations** changes any of the three later.
+
+**Change tracker, radius or stations** changes any of the three later.
 
 | Entity | What it shows | Notable attributes |
 | --- | --- | --- |
-| Next departure; Second and Third departure (disabled at first) | The soonest departures from all its stations together | As a stop's, plus `station_name`, `station_id`, `distance_m` |
+| Next departure | The soonest departure from all its stations together | As on a stop, plus `station_name`, `station_id`, `distance_m` |
+| Second departure, Third departure | The same, disabled at first | As above |
 | Nearest station | The nearest station's name | `station_id`, `distance_m` |
 | Service alerts | As on a stop showing every route, for the board's stations | `alerts` |
 
