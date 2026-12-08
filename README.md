@@ -314,19 +314,21 @@ sensors become unavailable.
 
 Transit departures are read every minute when the feed has realtime, else
 every 5 minutes, and again just after a board's first departure leaves or
-on-demand service starts or stops, so the sensors move on at once, and
-when a nearby board's tracker moves to other stations: right away, or
-within 10 seconds of the last such read, or a second after a read that was
-running when it moved. If a realtime feed can't be read, departures show
-the schedule until it can, and the log says once when it stops working and
-once when it's back. If a catalog feed's realtime refuses its API key, or
-wants one the feed was added without, Home Assistant asks for a key. A
-realtime feed refusing requests a key can't fix (one added by its URL, one
-the catalog lists without saying how it takes a key, or one the key never
-reaches because it sends the request on to another server) raises a repair
-issue instead; departures show the schedule meanwhile, or are unavailable
-while a realtime URL refuses the user name and password in it, and the
-issue goes once the feed answers again.
+on-demand service starts or stops, so the sensors move on at once. They
+are also read when on-demand service's zone or tracker moves, or a nearby
+board's tracker moves to other stations: right away, or, when departures
+were read for a move less than 10 seconds before or are being read at the
+time, 10 seconds after that read. If a realtime feed can't be read,
+departures show the schedule until it can, and the log says once when it
+stops working and once when it's back. If a catalog feed's realtime
+refuses its API key, or wants one the feed was added without, Home
+Assistant asks for a key. A realtime feed refusing requests a key can't
+fix (one added by its URL, one the catalog lists without saying how it
+takes a key, or one the key never reaches because it sends the request on
+to another server) raises a repair issue instead; departures show the
+schedule meanwhile, or are unavailable while a realtime URL refuses the
+user name and password in it, and the issue goes once the feed answers
+again.
 
 When a new schedule no longer has a stop's or trip's stations, its entities
 become unavailable and a repair issue names it; it clears if the stations
