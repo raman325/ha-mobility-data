@@ -1,16 +1,26 @@
 """Tests for the departure sensors of stop boards and trips."""
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
 
+from aiomobilitydatabase.feeds import ArrivalsQuery, TransitFeedHandle
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from custom_components.mobility_data.gtfs.const import CONF_TRIP_UPDATES_URL
 
@@ -201,3 +211,86 @@ async def test_trip_boardings(
         ("2026-12-07T14:15:00+00:00", "LOC1"),
         ("2026-12-07T14:17:00+00:00", "LOC1"),
     ]
+
+
+async def _static_updated(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Tell the departures the schedule changed, as its coordinator does."""
+    entry.runtime_data.realtime.async_static_updated()
+
+
+async def _update_entity(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Ask for a board's sensor to be updated."""
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {"entity_id": "sensor.main_st_next_departure"},
+        blocking=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "request_refresh",
+    [_static_updated, _update_entity],
+    ids=["schedule_updated", "update_entity"],
+)
+async def test_refresh_asked_during_a_long_poll(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    request_refresh: Callable[[HomeAssistant, MockConfigEntry], Awaitable[None]],
+) -> None:
+    """Test a refresh asked for while a poll runs past the cooldown comes after it.
+
+    Polling is off, so nothing else would read again. The debouncer drops
+    the request when its cooldown ends during the poll; the poll asks
+    again as it ends, and nothing more is read after.
+    """
+    assert await async_setup_component(hass, "homeassistant", {})
+    serve_schedule(aioclient_mock, STATIC_URL)
+    entry = url_feed(MAIN_ST_BOARD)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    read = TransitFeedHandle.get_arrivals
+    release = asyncio.Event()
+    reads = 0
+
+    async def get_arrivals(
+        handle: TransitFeedHandle, queries: list[ArrivalsQuery], **kwargs: Any
+    ) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            await release.wait()
+        return await read(handle, queries, **kwargs)
+
+    with patch.object(TransitFeedHandle, "get_arrivals", get_arrivals):
+        poll = hass.async_create_task(
+            entry.runtime_data.realtime.async_request_refresh()
+        )
+        for _ in range(50):
+            await asyncio.sleep(0)
+        await request_refresh(hass, entry)
+        for _ in range(50):
+            await asyncio.sleep(0)
+        freezer.tick(timedelta(seconds=11))
+        async_fire_time_changed(hass)
+        for _ in range(50):
+            await asyncio.sleep(0)
+        release.set()
+        await poll
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert reads == 1
+        await _tick(hass, freezer)
+        assert reads == 2
+        for _ in range(3):
+            await _tick(hass, freezer)
+    assert reads == 2
+
+
+async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Move time on by the refresh cooldown and run what was due."""
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)

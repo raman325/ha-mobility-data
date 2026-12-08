@@ -86,12 +86,14 @@ from .gtfs.const import (
     CONF_STATIC_URL,
     CONF_TRIP_UPDATES_URL,
     CONF_VEHICLE_POSITIONS_URL,
+    SUBENTRY_TYPE_NEARBY,
     SUBENTRY_TYPE_ON_DEMAND,
     SUBENTRY_TYPE_STOP,
     SUBENTRY_TYPE_TRIP,
 )
 from .gtfs.feed import async_open_feed
 from .gtfs.subentry_flows import (
+    NearbySubentryFlowHandler,
     OnDemandSubentryFlowHandler,
     StopSubentryFlowHandler,
     TripSubentryFlowHandler,
@@ -204,6 +206,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
                 SUBENTRY_TYPE_STOP: StopSubentryFlowHandler,
                 SUBENTRY_TYPE_TRIP: TripSubentryFlowHandler,
                 SUBENTRY_TYPE_ON_DEMAND: OnDemandSubentryFlowHandler,
+                SUBENTRY_TYPE_NEARBY: NearbySubentryFlowHandler,
             }
         return {}
 

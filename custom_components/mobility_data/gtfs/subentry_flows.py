@@ -1,4 +1,4 @@
-"""Subentry flows of a GTFS feed: stop boards, trips and on-demand service."""
+"""Subentry flows of a GTFS feed: stop boards, trips, on-demand service, nearby boards."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
@@ -8,7 +8,6 @@ import sqlite3
 from typing import Any
 
 from aiomobilitydatabase.feeds import OnDemandService, StationGroup, TransitFeedHandle
-from aiomobilitydatabase.feeds.transit import group_stations
 import probatio
 
 from homeassistant.config_entries import (
@@ -20,6 +19,9 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -27,6 +29,7 @@ from homeassistant.helpers.selector import (
 )
 
 from custom_components.mobility_data.zones import (
+    TRACKER_SCHEMA,
     CircleKind,
     CircleRejected,
     CircleSubentryFlow,
@@ -39,14 +42,19 @@ from .const import (
     CONF_DESTINATION_NAME,
     CONF_DESTINATION_STOP_IDS,
     CONF_HEADSIGNS,
+    CONF_MAX_STATIONS,
     CONF_ORIGIN_NAME,
     CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STATION_ID,
     CONF_STOP_IDS,
+    DEFAULT_MAX_STATIONS,
+    DEFAULT_NEARBY_RADIUS,
     DEFAULT_RADIUS,
+    MAX_STATIONS,
 )
 from .coordinator import GtfsConfigEntry
+from .stations import whole_stations
 
 
 def unique_id_of(*parts: Iterable[str]) -> str:
@@ -89,22 +97,13 @@ def stations_in(
     """Return the stations in a placed circle, or reject a circle without any.
 
     A station is listed when one of its boarding stops is in the circle, and
-    comes with all of them: the library groups only the stops inside.
+    comes with all of them (see :func:`whole_stations`).
     """
     if (circle := data_circle(hass, data)) is None or not (
         inside := handle.stations_in(circle)
     ):
         raise CircleRejected("no_stops_in_zone")
-    # Grouped by the library's own rule, over the schedule's stops of these
-    # stations only: a station's id is its stops' parent, or a lone stop's.
-    ids = {station.id for station in inside}
-    members = [
-        stop for stop in handle.stops if stop.id in ids or stop.parent_station in ids
-    ]
-    whole = {
-        station.id: station for station in group_stations(members, handle.stops_by_id)
-    }
-    return {station.id: whole[station.id] for station in inside}
+    return whole_stations(handle, inside)
 
 
 def station_schema(stations: Iterable[StationGroup]) -> probatio.Schema:
@@ -592,3 +591,73 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         return self.async_create_entry(
             title=self._title, data=data, unique_id=unique_id
         )
+
+
+class NearbySubentryFlowHandler(GtfsCircleFlow):
+    """Handle adding a nearby board: departures at the stations near a tracker.
+
+    One step: the tracker, a radius and how many of the nearest stations to
+    keep. The stations are found wherever the tracker is whenever it moves,
+    so none are picked or stored here.
+    """
+
+    default_radius = DEFAULT_NEARBY_RADIUS
+    tracker_schema = TRACKER_SCHEMA.extend(
+        {
+            probatio.Required(CONF_MAX_STATIONS): NumberSelector(
+                NumberSelectorConfig(
+                    min=1, max=MAX_STATIONS, step=1, mode=NumberSelectorMode.BOX
+                )
+            )
+        }
+    )
+    tracker_title = "{name} nearby ({radius} m)"
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask for the tracker, once the feed is open."""
+        self._feed()
+        return await self.async_step_tracker()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Follow another tracker, or change the radius or how many stations."""
+        return await self.async_step_change_tracker()
+
+    def _new_tracker(self) -> dict[str, Any]:
+        """Return what a new board starts with: 500 m and 5 stations."""
+        return {**super()._new_tracker(), CONF_MAX_STATIONS: DEFAULT_MAX_STATIONS}
+
+    def _tracker_errors(self, user_input: Mapping[str, Any]) -> dict[str, str]:
+        """Refuse a cap that isn't a whole number.
+
+        The number selector checks only the cap's range, which a fraction
+        or NaN passes.
+        """
+        if not float(user_input[CONF_MAX_STATIONS]).is_integer():
+            return {CONF_MAX_STATIONS: "invalid_station_cap"}
+        return {}
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """Add the board, or update the one being reconfigured.
+
+        Its cap is a whole number (see :meth:`_tracker_errors`). Its unique
+        ID is the tracker's and rounded radius's, plus the cap; moving onto
+        another board's aborts as already_configured.
+        """
+        cap = int(data[CONF_MAX_STATIONS])
+        data = {**data, CONF_MAX_STATIONS: cap}
+        unique_id = f"{unique_id},{cap}"
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                title=title,
+                data=data,
+                unique_id=unique_id,
+            )
+        return self.async_create_entry(title=title, data=data, unique_id=unique_id)

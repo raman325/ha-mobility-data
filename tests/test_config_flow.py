@@ -650,7 +650,7 @@ async def test_feeds_check_unexpected_error(
             MockConfigEntry(
                 domain=DOMAIN, data={CONF_FEED_TYPE: FeedType.GTFS, "feed_id": "mdb-1"}
             ),
-            {"stop", "trip", "on_demand"},
+            {"stop", "trip", "on_demand", "nearby"},
             id="gtfs",
         ),
         pytest.param(

@@ -5,9 +5,10 @@ available at docking stations and in areas you choose, for any system that
 publishes a [GBFS](https://gbfs.org) feed.
 
 For transit feeds (GTFS), it shows the next departures from the stations
-and trips you choose, with realtime predictions, service alerts and
-vehicle positions where the feed publishes them, and when on-demand
-service (GTFS-Flex) is available where you are.
+and trips you choose, or from the stations nearest a person wherever they
+are, with realtime predictions, service alerts and vehicle positions where
+the feed publishes them, and when on-demand service (GTFS-Flex) is
+available where you are.
 
 ## Install
 
@@ -133,13 +134,13 @@ A tracker area can follow another person or device tracker, or get a new
 radius. A tracker that reports only the zone it's in, such as a router-based
 tracker or a person it is the source of, is placed at that zone's center and
 follows the zone when it moves; an older scanner that reports only being
-home is placed at home. If the tracker reports neither coordinates nor a
-zone (a person away without GPS), is unknown or unavailable, or is deleted,
-the area's sensors are unavailable until it can be placed again. If the
-tracker's entity ID is renamed, the area's sensors are unavailable until a
-tracker with that entity ID exists again or you pick another tracker.
-Positions never leave Home Assistant: the system's vehicle list is
-downloaded whole and filtered locally.
+home is placed at home. If the tracker reports neither coordinates (finite
+numbers) nor a zone (a person away without GPS), is unknown or unavailable,
+or is deleted, the area's sensors are unavailable until it can be placed
+again. If the tracker's entity ID is renamed, the area's sensors are
+unavailable until a tracker with that entity ID exists again or you pick
+another tracker. Positions never leave Home Assistant: the system's vehicle
+list is downloaded whole and filtered locally.
 
 A tracker area's title includes its radius, such as "Alex (500 m)". Its
 entity IDs keep the radius from when the area was added, because Home
@@ -252,6 +253,47 @@ Each one gets:
 They follow the zone or tracker as an area does, and are unavailable while
 it can't be placed.
 
+## Nearby departures
+
+**Add nearby departures** shows the next departures from the stations
+nearest a person or device tracker, wherever it goes. Pick the tracker, a
+radius (500 m at first) and how many stations to keep (5 at first, up to
+20). The board keeps the stations with a stop within the radius, nearest
+first by the distance to their closest stop in it (stations as far away
+go by station ID), and shows every platform of each, also those outside
+the circle, as a stop does. A tracker without a position now is accepted:
+it may get one later. **Change tracker, radius or stations** changes any of
+the three. A board's title includes its radius, such as "Alex nearby
+(500 m)"; two boards can follow one tracker with different radii or
+station counts.
+
+Each board gets these entities:
+
+- Next departure, second departure and third departure (the last two are
+  disabled at first): the soonest departures from all its stations
+  together, with the same state and attributes as a stop's, plus
+  `station_name`, `station_id` and `distance_m` (how far the departure's
+  station is from the tracker, in whole meters).
+- Nearest station: the nearest station's name. Attributes: `station_id`
+  and `distance_m`.
+- Service alerts, when the feed publishes service alerts: as on a stop
+  showing every route, for the board's stations.
+
+The board follows the tracker as an area does (a tracker reporting only the
+zone it's in is placed at that zone's center). When it moves, the distances
+update at once. Its departures and service alerts are read with every
+regular poll (see [Data](#data)), and between polls only when it keeps
+other stations than before. Until that read lands, departures of a station
+it no longer keeps aren't shown, and service alerts are unknown. Losing the
+tracker's position, or moving out of range of every station, reads nothing:
+the departures are hidden at once. While the tracker can't be placed, every
+entity of the board is unavailable. With stations in range but no
+departures, the departure sensors are unknown and the nearest station still
+shows; with no station in range, all its entities are unknown. A nearby
+board has no route or headsign filter and no next vehicle tracker.
+Positions never leave Home Assistant: the schedule and realtime feeds are
+downloaded whole.
+
 ## Alerts
 
 A transit feed that publishes service alerts gets an **Active alerts**
@@ -272,17 +314,21 @@ sensors become unavailable.
 
 Transit departures are read every minute when the feed has realtime, else
 every 5 minutes, and again just after a board's first departure leaves or
-on-demand service starts or stops, so the sensors move on at once. If a
-realtime feed can't be read, departures show the schedule until it can,
-and the log says once when it stops working and once when it's back. If
-a catalog feed's realtime refuses its API key, or wants one the feed was
-added without, Home Assistant asks for a key. A realtime feed refusing
-requests a key can't fix (one added by its URL, one the catalog lists
-without saying how it takes a key, or one the key never reaches because
-it sends the request on to another server) raises a repair issue instead;
-departures show the schedule meanwhile, or are unavailable while a
-realtime URL refuses the user name and password in it, and the issue goes
-once the feed answers again.
+on-demand service starts or stops, so the sensors move on at once. They
+are also read when on-demand service's zone or tracker moves, or a nearby
+board's tracker moves to other stations: right away, or, when departures
+were read for a move less than 10 seconds before or are being read at the
+time, 10 seconds after that read. If a realtime feed can't be read,
+departures show the schedule until it can, and the log says once when it
+stops working and once when it's back. If a catalog feed's realtime
+refuses its API key, or wants one the feed was added without, Home
+Assistant asks for a key. A realtime feed refusing requests a key can't
+fix (one added by its URL, one the catalog lists without saying how it
+takes a key, or one the key never reaches because it sends the request on
+to another server) raises a repair issue instead; departures show the
+schedule meanwhile, or are unavailable while a realtime URL refuses the
+user name and password in it, and the issue goes once the feed answers
+again.
 
 When a new schedule no longer has a stop's or trip's stations, its entities
 become unavailable and a repair issue names it; it clears if the stations

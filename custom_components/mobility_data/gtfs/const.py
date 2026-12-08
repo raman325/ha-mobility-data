@@ -32,6 +32,7 @@ WINDOWS = 3
 SUBENTRY_TYPE_STOP = "stop"
 SUBENTRY_TYPE_TRIP = "trip"
 SUBENTRY_TYPE_ON_DEMAND = "on_demand"
+SUBENTRY_TYPE_NEARBY = "nearby"
 
 # Subentry data of a stop board: the station's stops, and the routes and
 # headsigns it shows (none: all). On-demand service stores its circle and
@@ -47,5 +48,14 @@ CONF_DESTINATION_NAME = "destination_name"
 # The station picked in a subentry flow.
 CONF_STATION_ID = "station_id"
 
+# Subentry data of a nearby board: beside its tracker and radius, how many of
+# the stations nearest the tracker it keeps.
+CONF_MAX_STATIONS = "max_stations"
+
 # The radius a new map circle starts with, in meters.
 DEFAULT_RADIUS = 1000
+# The radius a new nearby board starts with, in meters, and how many stations
+# it keeps; it keeps at most MAX_STATIONS.
+DEFAULT_NEARBY_RADIUS = 500
+DEFAULT_MAX_STATIONS = 5
+MAX_STATIONS = 20

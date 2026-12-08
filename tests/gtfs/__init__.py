@@ -28,7 +28,13 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryDataWithId,
 )
-from homeassistant.const import CONF_NAME, EntityStateAttribute, Platform
+from homeassistant.const import (
+    CONF_ENTITY_ID,
+    CONF_NAME,
+    CONF_RADIUS,
+    EntityStateAttribute,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data import PLATFORMS
@@ -44,12 +50,14 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_DESTINATION_STOP_IDS,
     CONF_FEED_ID,
     CONF_HEADSIGNS,
+    CONF_MAX_STATIONS,
     CONF_NEEDS_API_KEY,
     CONF_ORIGIN_NAME,
     CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
     CONF_STATIC_URL,
     CONF_STOP_IDS,
+    SUBENTRY_TYPE_NEARBY,
     SUBENTRY_TYPE_ON_DEMAND,
     SUBENTRY_TYPE_STOP,
     SUBENTRY_TYPE_TRIP,
@@ -366,6 +374,28 @@ def on_demand(
         subentry_type=SUBENTRY_TYPE_ON_DEMAND,
         title=title,
         unique_id=json.dumps([unique_id, []], separators=(",", ":")),
+    )
+
+
+def nearby_board(
+    subentry_id: str, entity_id: str, radius: float, max_stations: int
+) -> ConfigSubentryDataWithId:
+    """Return a nearby board's subentry, as the nearby flow adds it.
+
+    Its title names the tracker by its object id, as a state without a
+    friendly name does.
+    """
+    name = entity_id.split(".", 1)[1]
+    return ConfigSubentryDataWithId(
+        data={
+            CONF_ENTITY_ID: entity_id,
+            CONF_RADIUS: radius,
+            CONF_MAX_STATIONS: max_stations,
+        },
+        subentry_id=subentry_id,
+        subentry_type=SUBENTRY_TYPE_NEARBY,
+        title=f"{name} nearby ({round(radius)} m)",
+        unique_id=f"{entity_id},{round(radius)},{max_stations}",
     )
 
 

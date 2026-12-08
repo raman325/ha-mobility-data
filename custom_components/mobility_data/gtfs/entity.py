@@ -1,18 +1,27 @@
 """Base entities of a GTFS subentry."""
 
+from collections.abc import Sequence
 from enum import Enum
 from typing import override
 
-from aiomobilitydatabase.feeds import UpcomingTrip
+from aiomobilitydatabase.feeds import StopArrival, UpcomingTrip
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.mobility_data.const import DOMAIN
 
-from .coordinator import Departure, GtfsRealtimeCoordinator, OnDemandRead
+from .coordinator import (
+    Departure,
+    GtfsRealtimeCoordinator,
+    KeptStation,
+    NearbyRead,
+    OnDemandRead,
+    nearby_signal,
+)
 
 
 def vocabulary(value: Enum | None) -> str | None:
@@ -29,6 +38,25 @@ def shown_headsign(row: Departure) -> str | None:
     if isinstance(row, UpcomingTrip):
         return row.origin_stop_headsign or row.headsign
     return row.stop_headsign or row.headsign
+
+
+def nearby_rows(
+    read: NearbyRead, rows: Sequence[Departure]
+) -> list[tuple[StopArrival, KeptStation]]:
+    """Return a nearby board's departures at the stations it keeps now.
+
+    Each with its station. Departures read before a move dropped their
+    station are left out until the poll the move asked for.
+    """
+    stations = {
+        stop_id: kept for kept in read.stations for stop_id in kept.station.stop_ids
+    }
+    return [
+        (row, kept)
+        for row in rows
+        if isinstance(row, StopArrival)
+        and (kept := stations.get(row.stop_id)) is not None
+    ]
 
 
 class GtfsFeedEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):
@@ -100,4 +128,34 @@ class GtfsOnDemandEntity(GtfsSubentryEntity):
     @override
     def available(self) -> bool:
         """Return if the windows were read in the service's circle."""
+        return super().available and self._read.circle is not None
+
+
+class GtfsNearbyEntity(GtfsSubentryEntity):
+    """An entity of a nearby board, unavailable while its tracker has no position.
+
+    It is written again whenever the tracker moves, between polls too.
+    """
+
+    @property
+    def _read(self) -> NearbyRead:
+        """Return the stations the board keeps now."""
+        return self.coordinator.nearby[self._subentry.subentry_id]
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Show each move of the board's tracker."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                nearby_signal(self._subentry.subentry_id),
+                self.async_write_ha_state,
+            )
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the departures were read and the tracker has a position."""
         return super().available and self._read.circle is not None
