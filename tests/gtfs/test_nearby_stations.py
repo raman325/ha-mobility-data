@@ -237,7 +237,22 @@ async def test_legacy_scanner_at_home(
             },
         ),
         (None, {}),
+        (
+            STATE_NOT_HOME,
+            {
+                EntityStateAttribute.LATITUDE: float("nan"),
+                EntityStateAttribute.LONGITUDE: MAIN_ST[1],
+            },
+        ),
+        (
+            STATE_NOT_HOME,
+            {
+                EntityStateAttribute.LATITUDE: MAIN_ST[0],
+                EntityStateAttribute.LONGITUDE: float("inf"),
+            },
+        ),
     ],
+    ids=["no_gps", "unknown", "unavailable", "gone", "nan", "infinite"],
 )
 async def test_no_position(
     hass: HomeAssistant,
@@ -245,7 +260,10 @@ async def test_no_position(
     state: str | None,
     attributes: dict[str, Any],
 ) -> None:
-    """Test a tracker away without GPS, unknown, unavailable or gone has no position."""
+    """Test a tracker away without GPS, unknown, unavailable or gone has no position.
+
+    Nor has one reporting a coordinate that isn't a finite number.
+    """
     if state is not None:
         hass.states.async_set("person.alex", state, attributes)
     entry = await _setup(

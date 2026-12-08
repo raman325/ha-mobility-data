@@ -32,6 +32,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.mobility_data.gtfs.const import CONF_ROUTE_IDS
+from custom_components.mobility_data.gtfs.coordinator import GtfsRealtimeCoordinator
 
 from . import (
     HOSPITAL,
@@ -353,3 +354,40 @@ async def test_move_during_the_first_poll(
     assert hass.states.get("sensor.alex_500_m_next_window").state == (
         "2026-12-07T14:05:00+00:00"
     )
+
+
+@pytest.mark.parametrize(
+    "place",
+    [(float("nan"), MAIN_ST[1]), (MAIN_ST[0], float("inf"))],
+    ids=["nan", "infinite"],
+)
+async def test_tracker_without_a_finite_position(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    place: tuple[float, float],
+) -> None:
+    """Test a tracker reporting a coordinate that isn't finite has no position.
+
+    The service is unavailable, the poll works, and it is read no more
+    often than the interval.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    _place_alex(hass, place)
+    entry = url_feed(ALEX)
+    await setup_feed(hass, entry)
+    coordinator = entry.runtime_data.realtime
+    assert coordinator.last_update_success
+    assert hass.states.get("sensor.alex_500_m_next_window").state == (STATE_UNAVAILABLE)
+    with patch.object(
+        GtfsRealtimeCoordinator,
+        "_async_poll",
+        autospec=True,
+        side_effect=GtfsRealtimeCoordinator._async_poll,
+    ) as polls:
+        await coordinator.async_request_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        for _ in range(12):
+            await _tick(hass, freezer, timedelta(seconds=10))
+    assert polls.call_count == 1
+    assert coordinator.last_update_success

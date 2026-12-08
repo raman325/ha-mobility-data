@@ -171,14 +171,19 @@ def followed_entity_id(subentry: ConfigSubentry) -> str | None:
 
 
 def _position(state: State) -> tuple[float, float] | None:
-    """Return a state's latitude and longitude, or None without both."""
+    """Return a state's latitude and longitude, or None without both.
+
+    A coordinate that isn't a finite number (NaN or infinite) is none: it
+    places nothing, and NaN never equals itself.
+    """
     try:
-        return (
+        position = (
             float(state.attributes[EntityStateAttribute.LATITUDE]),
             float(state.attributes[EntityStateAttribute.LONGITUDE]),
         )
     except KeyError, TypeError, ValueError:
         return None
+    return position if all(map(math.isfinite, position)) else None
 
 
 def _zone_circle(hass: HomeAssistant, zone_id: str) -> Circle | None:
