@@ -19,7 +19,13 @@ from homeassistant.util import dt as dt_util
 
 from .const import SUBENTRY_TYPE_ON_DEMAND, SUBENTRY_TYPE_STOP, SUBENTRY_TYPE_TRIP
 from .coordinator import Departure, GtfsConfigEntry, subentries_of_type
-from .entity import GtfsFeedEntity, GtfsOnDemandEntity, GtfsSubentryEntity, vocabulary
+from .entity import (
+    GtfsFeedEntity,
+    GtfsOnDemandEntity,
+    GtfsSubentryEntity,
+    shown_headsign,
+    vocabulary,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -110,7 +116,7 @@ def departure_attributes(row: Departure) -> dict[str, Any]:
     attributes: dict[str, Any] = {
         "route_id": row.route_id,
         "route_name": row.route.display_name if row.route is not None else None,
-        "headsign": row.headsign,
+        "headsign": shown_headsign(row),
         "scheduled_departure": row.scheduled_departure,
         "predicted_departure": row.predicted_departure,
         "delay_seconds": row.delay_seconds,

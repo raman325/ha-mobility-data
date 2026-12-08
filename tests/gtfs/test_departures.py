@@ -60,6 +60,27 @@ async def test_board_sensors(
     await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_headsign_shown_at_the_stop(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a departure's headsign is the one shown where it is boarded.
+
+    LOC1 shows "Central & Depot" at Main St, though the trip's headsign is
+    Depot; DEV1 shows the trip's.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL)
+    await setup_feed(hass, url_feed(MAIN_ST_BOARD, MAIN_ST_TO_CENTRAL))
+    for entity_id, trip_id, headsign in (
+        ("sensor.main_st_next_departure", "DEV1", "Depot"),
+        ("sensor.main_st_second_departure", "LOC1", "Central & Depot"),
+        ("sensor.main_st_central_next_departure", "LOC1", "Central & Depot"),
+    ):
+        attributes = hass.states.get(entity_id).attributes
+        assert attributes["trip_id"] == trip_id
+        assert attributes["headsign"] == headsign
+
+
 async def test_later_departures_disabled_by_default(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

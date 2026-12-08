@@ -96,7 +96,7 @@
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main St → Central Next vehicle',
       <TrackerEntityStateAttribute.GPS_ACCURACY: 'gps_accuracy'>: 0,
-      'headsign': 'Depot',
+      'headsign': 'Central & Depot',
       <DeviceTrackerEntityStateAttribute.IN_ZONES: 'in_zones'>: list([
       ]),
       <EntityStateAttribute.LATITUDE: 'latitude'>: 40.9921875,

@@ -3,6 +3,8 @@
 from enum import Enum
 from typing import override
 
+from aiomobilitydatabase.feeds import UpcomingTrip
+
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
@@ -10,12 +12,23 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.mobility_data.const import DOMAIN
 
-from .coordinator import GtfsRealtimeCoordinator, OnDemandRead
+from .coordinator import Departure, GtfsRealtimeCoordinator, OnDemandRead
 
 
 def vocabulary(value: Enum | None) -> str | None:
     """Return a GTFS vocabulary value as a state attribute: its name, lowercase."""
     return value.name.lower() if value is not None else None
+
+
+def shown_headsign(row: Departure) -> str | None:
+    """Return the headsign a departure shows where it is boarded.
+
+    The boarding stop's own headsign where the schedule sets one, else the
+    trip's: what a board's headsign filter matches.
+    """
+    if isinstance(row, UpcomingTrip):
+        return row.origin_stop_headsign or row.headsign
+    return row.stop_headsign or row.headsign
 
 
 class GtfsFeedEntity(CoordinatorEntity[GtfsRealtimeCoordinator]):

@@ -141,7 +141,9 @@ async def test_add_stop_on_the_map(
         result["flow_id"], {CONF_STATION_ID: "S1"}
     )
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    # Local shows its own headsign at Main St.
     assert _options(result, CONF_HEADSIGNS) == [
+        ("Central & Depot", "Central & Depot"),
         ("Depot", "Depot"),
         ("Main St", "Main St"),
     ]

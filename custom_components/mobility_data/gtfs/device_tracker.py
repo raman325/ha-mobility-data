@@ -17,7 +17,7 @@ from .coordinator import (
     GtfsRealtimeCoordinator,
     subentries_of_type,
 )
-from .entity import GtfsSubentryEntity, vocabulary
+from .entity import GtfsSubentryEntity, shown_headsign, vocabulary
 
 NEXT_VEHICLE = EntityDescription(key="next_vehicle", translation_key="next_vehicle")
 
@@ -90,7 +90,7 @@ class GtfsNextVehicleTracker(GtfsSubentryEntity, TrackerEntity):
         self._attr_extra_state_attributes = {
             "route_id": row.route_id,
             "route_name": row.route.display_name if row.route is not None else None,
-            "headsign": row.headsign,
+            "headsign": shown_headsign(row),
             "trip_id": row.trip_id,
             "occupancy_status": vocabulary(vehicle.occupancy_status),
         }
