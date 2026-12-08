@@ -229,8 +229,9 @@ on the map, a radius and a name, as for an area; you can then narrow it to
 some routes. A tracker is accepted even when no service is near it now,
 since it may move where service is. **Change routes** narrows it
 differently later. It offers the routes there now and the ones already
-picked, so a tracker away from service, or a zone that moved, keeps its
-choice; it can't be used while the zone or tracker can't be placed.
+picked, so a tracker away from service or without a position, or a zone
+that moved or was deleted, keeps its choice; with no routes picked, it
+can't be used while the zone or tracker can't be placed.
 
 Each one gets:
 
