@@ -316,9 +316,11 @@ async def test_reorder_is_no_change(
 async def test_losing_and_finding_the_position(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, requests: MagicMock
 ) -> None:
-    """Test losing the position drops the stations, asking for a refresh.
+    """Test losing the position drops the stations without a refresh.
 
-    Another change without a position (its battery, say) asks for nothing.
+    Nothing is left to read: the board's rows are hidden. Another change
+    without a position (its battery, say) asks for nothing either; finding
+    the position asks for one.
     """
     _place(hass, "person.alex", MAIN_ST)
     entry = await _setup(
@@ -329,7 +331,7 @@ async def test_losing_and_finding_the_position(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _read(entry).circle is None
     assert _read(entry).stations == ()
-    requests.assert_called_once()
+    requests.assert_not_called()
 
     requests.reset_mock()
     hass.states.async_set("person.alex", STATE_UNKNOWN, {"battery": 50})
@@ -396,3 +398,27 @@ async def test_move_before_a_new_board_is_built(
     assert [kept.station.id for kept in _read(entry).stations] == ["CENTRAL"]
     requests.assert_called_once()
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+async def test_moving_out_of_range(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, requests: MagicMock
+) -> None:
+    """Test a move to where no station is in range asks for no refresh.
+
+    Moving back in range asks for one.
+    """
+    _place(hass, "person.alex", MAIN_ST)
+    entry = await _setup(
+        hass, aioclient_mock, nearby_board("alex", "person.alex", 500, 5)
+    )
+    requests.reset_mock()
+    _place(hass, "person.alex", (40.7, -74.0))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _read(entry).circle is not None
+    assert _read(entry).stations == ()
+    requests.assert_not_called()
+
+    _place(hass, "person.alex", MAIN_ST)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [kept.station.id for kept in _read(entry).stations] == ["S1"]
+    requests.assert_called_once()

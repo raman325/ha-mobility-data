@@ -214,3 +214,31 @@ async def test_new_stations_shown_after_the_poll(
         attributes = hass.states.get(f"{ALEX_700}_{key}").attributes
         assert attributes["trip_id"] == trip_id
         assert attributes["station_id"] == "CENTRAL"
+
+
+async def test_losing_the_position(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, requests: MagicMock
+) -> None:
+    """Test losing the position makes every entity unavailable without a poll."""
+    _place(hass, MAIN_ST)
+    await _setup(hass, aioclient_mock)
+    requests.reset_mock()
+    hass.states.async_set("person.alex", STATE_UNKNOWN)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    requests.assert_not_called()
+    for key in ENTITIES:
+        assert hass.states.get(f"{ALEX}_{key}").state == STATE_UNAVAILABLE
+
+
+async def test_moving_out_of_range(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, requests: MagicMock
+) -> None:
+    """Test a move leaving no station in range shows everything unknown, no poll."""
+    _place(hass, MAIN_ST)
+    await _setup(hass, aioclient_mock)
+    requests.reset_mock()
+    _place(hass, (40.7, -74.0))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    requests.assert_not_called()
+    for key in ENTITIES:
+        assert hass.states.get(f"{ALEX}_{key}").state == STATE_UNKNOWN

@@ -275,6 +275,15 @@ class NearbyRead:
             stop_id for kept in self.stations for stop_id in kept.station.stop_ids
         )
 
+    def needs_read(self, read_for: frozenset[str]) -> bool:
+        """Return if the stations kept now need their departures read.
+
+        They do when there are some, other than the stations ``read_for``.
+        None kept (no position, or no station in range) needs nothing: the
+        board's rows are hidden until it keeps some again.
+        """
+        return bool(self.station_ids) and self.station_ids != read_for
+
 
 def nearby_signal(subentry_id: str) -> str:
     """Return the signal telling a nearby board's entities its stations moved."""
@@ -488,7 +497,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         Other changes (who is in a zone, a tracker's battery, a zone the
         tracker isn't placed in) don't move a circle. A nearby board whose
         tracker moved keeps the stations near it now; it asks for a poll
-        only when they are other stations, and one poll serves every board.
+        only when it keeps some, other than before, and one poll serves
+        every board.
         Without a poll that worked, any change is a reason to try again.
         """
         data = self.data_or_none
@@ -517,8 +527,9 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Keep the stations near a board's tracker now, if it moved.
 
         The board's entities are told (see :func:`nearby_signal`). Return
-        whether they are other stations than those kept so far: the same
-        ones nearer or farther, in any order, need no new departures. A
+        whether the stations kept now need their departures read (see
+        :meth:`NearbyRead.needs_read`): the same ones nearer or farther, in
+        any order, need none, nor does keeping none. A
         board added since the last poll has none kept yet: the reload its
         addition starts keeps them.
         """
@@ -531,7 +542,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         )
         # The board's entities show the new distances, or no position, now.
         async_dispatcher_send(self.hass, nearby_signal(board.subentry_id))
-        return read.station_ids != kept.station_ids
+        return read.needs_read(kept.station_ids)
 
     async def _async_start(self) -> None:
         """Poll the first time, then add the entities."""
