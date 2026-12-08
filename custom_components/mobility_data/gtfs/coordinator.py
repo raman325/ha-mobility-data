@@ -18,6 +18,7 @@ from aiomobilitydatabase import (
     MobilityDatabaseNotFoundError,
 )
 from aiomobilitydatabase.feeds import (
+    AlertsQuery,
     ArrivalsQuery,
     FeedParseError,
     OnDemandWindow,
@@ -750,16 +751,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         departures.update(await self._async_trips(trips))
         services = of_type(subentries, SUBENTRY_TYPE_ON_DEMAND)
         on_demand = await self._async_on_demand(services)
-        alerts = (
-            await self.handle.get_alerts()
-            if EntityType.SERVICE_ALERTS in self.layers
-            else None
-        )
-        board_alerts = await self._async_board_alerts(
-            departures,
-            [*boards, *trips, *nearby_boards],
-            nearby,
-            scoped=bool(alerts),
+        alerts, board_alerts = await self._async_alerts(
+            departures, [*boards, *trips, *nearby_boards], nearby
         )
         now = dt_util.utcnow()
         self._poll_again_by(
@@ -895,80 +888,81 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
             trip.subentry_id: rows for trip, rows in zip(trips, results, strict=True)
         }
 
-    async def _async_board_alerts(
+    async def _async_alerts(
         self,
         departures: dict[str, Sequence[Departure]],
         subentries: Sequence[ConfigSubentry],
         nearby: Mapping[str, NearbyRead],
-        *,
-        scoped: bool,
-    ) -> dict[str, Sequence[ServiceAlert]]:
-        """Return the alerts that apply to each board and trip.
+    ) -> tuple[Sequence[ServiceAlert] | None, dict[str, Sequence[ServiceAlert]]]:
+        """Return the feed's alerts, and those that apply to each board and trip.
 
-        Those the library scopes to it (see :meth:`_async_scoped_alerts`),
-        then those on its departures, each once. Alerts are matched as
-        objects: an alert's id is unique only within its source. None apply
-        without a service alerts source.
+        A board's or trip's are those the library scopes to it (see
+        :meth:`_async_alerts_query`), then those on its departures, each
+        once. Alerts are matched as objects: an alert's id is unique only
+        within its source. None without a service alerts source, the
+        feed's alerts None too.
 
-        Without ``scoped`` (the feed-wide read found no alerts: none are
-        published, or every source failed), the scoped reads are skipped,
-        so a failing source isn't asked again for each board and trip; the
-        alerts on the departures are still kept. When some source works,
-        each board and trip reads its scoped alerts, so an alert naming
-        only its stops, station or routes shows even with no departure to
-        carry it; a failing source beside it is then asked again in each of
-        those reads, since the library shares a failure only within one
-        call.
+        The feed's alerts and every board's and trip's scoped ones are read
+        in one call, from one fetch of each alerts source, so a failing
+        source is asked once for all of them. A board's scoped alerts are
+        among the feed's, so with none feed-wide (none published, or every
+        source failed) a board keeps only the alerts on its departures. An
+        alert naming only a board's stops, station or routes shows even
+        with no departure to carry it.
         """
         if EntityType.SERVICE_ALERTS not in self.layers:
-            return dict.fromkeys(departures, ())
+            return None, dict.fromkeys(departures, ())
+        queries: dict[str, AlertsQuery] = {}
+        for subentry in subentries:
+            if (query := await self._async_alerts_query(subentry, nearby)) is not None:
+                queries[subentry.subentry_id] = query
+        alerts, *scoped = await self.handle.get_board_alerts(
+            [AlertsQuery(), *queries.values()]
+        )
+        scoped_alerts = dict(zip(queries, scoped, strict=True))
         board_alerts: dict[str, Sequence[ServiceAlert]] = {}
         for subentry in subentries:
             rows = departures[subentry.subentry_id]
             found: list[ServiceAlert] = []
             for alert in (
-                *(await self._async_scoped_alerts(subentry, nearby) if scoped else ()),
+                *scoped_alerts.get(subentry.subentry_id, ()),
                 *(alert for row in rows for alert in row.alerts),
             ):
                 if alert not in found:
                     found.append(alert)
             board_alerts[subentry.subentry_id] = found
-        return board_alerts
+        return alerts, board_alerts
 
-    async def _async_scoped_alerts(
+    async def _async_alerts_query(
         self, subentry: ConfigSubentry, nearby: Mapping[str, NearbyRead]
-    ) -> Sequence[ServiceAlert]:
-        """Return the alerts for a board or trip, as the library scopes them.
+    ) -> AlertsQuery | None:
+        """Return how the library scopes a board's or trip's alerts; None for none.
 
         A stop board passes its stops and its routes (None: every route); a
         nearby board every stop of the stations it keeps and every route,
         and gets none while it keeps none; a trip both ends' stops and the
         routes serving both ends, and gets none when no route serves both.
+        No filter is ever empty: the library reads one as matching nothing.
         """
-        handle = self.handle
-        route_ids: Sequence[str] | None
         if subentry.subentry_type == SUBENTRY_TYPE_STOP:
-            stop_ids = subentry.data[CONF_STOP_IDS]
-            route_ids = board_filter(subentry.data[CONF_ROUTE_IDS])
-        elif subentry.subentry_type == SUBENTRY_TYPE_NEARBY:
-            stop_ids = nearby[subentry.subentry_id].stop_ids
-            route_ids = None
-            if not stop_ids:
-                return ()
-        else:
-            origin = subentry.data[CONF_ORIGIN_STOP_IDS]
-            destination = subentry.data[CONF_DESTINATION_STOP_IDS]
-            stop_ids = [*origin, *destination]
-            route_ids = sorted(
-                {route.id for route in await handle.get_routes_serving_stops(origin)}
-                & {
-                    route.id
-                    for route in await handle.get_routes_serving_stops(destination)
-                }
+            return AlertsQuery(
+                stop_ids=subentry.data[CONF_STOP_IDS],
+                route_ids=board_filter(subentry.data[CONF_ROUTE_IDS]),
             )
-            if not route_ids:
-                return ()
-        return await handle.get_alerts(stop_ids=stop_ids, route_ids=route_ids)
+        if subentry.subentry_type == SUBENTRY_TYPE_NEARBY:
+            if not (stop_ids := nearby[subentry.subentry_id].stop_ids):
+                return None
+            return AlertsQuery(stop_ids=stop_ids, route_ids=None)
+        handle = self.handle
+        origin = subentry.data[CONF_ORIGIN_STOP_IDS]
+        destination = subentry.data[CONF_DESTINATION_STOP_IDS]
+        route_ids = sorted(
+            {route.id for route in await handle.get_routes_serving_stops(origin)}
+            & {route.id for route in await handle.get_routes_serving_stops(destination)}
+        )
+        if not route_ids:
+            return None
+        return AlertsQuery(stop_ids=[*origin, *destination], route_ids=route_ids)
 
     async def _async_on_demand(
         self, services: Sequence[ConfigSubentry]

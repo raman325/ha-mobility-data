@@ -1,11 +1,11 @@
 """Tests for service alerts: the feed's, each board's, and each departure's."""
 
+from collections.abc import Sequence
 from datetime import timedelta
 from http import HTTPStatus
-from typing import Any
 from unittest.mock import patch
 
-from aiomobilitydatabase.feeds import ServiceAlert, TransitFeedHandle
+from aiomobilitydatabase.feeds import AlertsQuery, ServiceAlert, TransitFeedHandle
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -323,18 +323,17 @@ async def test_board_removed_during_a_poll(
     serve_alerts(aioclient_mock)
     entry = url_feed(*BOARDS, **REALTIME)
     await setup_feed(hass, entry)
-    get_alerts = TransitFeedHandle.get_alerts
+    get_board_alerts = TransitFeedHandle.get_board_alerts
 
     async def remove_central(
-        handle: TransitFeedHandle, **kwargs: Any
-    ) -> list[ServiceAlert]:
-        alerts = await get_alerts(handle, **kwargs)
-        # Removed between a board's alerts and the next board's.
-        if "central" in entry.subentries and kwargs:
+        handle: TransitFeedHandle, queries: Sequence[AlertsQuery]
+    ) -> list[list[ServiceAlert]]:
+        # Removed while the boards' alerts are read.
+        if "central" in entry.subentries:
             hass.config_entries.async_remove_subentry(entry, "central")
-        return alerts
+        return await get_board_alerts(handle, queries)
 
-    with patch.object(TransitFeedHandle, "get_alerts", remove_central):
+    with patch.object(TransitFeedHandle, "get_board_alerts", remove_central):
         freezer.tick(timedelta(seconds=61))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -411,8 +410,8 @@ async def test_failing_alerts_source_asked_once_per_read(
 ) -> None:
     """Test a failing alerts source isn't asked again for each board and trip.
 
-    A poll reads it with the boards' departures, with the trips' and once
-    feed-wide; with no alerts feed-wide, no board or trip asks for its own.
+    A poll reads it with the boards' departures, with the trips', and once
+    for the feed's alerts and every board's and trip's.
     """
     serve_schedule(aioclient_mock, STATIC_URL)
     aioclient_mock.get(TRIP_UPDATES_URL, content=trip_updates_message())
@@ -431,20 +430,19 @@ async def test_failing_alerts_source_asked_once_per_read(
 async def test_row_alerts_kept_without_feed_wide_alerts(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a board keeps its departures' alerts when the feed-wide read has none.
+    """Test a board keeps its departures' alerts when the alerts read has none.
 
-    Only the scoped reads are skipped: the alerts on the departures shown
-    still count, each once.
+    The alerts source failing after the departures were read, say: the
+    alerts on the departures shown still count, each once.
     """
     serve_alerts(aioclient_mock)
-    original = TransitFeedHandle.get_alerts
 
-    async def feed_wide_empty(self: TransitFeedHandle, **kwargs: Any) -> Any:
-        if not kwargs:
-            return []
-        return await original(self, **kwargs)
+    async def no_alerts(
+        self: TransitFeedHandle, queries: Sequence[AlertsQuery]
+    ) -> list[list[ServiceAlert]]:
+        return [[] for _ in queries]
 
-    with patch.object(TransitFeedHandle, "get_alerts", feed_wide_empty):
+    with patch.object(TransitFeedHandle, "get_board_alerts", no_alerts):
         await setup_feed(hass, url_feed(*BOARDS, **REALTIME))
     assert _service_alerts(hass, "sensor.main_st_service_alerts") == [
         "Main St stop closed",
@@ -453,16 +451,15 @@ async def test_row_alerts_kept_without_feed_wide_alerts(
     ]
 
 
-async def test_failing_one_of_two_alerts_sources_asked_in_each_read(
+async def test_failing_one_of_two_alerts_sources_asked_once_for_the_boards(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failing source beside a working one is asked in each read.
+    """Test a failing source beside a working one is asked once for the boards.
 
-    The feed-wide read finds the working source's alerts, so each board
-    reads its scoped alerts too: the failing source is asked with the
-    departures, once feed-wide and once for each board.
+    The boards' scoped alerts are read with the feed's in one call: the
+    failing source is asked with the departures, and once for the alerts.
     """
     rail_alerts = "https://lakeside.example.com/rail-alerts.pb"
 
@@ -511,9 +508,9 @@ async def test_failing_one_of_two_alerts_sources_asked_in_each_read(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     requested = [str(call[1]) for call in aioclient_mock.mock_calls]
-    # The library shares a failed fetch only within one call, so each read
-    # asks the failing source again: the departures, feed-wide, two boards.
-    assert requested.count(rail_alerts) == 4
+    # The library shares a failed fetch within one call: the departures', and
+    # the alerts' of the feed and both boards.
+    assert requested.count(rail_alerts) == 2
 
 
 async def test_stop_alert_on_a_board_without_departures(
