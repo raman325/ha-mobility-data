@@ -317,6 +317,7 @@
     "stop": {
       "abort": {
         "already_configured": "This board is already added.",
+        "no_routes_served": "No route serves this board's stops in the current schedule, so its filters can't be changed now.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
       "entry_type": "Stop",

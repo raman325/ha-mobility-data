@@ -382,3 +382,32 @@ async def test_station_stored_with_all_its_platforms(
     assert result["reason"] == "already_configured"
     [subentry] = init_url_entry.subentries.values()
     assert subentry.data[CONF_STOP_IDS] == ["C1", "C2"]
+
+
+async def test_reconfigure_stop_without_service(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a board whose stops no route serves now keeps its filters.
+
+    There is nothing to pick from, and saving nothing would show every
+    route: the flow says so instead.
+    """
+    data = {
+        CONF_STOP_IDS: ["H1"],
+        CONF_NAME: "Hospital East",
+        CONF_ROUTE_IDS: ["DEV"],
+        CONF_HEADSIGNS: ["Depot"],
+    }
+    await add_subentry(
+        hass,
+        init_url_entry,
+        SUBENTRY_TYPE_STOP,
+        data,
+        subentry_id="hospital",
+        title="Hospital East",
+        unique_id='[["H1"],["DEV"],["Depot"]]',
+    )
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "hospital")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_routes_served"
+    assert init_url_entry.subentries["hospital"].data == data

@@ -229,6 +229,10 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         handle = self._feed()
         options = route_options(await handle.get_routes_serving_stops(self._stop_ids))
         if not options:
+            # Nothing to narrow: a new board shows every route. A board
+            # being reconfigured keeps its filters rather than losing them.
+            if self.source == SOURCE_RECONFIGURE:
+                return self.async_abort(reason="no_routes_served")
             self._route_ids = []
             return await self.async_step_headsigns()
         offered = {option["value"] for option in options}
