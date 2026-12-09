@@ -166,18 +166,17 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
     ) -> SubentryFlowResult:
         """Keep the placed area, then ask whether to show its vehicles on the map.
 
-        Placing it onto another subentry's unique ID (another area's zone,
-        tracker and radius, or circle) aborts as already_configured here,
-        before the question, as Home Assistant itself would when saving it:
-        the area being changed keeps its own.
+        As Home Assistant itself does when saving it, but before the question,
+        this aborts as already_configured when the area takes a new unique ID
+        that another subentry (another area's zone, tracker and radius, or
+        circle) already has. An area keeping its own unique ID isn't checked.
         """
-        own = (
-            self._get_reconfigure_subentry().subentry_id
-            if self.source == SOURCE_RECONFIGURE
-            else None
+        unchanged = (
+            self.source == SOURCE_RECONFIGURE
+            and unique_id == self._get_reconfigure_subentry().unique_id
         )
-        if any(
-            subentry.unique_id == unique_id and subentry.subentry_id != own
+        if not unchanged and any(
+            subentry.unique_id == unique_id
             for subentry in self._get_entry().subentries.values()
         ):
             return self.async_abort(reason="already_configured")

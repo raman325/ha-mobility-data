@@ -1047,6 +1047,9 @@ async def test_move_location_area(hass: HomeAssistant) -> None:
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_NAME: "New office", CONF_LOCATION: moved}
     )
+    assert result["step_id"] == "map"
+    # An area saved before the map existed counts as not shown.
+    assert result["data_schema"]({}) == {CONF_SHOW_ON_MAP: False}
     result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
