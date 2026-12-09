@@ -73,47 +73,62 @@ def test_display_name(name: str | None, expected: str) -> None:
         ("", None),
         ("   ", None),
         ("93622", None),
-        ("93622, Fresno", None),
         ("#12", None),
-        ("12-14, Main St", None),
-        (", Washington", None),
-        ("ddot pin 158, Washington", None),
+        # A first part without a letter gives way to the second.
+        ("12, rue de Rivoli, 75001 Paris", "rue de Rivoli"),
+        ("12-14, Main St", "Main St"),
+        ("93622, Fresno", "Fresno"),
+        (", Washington", "Washington"),
+        # Only the first two parts: later ones are city, region, post code.
+        ("12, 34, Main St", None),
+        # A first part repeating the name gives way to the second.
+        ("ddot pin 158, 1400 K St NW", "1400 K St NW"),
+        ("DDOT Pin 158", None),
     ],
 )
 def test_short_address(address: str | None, expected: str | None) -> None:
-    """The first comma part on one line, unless it says nothing new."""
+    """The first of the first two comma parts that says something new."""
     assert short_address(_station(address=address)) == expected
 
 
 @pytest.mark.parametrize(
-    ("name", "title"),
+    ("name", "address", "title"),
     [
-        ("200 Park Ave, New York", "200 Park Ave, New York"),
-        ("200 park ave,  Midtown", "200 park ave, Midtown"),
-        ("200 PARK AVE", "200 PARK AVE"),
+        pytest.param(
+            "Union Station",
+            "Union Station, 50 Massachusetts Ave NE, Washington",
+            "Union Station · 50 Massachusetts Ave NE",
+            id="address starts with the name",
+        ),
+        pytest.param(
+            "200 Park Ave, New York",
+            "200 Park Ave, New York, NY",
+            "200 Park Ave, New York",
+            id="name copied from the address",
+        ),
+        pytest.param(
+            "200 Park Ave , New York",
+            "200 Park Ave, New York, NY",
+            "200 Park Ave , New York",
+            id="spaces around the name's comma don't count",
+        ),
+        pytest.param(
+            "Straße 1",
+            "STRASSE 1",
+            "Straße 1",
+            id="casefold, not lower: ß folds to ss",
+        ),
+        pytest.param(
+            "200 park ave,  Midtown",
+            "200 Park Ave, New York, NY",
+            "200 park ave, Midtown · New York",
+            id="one name part repeated, the next part new",
+        ),
     ],
 )
-def test_short_address_repeated_in_a_name_with_a_comma(name: str, title: str) -> None:
-    """A name copied from the address repeats it up to the name's own comma."""
-    station = _station(name=name, address="200 Park Ave, New York, NY")
-    assert short_address(station) is None
-    assert station_title(station) == title
-
-
-@pytest.mark.parametrize(
-    ("name", "address"),
-    [
-        # casefold, not lower(): "ß" folds to "ss".
-        ("Straße 1", "STRASSE 1, Berlin"),
-        # The name's part before its comma is compared without its spaces.
-        ("200 Park Ave , New York", "200 Park Ave, New York, NY"),
-    ],
-)
-def test_short_address_repeats_the_name_loosely(name: str, address: str) -> None:
-    """Case is folded and spaces around the name's comma don't count."""
-    station = _station(name=name, address=address)
-    assert short_address(station) is None
-    assert station_title(station) == name
+def test_short_address_against_the_name(name: str, address: str, title: str) -> None:
+    """A part repeating the name, or one of its comma parts, is skipped."""
+    assert station_title(_station(name=name, address=address)) == title
 
 
 def test_short_address_compares_with_the_shown_name() -> None:

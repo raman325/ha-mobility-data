@@ -109,9 +109,10 @@ fails, the dialog says why and nothing is added.
 
 - On the system's page, **Add bike & scooter station** lists its stations,
   closest to your home first. Each shows:
-  - its address up to the first comma, when the system publishes one. It
-    is left out when that part has no letters (a bare post code or house
-    number, say) or repeats the station's name;
+  - its street, when the system publishes an address: the first of the
+    address's first two comma-separated parts that has letters and doesn't
+    repeat the station's name. So `12, rue de Rivoli, 75001 Paris` shows
+    `rue de Rivoli`, and a bare post code shows nothing;
   - its distance from your home and one of eight compass directions (none
     when the distance rounds to 0.0, as at your home).
 - The added station is called by its name and address, e.g.
