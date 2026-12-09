@@ -114,7 +114,8 @@ fails, the dialog says why and nothing is added.
     number and joined to the next part, so `12, rue de Rivoli, 75001 Paris`
     shows `12 rue de Rivoli`, unless it is the station's published post
     code, which is dropped. The street is left out when it has no letters
-    or repeats the station's name, which already says where the station is;
+    or repeats the station's name (with or without the house number), which
+    already says where the station is;
   - its distance from your home and one of eight compass directions (none
     when the distance rounds to 0.0, as at your home).
 - The added station is called by its name and address, e.g.

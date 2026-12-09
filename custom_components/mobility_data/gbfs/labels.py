@@ -29,9 +29,9 @@ def short_address(station: GbfsStation) -> str | None:
     The part before the first comma. When that part has no letter it is a
     house number, joined to the next part ("12, rue de Rivoli" gives
     "12 rue de Rivoli"), unless it is the station's published post code,
-    which is dropped. Left out when the street has no letter or repeats
-    the shown name or one of the name's own comma parts: the name already
-    says where the station is.
+    which is dropped. Left out when the street has no letter, or when the
+    street (with or without its number) repeats the shown name or one of
+    the name's own comma parts: the name already says where the station is.
     """
     if station.address is None:
         return None
@@ -43,10 +43,12 @@ def short_address(station: GbfsStation) -> str | None:
             number = ""
     if not parts or not _has_letter(street := parts[0]):
         return None
+    result = f"{number} {street}" if number else street
     name = display_name(station).casefold()
-    if street.casefold() in {name, *(part.strip() for part in name.split(","))}:
+    repeats = {name, *(part.strip() for part in name.split(","))}
+    if street.casefold() in repeats or result.casefold() in repeats:
         return None
-    return f"{number} {street}" if number else street
+    return result
 
 
 def bearing(

@@ -127,6 +127,12 @@ def test_short_address_drops_the_post_code(
             id="the part after a house number repeats the name",
         ),
         pytest.param(
+            "535 N9",
+            "535, N9, 1080 Molenbeek-Saint-Jean, Belgium",
+            "535 N9",
+            id="the street with its house number repeats the name",
+        ),
+        pytest.param(
             "200 Park Ave, New York",
             "200 Park Ave, New York, NY",
             "200 Park Ave, New York",
