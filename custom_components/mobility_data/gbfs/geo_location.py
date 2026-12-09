@@ -44,19 +44,24 @@ from custom_components.mobility_data.zones import async_track_circles, subentry_
 from .area import vehicles_in_any
 from .const import CONF_SHOW_ON_MAP, SUBENTRY_TYPE_AREA
 from .coordinator import GbfsConfigEntry, entry_is_running
-from .sensor import vehicle_group
+from .sensor import VEHICLE_GROUP_KEYS, vehicle_group
 
-# Each sensor group's event name (a translation key) and icon: the icon its
-# sensors have in icons.json. Events aren't in the entity registry, through
-# which icons.json icons reach the frontend, so they set theirs here.
+# Each sensor group's icon: the one its sensors have in icons.json. Events
+# aren't in the entity registry, through which icons.json icons reach the
+# frontend, so they set theirs here.
+_GROUP_ICONS = {
+    "classic_bikes": "mdi:bicycle",
+    "e_bikes": "mdi:bicycle-electric",
+    "cargo_bikes": "mdi:bicycle-cargo",
+    "scooters": "mdi:scooter-electric",
+    "mopeds": "mdi:moped-electric",
+    "cars": "mdi:car",
+    "other_vehicles": "mdi:dots-horizontal-circle-outline",
+}
+# Each sensor group's event name (a translation key: the group's singular
+# key) and icon.
 GROUP_EVENTS: dict[str, tuple[str, str]] = {
-    "classic_bikes": ("classic_bike", "mdi:bicycle"),
-    "e_bikes": ("e_bike", "mdi:bicycle-electric"),
-    "cargo_bikes": ("cargo_bike", "mdi:bicycle-cargo"),
-    "scooters": ("scooter", "mdi:scooter-electric"),
-    "mopeds": ("moped", "mdi:moped-electric"),
-    "cars": ("car", "mdi:car"),
-    "other_vehicles": ("other_vehicle", "mdi:dots-horizontal-circle-outline"),
+    group: (VEHICLE_GROUP_KEYS[group], icon) for group, icon in _GROUP_ICONS.items()
 }
 # The event name and icon of a vehicle without a known, grouped type.
 VEHICLE_EVENT = ("vehicle", "mdi:map-marker")

@@ -12,8 +12,8 @@ from aiomobilitydatabase.feeds import great_circle_m
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
-    MockConfigEntry,
     async_capture_events,
+    async_fire_time_changed,
     snapshot_platform,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -21,6 +21,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.device_tracker import TrackerEntity
 from homeassistant.components.zone import ZoneEntityStateAttribute
+from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
@@ -40,7 +41,8 @@ from homeassistant.util.unit_conversion import DistanceConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.mobility_data.const import DOMAIN, FeedType
-from custom_components.mobility_data.gbfs.geo_location import GROUP_EVENTS
+from custom_components.mobility_data.gbfs.const import UPDATE_INTERVAL
+from custom_components.mobility_data.gbfs.sensor import VEHICLE_GROUP_KEYS
 
 from . import (
     DOCKLESS_TYPES_URL,
@@ -73,6 +75,18 @@ def _edit_vehicle(vehicle_id: str, **fields: Any) -> Callable[[dict[str, Any]], 
                 vehicle.update(fields)
 
     return edit
+
+
+def _tracker(hass: HomeAssistant, entity_id: str) -> TrackerEntity:
+    """Return the tracker entity."""
+    (platform,) = (
+        platform
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.domain == Platform.DEVICE_TRACKER
+    )
+    tracker = platform.entities[entity_id]
+    assert isinstance(tracker, TrackerEntity)
+    return tracker
 
 
 @pytest.mark.usefixtures("mock_dockless_feed", "entity_registry_enabled_by_default")
@@ -117,6 +131,7 @@ async def test_second_and_third_disabled_by_default(
         )
     assert hass.states.get(CLOSEST) is not None
     assert hass.states.get(SECOND) is None
+    assert hass.states.get(THIRD) is None
 
 
 @pytest.mark.usefixtures("mock_dockless_feed", "entity_registry_enabled_by_default")
@@ -241,13 +256,7 @@ async def test_empty_slots_unavailable(hass: HomeAssistant) -> None:
     assert hass.states.get(SECOND).state == STATE_UNAVAILABLE
     assert hass.states.get(THIRD).state == STATE_UNAVAILABLE
     # Read directly, as the state machine doesn't while unavailable: no vehicle.
-    (platform,) = (
-        platform
-        for platform in async_get_platforms(hass, DOMAIN)
-        if platform.domain == Platform.DEVICE_TRACKER
-    )
-    second = platform.entities[SECOND]
-    assert isinstance(second, TrackerEntity)
+    second = _tracker(hass, SECOND)
     assert second.latitude is None
     assert second.longitude is None
     assert second.extra_state_attributes is None
@@ -380,31 +389,33 @@ async def test_unload(hass: HomeAssistant) -> None:
     assert hass.states.get(CLOSEST).state == STATE_UNAVAILABLE
 
 
-def _follows_polls(entry: MockConfigEntry) -> bool:
-    """Return if the area listens to the system's polls, keeping them going."""
-    coordinator = entry.runtime_data
-    area = coordinator.areas["area_1"]
-    return any(
-        update_callback == area._async_update
-        for update_callback, _context in coordinator._listeners.values()
-    )
-
-
-async def _reload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-
-
-@pytest.mark.usefixtures("mock_dockless_feed")
-async def test_area_unfollowed_while_its_entities_are_disabled(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
+async def _step(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delta: timedelta
 ) -> None:
-    """Test an area with every entity disabled doesn't follow the polls.
+    """Move time on, running what's due."""
+    freezer.tick(delta)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-    Enabling one of its entities again follows them.
+
+async def test_system_unpolled_while_every_area_entity_is_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a system whose only area has every entity disabled isn't polled.
+
+    Nothing else could keep it polling: the system has no stations, and the
+    area isn't shown on the map. Enabling one of the area's entities polls
+    again.
     """
+    mock_feed(aioclient_mock, "v3_dockless")
     entry = await setup_dockless(hass, NEAR_HOME)
-    assert _follows_polls(entry)
+    requests = aioclient_mock.call_count
+    await _step(hass, freezer, UPDATE_INTERVAL)
+    assert aioclient_mock.call_count > requests
+
     area_entities = [
         entity
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
@@ -419,21 +430,65 @@ async def test_area_unfollowed_while_its_entities_are_disabled(
             entity_registry.async_update_entity(
                 entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
             )
-    await _reload(hass, entry)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
     assert hass.states.get(CLOSEST) is None
-    assert not _follows_polls(entry)
+    requests = aioclient_mock.call_count
+    await _step(hass, freezer, UPDATE_INTERVAL)
+    await _step(hass, freezer, UPDATE_INTERVAL)
+    assert aioclient_mock.call_count == requests
 
+    # Home Assistant reloads the system a while after an entity is enabled.
     entity_registry.async_update_entity(CLOSEST, disabled_by=None)
-    await _reload(hass, entry)
-    assert _follows_polls(entry)
+    await _step(hass, freezer, timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1))
     assert hass.states.get(CLOSEST).attributes["distance"] == 111.2
+    requests = aioclient_mock.call_count
+    await _step(hass, freezer, UPDATE_INTERVAL)
+    assert aioclient_mock.call_count > requests
+    assert hass.states.get(CLOSEST).attributes["distance"] == 111.2
+
+
+def _translations() -> dict[str, Any]:
+    """Return the trackers' translations."""
+    strings: dict[str, Any] = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )["entity"]["device_tracker"]
+    return strings
+
+
+TRACKER_KEYS = ("closest_vehicle", "second_closest_vehicle", "third_closest_vehicle")
 
 
 def test_vehicle_groups_translated() -> None:
     """Test every tracker translates every vehicle group it can show."""
-    strings = json.loads(
-        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
-    )["entity"]["device_tracker"]
-    groups = {key for key, _icon in GROUP_EVENTS.values()}
-    for key in ("closest_vehicle", "second_closest_vehicle", "third_closest_vehicle"):
-        assert set(strings[key]["state_attributes"]["vehicle_group"]["state"]) == groups
+    strings = _translations()
+    for key in TRACKER_KEYS:
+        assert set(strings[key]["state_attributes"]["vehicle_group"]["state"]) == set(
+            VEHICLE_GROUP_KEYS.values()
+        )
+
+
+async def test_every_attribute_named(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test every tracker names exactly the attributes it can show."""
+    await serve_edited_feed(
+        hass,
+        aioclient_mock,
+        {
+            "vehicle_status": _edit_vehicle(
+                "sc1",
+                current_fuel_percent=0.65,
+                rental_uris={"web": "https://example.com/web/sc1"},
+            )
+        },
+        "v3_dockless",
+    )
+    await setup_dockless(hass, NEAR_HOME)
+    # Published in full: a type with a name and group, range, fuel and links.
+    attributes = _tracker(hass, CLOSEST).extra_state_attributes
+    assert attributes is not None
+    assert len(attributes) == 6
+    strings = _translations()
+    for key in TRACKER_KEYS:
+        assert set(strings[key]["state_attributes"]) == set(attributes)

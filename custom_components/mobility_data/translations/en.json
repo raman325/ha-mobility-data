@@ -518,6 +518,18 @@
       "closest_vehicle": {
         "name": "Closest vehicle",
         "state_attributes": {
+          "current_fuel_percent": {
+            "name": "Current fuel"
+          },
+          "current_range": {
+            "name": "Current range"
+          },
+          "distance": {
+            "name": "Distance"
+          },
+          "rental_uris": {
+            "name": "Rental links"
+          },
           "vehicle_group": {
             "name": "Vehicle group",
             "state": {
@@ -529,6 +541,9 @@
               "other_vehicle": "Other vehicle",
               "scooter": "Scooter"
             }
+          },
+          "vehicle_type": {
+            "name": "Vehicle type"
           }
         }
       },
@@ -538,6 +553,18 @@
       "second_closest_vehicle": {
         "name": "2nd closest vehicle",
         "state_attributes": {
+          "current_fuel_percent": {
+            "name": "Current fuel"
+          },
+          "current_range": {
+            "name": "Current range"
+          },
+          "distance": {
+            "name": "Distance"
+          },
+          "rental_uris": {
+            "name": "Rental links"
+          },
           "vehicle_group": {
             "name": "Vehicle group",
             "state": {
@@ -549,12 +576,27 @@
               "other_vehicle": "Other vehicle",
               "scooter": "Scooter"
             }
+          },
+          "vehicle_type": {
+            "name": "Vehicle type"
           }
         }
       },
       "third_closest_vehicle": {
         "name": "3rd closest vehicle",
         "state_attributes": {
+          "current_fuel_percent": {
+            "name": "Current fuel"
+          },
+          "current_range": {
+            "name": "Current range"
+          },
+          "distance": {
+            "name": "Distance"
+          },
+          "rental_uris": {
+            "name": "Rental links"
+          },
           "vehicle_group": {
             "name": "Vehicle group",
             "state": {
@@ -566,6 +608,9 @@
               "other_vehicle": "Other vehicle",
               "scooter": "Scooter"
             }
+          },
+          "vehicle_type": {
+            "name": "Vehicle type"
           }
         }
       }

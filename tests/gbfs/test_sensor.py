@@ -770,9 +770,13 @@ async def test_area_sensor_update_polls_the_system(
     assert float(hass.states.get(nearest).state) == pytest.approx(333.6, abs=0.1)
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
-async def test_nearest_vehicle_matches_the_closest_tracker(hass: HomeAssistant) -> None:
-    """Test "Nearest vehicle" is the closest tracker's distance, at setup and after a move."""
+async def test_nearest_vehicle_matches_the_closest_tracker(
+    hass: HomeAssistant, mock_dockless_feed: AiohttpClientMocker
+) -> None:
+    """Test "Nearest vehicle" is the closest tracker's distance.
+
+    At setup, after the area moves and after a later poll.
+    """
     work = {
         EntityStateAttribute.LATITUDE: 40.7,
         EntityStateAttribute.LONGITUDE: -74.0,
@@ -780,7 +784,7 @@ async def test_nearest_vehicle_matches_the_closest_tracker(hass: HomeAssistant) 
         ATTR_FRIENDLY_NAME: "Work",
     }
     hass.states.async_set("zone.work", "0", work)
-    await _setup(
+    entry = await _setup(
         hass,
         DOCKLESS_URL,
         "example_scooters",
@@ -800,3 +804,16 @@ async def test_nearest_vehicle_matches_the_closest_tracker(hass: HomeAssistant) 
     nearest, closest = nearest_and_closest()
     assert nearest == closest
     assert nearest != 111.2
+
+    # The nearest there, sc2 (55.6 m), is rented: sc1 is next.
+    def rent_sc2(document: dict[str, Any]) -> None:
+        for vehicle in document["data"]["vehicles"]:
+            if vehicle["vehicle_id"] == "sc2":
+                vehicle["is_reserved"] = True
+
+    await serve_edited_feed(
+        hass, mock_dockless_feed, {"vehicle_status": rent_sc2}, "v3_dockless"
+    )
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert nearest_and_closest() == (166.8, 166.8)

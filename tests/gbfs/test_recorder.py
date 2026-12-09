@@ -16,13 +16,15 @@ from . import HOME_AREA, area_subentry, serve_edited_feed, setup_dockless
 
 CLOSEST = "device_tracker.near_home_closest_vehicle"
 
-# The recorder must be set up before Home Assistant, so this autouse
-# fixture, which needs Home Assistant, asks for it first here.
-
 
 @pytest.fixture(autouse=True)
 def home_location(recorder_mock: Recorder, hass: HomeAssistant) -> None:
-    """Put home at the Main St & 1st Ave station."""
+    """Put home at the Main St & 1st Ave station, once the recorder is set up.
+
+    Overrides the shared autouse fixture, which asks for Home Assistant
+    alone: the recorder must be set up before Home Assistant, so this one
+    asks for the recorder first.
+    """
     hass.config.latitude = 40.7
     hass.config.longitude = -74.0
 

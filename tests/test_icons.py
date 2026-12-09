@@ -7,7 +7,7 @@ from custom_components.mobility_data.gbfs.geo_location import (
     GROUP_EVENTS,
     VEHICLE_EVENT,
 )
-from custom_components.mobility_data.gbfs.sensor import GROUPS
+from custom_components.mobility_data.gbfs.sensor import GROUPS, VEHICLE_GROUP_KEYS
 
 INTEGRATION = Path(__file__).parent.parent / "custom_components" / "mobility_data"
 
@@ -41,6 +41,11 @@ def test_map_events_match_the_sensor_groups() -> None:
     icons = _load("icons.json")["entity"]["sensor"]
     strings = _load("translations/en.json")["entity"]
     assert set(GROUP_EVENTS) == set(GROUPS)
+    assert set(VEHICLE_GROUP_KEYS) == set(GROUPS)
+    # Named by each group's singular key.
+    assert {group: key for group, (key, _icon) in GROUP_EVENTS.items()} == (
+        VEHICLE_GROUP_KEYS
+    )
     assert {group: icon for group, (_key, icon) in GROUP_EVENTS.items()} == {
         group: icons[group]["default"] for group in GROUPS
     }

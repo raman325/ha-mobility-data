@@ -17,8 +17,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from .area import AreaVehicles
 from .coordinator import GbfsConfigEntry
 from .entity import GbfsAreaEntity
-from .geo_location import GROUP_EVENTS
-from .sensor import vehicle_group
+from .sensor import VEHICLE_GROUP_KEYS, vehicle_group
 
 # Slot 1, 2 and 3: the closest, second and third closest vehicle.
 CLOSEST_VEHICLES = (
@@ -84,7 +83,7 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
             if self.hass.config.units is US_CUSTOMARY_SYSTEM
             else meters
         )
-        # Vehicle positions are accurate to meters at best.
+        # One decimal in either unit: positions are accurate to meters at best.
         return round(length, 1)
 
     @property
@@ -108,11 +107,12 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the vehicle's type, distance, range, fuel and rental links.
+        """Return the vehicle's distance, type, group, range, fuel and rental links.
 
-        Each left out when there's nothing to show. Attribute values aren't
-        translated, so no name is made up for a type without one: the group
-        is translated in the frontend instead.
+        The distance, from the area's center, is always shown; the rest are
+        left out when the system publishes nothing for them. The type is the
+        system's own name for it, so it's left out rather than made up when
+        there's none. The group is a fixed key the frontend translates.
         """
         if (ranked := self._ranked) is None:
             return None
@@ -128,7 +128,7 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
             if vehicle_type.name and (name := vehicle_type.name.strip()):
                 attributes["vehicle_type"] = name
             if (group := vehicle_group(vehicle_type)) is not None:
-                attributes["vehicle_group"] = GROUP_EVENTS[group][0]
+                attributes["vehicle_group"] = VEHICLE_GROUP_KEYS[group]
         attributes["distance"] = self._length(distance_m)
         if vehicle.current_range_m is not None:
             attributes["current_range"] = self._length(vehicle.current_range_m)
@@ -141,7 +141,7 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
     @property
     @override
     def entity_category(self) -> EntityCategory | None:
-        """Return None: a tracker is diagnostic, but the vehicle is the area's."""
+        """Return None: trackers default to diagnostic, but this is a primary entity of the area."""
         return None
 
     @property

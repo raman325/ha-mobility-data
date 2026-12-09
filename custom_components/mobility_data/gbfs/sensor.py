@@ -53,6 +53,19 @@ _FORM_FACTOR_GROUPS = {
 }
 
 
+# The singular key of each sensor group: the closest-vehicle trackers'
+# vehicle_group value and the name (a translation key) of its map events.
+VEHICLE_GROUP_KEYS = {
+    "classic_bikes": "classic_bike",
+    "e_bikes": "e_bike",
+    "cargo_bikes": "cargo_bike",
+    "scooters": "scooter",
+    "mopeds": "moped",
+    "cars": "car",
+    "other_vehicles": "other_vehicle",
+}
+
+
 def vehicle_group(vehicle_type: GbfsVehicleType) -> str | None:
     """Return the sensor group a vehicle type counts towards."""
     if vehicle_type.form_factor is GbfsFormFactor.BICYCLE:
