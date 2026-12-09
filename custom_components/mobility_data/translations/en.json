@@ -135,6 +135,7 @@
       "entry_type": "Bike & scooter area",
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
+        "excluded_tracker": "An area can't follow a closest-vehicle tracker: it could end up placed by its own vehicles and stay unavailable.",
         "invalid_radius": "The radius must be greater than 0.",
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },

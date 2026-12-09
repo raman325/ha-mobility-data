@@ -5,14 +5,18 @@ from typing import Any, override
 from aiomobilitydatabase.feeds import GbfsVehicle
 
 from homeassistant.components.device_tracker import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
     TrackerEntity,
     TrackerEntityDescription,
 )
 from homeassistant.const import EntityCategory, UnitOfLength
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import DistanceConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+
+from custom_components.mobility_data.const import DOMAIN
 
 from .area import AreaVehicles
 from .coordinator import GbfsConfigEntry
@@ -35,6 +39,22 @@ CLOSEST_VEHICLES = (
         entity_registry_enabled_default=False,
     ),
 )
+
+CLOSEST_VEHICLE_KEYS = frozenset(
+    description.translation_key for description in CLOSEST_VEHICLES
+)
+
+
+@callback
+def async_closest_vehicle_trackers(hass: HomeAssistant) -> list[str]:
+    """Return the closest-vehicle trackers of every area, disabled ones too."""
+    return sorted(
+        entity.entity_id
+        for entity in er.async_get(hass).entities.values()
+        if entity.platform == DOMAIN
+        and entity.domain == DEVICE_TRACKER_DOMAIN
+        and entity.translation_key in CLOSEST_VEHICLE_KEYS
+    )
 
 
 @callback

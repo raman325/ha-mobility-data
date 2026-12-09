@@ -83,11 +83,18 @@ UNNAMED_LOCATION_SCHEMA = probatio.Schema(
     }
 )
 
+
+def tracker_selector(excluded: list[str] | None = None) -> EntitySelector:
+    """Return the picker of a person or device tracker, without ``excluded``."""
+    config = EntitySelectorConfig(domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN])
+    if excluded:
+        config["exclude_entities"] = excluded
+    return EntitySelector(config)
+
+
 TRACKER_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_ENTITY_ID): EntitySelector(
-            EntitySelectorConfig(domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN])
-        ),
+        probatio.Required(CONF_ENTITY_ID): tracker_selector(),
         probatio.Required(CONF_RADIUS): NumberSelector(
             NumberSelectorConfig(
                 min=1,
@@ -341,7 +348,8 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     raises :class:`CircleRejected` there, and the step asks again; one
     adding fields to the tracker step checks them in ``_tracker_errors``. A
     handler with steps of its own ids calls ``_async_step_zone`` and
-    ``_async_step_location`` with them.
+    ``_async_step_location`` with them. One whose circle can't follow some
+    trackers lists them in ``_excluded_trackers``.
     """
 
     # The radius a new map circle or tracker circle starts with, in meters.
@@ -424,6 +432,15 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         """
         return {}
 
+    def _excluded_trackers(self) -> list[str]:
+        """Return the trackers the circle can't follow.
+
+        The tracker step leaves them out of its picker, and refuses one sent
+        anyway, such as one that appeared while the step was open. None by
+        default.
+        """
+        return []
+
     async def async_step_change_tracker(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -439,6 +456,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         current: Mapping[str, Any],
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
+        excluded = self._excluded_trackers()
         if user_input is not None:
             radius: float = user_input[CONF_RADIUS]
             if not radius_is_valid(radius):
@@ -447,7 +465,9 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             entity_id: str = user_input[CONF_ENTITY_ID]
             # The selector checks the id's form, not that the entity exists. A
             # tracker without a position now is accepted: it may get one later.
-            if (state := self.hass.states.get(entity_id)) is None:
+            if entity_id in excluded:
+                errors[CONF_ENTITY_ID] = "excluded_tracker"
+            elif (state := self.hass.states.get(entity_id)) is None:
                 errors[CONF_ENTITY_ID] = "entity_not_found"
             elif not errors:
                 # The tracker, its radius and the handler's own fields.
@@ -459,10 +479,19 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                     data,
                     tracker_unique_id(data),
                 )
+        schema = self.tracker_schema
+        if excluded:
+            # The same fields in the same order, the picker without them.
+            schema = probatio.Schema(
+                {
+                    key: tracker_selector(excluded) if key == CONF_ENTITY_ID else value
+                    for key, value in schema.schema.items()
+                }
+            )
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                self.tracker_schema, user_input or current
+                schema, user_input or current
             ),
             errors=errors,
         )

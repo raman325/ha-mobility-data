@@ -37,6 +37,7 @@ from .const import (
     VEHICLE_FILES,
 )
 from .coordinator import GbfsConfigEntry
+from .device_tracker import async_closest_vehicle_trackers
 
 
 def _station_options(
@@ -148,6 +149,14 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
         return self.async_show_menu(
             step_id="user", menu_options=["zone", "tracker", "location"]
         )
+
+    def _excluded_trackers(self) -> list[str]:
+        """Return the areas' closest-vehicle trackers, which an area can't follow.
+
+        An area following one can end up placed by its own vehicles, or by
+        another area's that it places in turn, and stay unavailable.
+        """
+        return async_closest_vehicle_trackers(self.hass)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None

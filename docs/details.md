@@ -143,6 +143,9 @@ fails, the dialog says why and nothing is added.
 - If the tracker's entity ID is renamed, the area's sensors and trackers are
   unavailable until a tracker with that entity ID exists again or you pick
   another tracker.
+- The closest-vehicle trackers can't be picked: an area following one could
+  end up placed by its own vehicles (or by another area's, in turn placed by
+  it) and stay unavailable.
 - For how the tracker's position stays in Home Assistant, see
   [Positions](#positions).
 - A tracker area's title includes its radius, such as "Alex (500 m)". Its
