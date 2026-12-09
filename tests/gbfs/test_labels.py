@@ -49,14 +49,15 @@ def _station(
     ("name", "expected"),
     [
         ("DDOT Pin 158", "DDOT Pin 158"),
-        (" Dock A ", " Dock A "),
+        (" Dock A ", "Dock A"),
+        ("Dock\n  A", "Dock A"),
         (None, "pin-158"),
         ("", "pin-158"),
         ("   ", "pin-158"),
     ],
 )
 def test_display_name(name: str | None, expected: str) -> None:
-    """A blank or missing name falls back to the station id."""
+    """The name on one line; a blank or missing one falls back to the id."""
     assert display_name(_station(name=name)) == expected
 
 
@@ -65,6 +66,7 @@ def test_display_name(name: str | None, expected: str) -> None:
     [
         ("1400 K St NW, Washington, DC 20005", "1400 K St NW"),
         ("  1400 K St NW  ", "1400 K St NW"),
+        ("1400 K St NW\nWashington, DC", "1400 K St NW Washington"),
         ("Rue de Rivoli", "Rue de Rivoli"),
         ("東京都千代田区", "東京都千代田区"),
         (None, None),
@@ -77,7 +79,7 @@ def test_display_name(name: str | None, expected: str) -> None:
     ],
 )
 def test_short_address(address: str | None, expected: str | None) -> None:
-    """The first comma part, unless it has no letters or repeats the name."""
+    """The first comma part on one line, unless it says nothing new."""
     assert short_address(_station(address=address)) == expected
 
 
@@ -95,10 +97,15 @@ def test_short_address_compares_with_the_shown_name() -> None:
         (45, "NE"),
         (67.5, "E"),
         (90, "E"),
+        (112.5, "SE"),
         (135, "SE"),
+        (157.5, "S"),
         (180, "S"),
+        (202.5, "SW"),
         (225, "SW"),
+        (247.5, "W"),
         (270, "W"),
+        (292.5, "NW"),
         (315, "NW"),
         (337.49, "NW"),
         (337.5, "N"),
@@ -128,6 +135,25 @@ def test_bearing(latitude: float, longitude: float, expected: float) -> None:
     result = bearing(40.7, -74.0, latitude, longitude)
     assert result == pytest.approx(expected, abs=0.01)
     assert 0 <= result < 360
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ((10.0, 179.9), (10.0, -179.9), 89.98),
+        ((10.0, -179.9), (10.0, 179.9), 270.02),
+    ],
+)
+def test_bearing_across_the_antimeridian(
+    start: tuple[float, float], end: tuple[float, float], expected: float
+) -> None:
+    """The short way round: east across 180 degrees is east, not west."""
+    assert bearing(*start, *end) == pytest.approx(expected, abs=0.01)
+
+
+def test_bearing_never_reaches_360() -> None:
+    """A hair west of due north is 0, not 360: -1e-17 % 360 is 360.0."""
+    assert bearing(0.0, 0.0, 1.0, -1e-17) == 0.0
 
 
 @pytest.mark.parametrize(

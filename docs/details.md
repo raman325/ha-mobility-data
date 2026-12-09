@@ -113,8 +113,8 @@ fails, the dialog says why and nothing is added.
     address with no letters (a bare post code, say), or one that repeats
     the station's name, is left out;
   - its distance from your home and one of eight compass directions (none
-    for a station at your home).
-- The added station is named after its name and address, e.g.
+    when the distance rounds to 0.0, as at your home).
+- The added station is called by its name and address, e.g.
   `DDOT Pin 158 · 1400 K St NW`, or just its name without a usable
   address. The name is set when the station is added; rename it as you
   like.

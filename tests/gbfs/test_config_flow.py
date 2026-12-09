@@ -729,6 +729,7 @@ def _with_address(station_id: str, address: str) -> Callable[[dict[str, Any]], N
             METRIC_SYSTEM,
             {
                 "s1": "Main St & 1st Ave (0.0 km)",
+                "s5": "Corner (0.0 km)",
                 "s2": "Park Ave & 2nd St · 200 Park Ave (1.4 km NW)",
                 "s3": "River Rd (14.0 km NW)",
                 "s4": "Depot · 9 Yard Rd",
@@ -739,6 +740,7 @@ def _with_address(station_id: str, address: str) -> Callable[[dict[str, Any]], N
             US_CUSTOMARY_SYSTEM,
             {
                 "s1": "Main St & 1st Ave (0.0 mi)",
+                "s5": "Corner (0.0 mi)",
                 "s2": "Park Ave & 2nd St · 200 Park Ave (0.9 mi NW)",
                 "s3": "River Rd (8.7 mi NW)",
                 "s4": "Depot · 9 Yard Rd",
@@ -755,7 +757,8 @@ async def test_add_station_labels_and_title(
 ) -> None:
     """Test stations show their address and distance and direction from home.
 
-    A station at home has no direction, one without a position is listed
+    A station at or near home (its distance rounds to 0.0) has no
+    direction, one without a position is listed
     last with no distance, and the added station is named after its name
     and address.
     """
@@ -768,6 +771,15 @@ async def test_add_station_labels_and_title(
                 "station_id": "s4",
                 "name": [{"text": "Depot", "language": "en"}],
                 "address": "9 Yard Rd",
+            }
+        )
+        # About 28 m from home: rounds to 0.0, so no direction either.
+        document["data"]["stations"].append(
+            {
+                "station_id": "s5",
+                "name": [{"text": "Corner", "language": "en"}],
+                "lat": 40.7002,
+                "lon": -74.0002,
             }
         )
 
@@ -787,7 +799,7 @@ async def test_add_station_labels_and_title(
     )
     assert result["type"] is FlowResultType.FORM
     options = result["data_schema"].schema[CONF_STATION_ID].config["options"]
-    assert [option["value"] for option in options] == ["s1", "s2", "s3", "s4"]
+    assert [option["value"] for option in options] == ["s1", "s5", "s2", "s3", "s4"]
     assert {option["value"]: option["label"] for option in options} == labels
 
     result = await hass.config_entries.subentries.async_configure(

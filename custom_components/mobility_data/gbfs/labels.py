@@ -8,24 +8,28 @@ SEPARATOR = " · "
 _POINTS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 
+def _one_line(text: str) -> str:
+    """Return the text on one line: each run of whitespace becomes a space."""
+    return " ".join(text.split())
+
+
 def display_name(station: GbfsStation) -> str:
-    """Return the station's name, or its id when the name is blank."""
-    name = station.name
-    return name if name is not None and name.strip() else station.id
+    """Return the station's name on one line, or its id when it is blank."""
+    return _one_line(station.name or "") or station.id
 
 
 def short_address(station: GbfsStation) -> str | None:
-    """Return the address up to its first comma, when it says something.
+    """Return the address up to its first comma, on one line, when it says something.
 
     Left out when there is none, when that part has no letter (a bare
     post code), or when it repeats the shown name.
     """
     if station.address is None:
         return None
-    first = station.address.split(",", 1)[0].strip()
+    first = _one_line(station.address.split(",", 1)[0])
     if not any(char.isalpha() for char in first):
         return None
-    if first.casefold() == display_name(station).strip().casefold():
+    if first.casefold() == display_name(station).casefold():
         return None
     return first
 
