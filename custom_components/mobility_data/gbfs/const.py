@@ -4,6 +4,9 @@ from datetime import timedelta
 
 CONF_STATION_ID = "station_id"
 
+# Whether an area's vehicles are shown on the map.
+CONF_SHOW_ON_MAP = "show_on_map"
+
 SUBENTRY_TYPE_STATION = "station"
 SUBENTRY_TYPE_AREA = "area"
 

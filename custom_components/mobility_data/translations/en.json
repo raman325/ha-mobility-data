@@ -171,6 +171,15 @@
             "name": "Shown as the area's device name."
           }
         },
+        "map": {
+          "data": {
+            "show_on_map": "Show its vehicles on the map"
+          },
+          "data_description": {
+            "show_on_map": "Each rentable vehicle in the area appears on map cards that show `geo_location_sources: [mobility_data]`. Home Assistant records them unless you exclude `geo_location` from the recorder."
+          },
+          "title": "Vehicles on the map"
+        },
         "move": {
           "data": {
             "location": "Location",
