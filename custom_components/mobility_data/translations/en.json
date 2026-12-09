@@ -3,24 +3,13 @@
     "flow_title": "{name}",
     "abort": {
       "already_configured": "This feed is already added.",
-      "already_in_progress": "It's already waiting under **Discovered**, or being added.",
-      "authentication_required": "This system refused access. If it takes a user name and password, add it by its GBFS URL with them in it: `https://user:password@host/…`.",
       "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
-      "cannot_connect": "Failed to connect",
-      "credentials_not_sent": "This system refused access to a file at another address than its URL's (another host, port or scheme). The user name and password in its URL are sent only to its own address.",
-      "credentials_refused": "This system refused the user name and password in the URL.",
-      "discovered": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.",
-      "discovered_with_skips": "Picked feeds now under **Discovered** on the integrations page: {count}. Add each one from there.\n\nNot added to **Discovered** by this search:\n{skipped}",
       "download_refused": "The transit feed couldn't be downloaded: {refused_url} refused the request ({status}).",
-      "file_credentials_refused": "This system refused access to a file it lists at its URL's address. Either the system gives that file a user name and password of its own, and those were refused, or the file redirects to another address, which the user name and password in its URL aren't sent to.",
-      "invalid_feed": "The URL doesn't point to a valid GBFS feed.",
-      "invalid_url": "The URL can't be fetched: {problem}.",
+      "gbfs_label": "Bike & scooter share: {label}",
+      "gtfs_label": "Transit: {label}",
       "large_region": "{label} (large region)",
-      "no_data": "This system publishes neither stations nor vehicles.",
-      "nothing_added": "No picked feed was added to **Discovered**:\n{skipped}",
       "reauth_not_supported": "Only a transit feed from the Mobility Database catalog can take an API key.",
       "reconfigure_not_supported": "Only bike & scooter share systems can be reconfigured. To change a transit feed, remove it and add it again.",
-      "same_system": "Same system as {other}",
       "unique_id_mismatch": "This URL belongs to a different GBFS system. Add it as a new system instead.",
       "unknown": "Unexpected error"
     },
@@ -28,6 +17,7 @@
       "authentication_required": "This system refused access. If it takes a user name and password, put them in its URL: `https://user:password@host/…`.",
       "build_failed": "The transit schedule couldn't be downloaded or read: {error}",
       "cannot_connect": "Failed to connect",
+      "catalog_authentication_required": "This system refused access. If it takes a user name and password, add it by its GBFS URL with them in it: `https://user:password@host/…`.",
       "catalog_unreadable": "The Mobility Database catalog couldn't be read. Try again later.",
       "credentials_not_sent": "This system refused access to a file at another address than its URL's (another host, port or scheme). The user name and password in its URL are sent only to its own address.",
       "credentials_refused": "This system refused the user name and password in the URL.",
@@ -40,7 +30,6 @@
       "invalid_url": "The URL can't be fetched: {problem}.",
       "no_data": "This system publishes neither stations nor vehicles.",
       "no_feeds": "No feeds that can be added were found here. Try a larger radius.",
-      "nothing_selected": "Pick at least one feed.",
       "unknown": "Unexpected error",
       "url_credentials_refused": "{refused_url} refused the user name and password in this URL ({status})."
     },
@@ -63,20 +52,14 @@
       "build": {
         "title": "Getting the transit feed"
       },
-      "discovery_confirm": {
-        "description": "Do you want to add {name}?"
-      },
       "feeds": {
         "data": {
-          "gbfs_feeds": "Bike & scooter share (GBFS)",
-          "gtfs_feeds": "Transit schedules (GTFS)"
+          "feed": "Feed"
         },
         "data_description": {
-          "gbfs_feeds": "Systems renting out bikes, scooters, mopeds or cars.",
-          "gtfs_feeds": "Buses, trains, ferries and other public transport. Adding one downloads its whole schedule, which for a large region can take a few minutes."
+          "feed": "Bike & scooter share systems rent out bikes, scooters, mopeds or cars. Transit feeds cover buses, trains, ferries and other public transport; adding one downloads its whole schedule, which for a large region can take a few minutes."
         },
-        "description": "Each feed you pick is offered under **Discovered** on the integrations page, where you add it.",
-        "title": "Pick feeds"
+        "title": "Pick a feed"
       },
       "gbfs_url": {
         "data": {
@@ -149,7 +132,7 @@
         "entry_not_loaded": "The system must finish loading before areas can be added.",
         "no_vehicles": "This system doesn't publish free-floating vehicles. Add a station instead."
       },
-      "entry_type": "Area",
+      "entry_type": "Bike & scooter area",
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
@@ -157,7 +140,7 @@
       },
       "initiate_flow": {
         "reconfigure": "Change area",
-        "user": "Add area"
+        "user": "Add bike & scooter area"
       },
       "step": {
         "change_tracker": {
@@ -342,12 +325,12 @@
         "entry_not_loaded": "The system must finish loading before stations can be added.",
         "no_stations": "This system has no stations right now. If it has free-floating vehicles, add an area instead."
       },
-      "entry_type": "Station",
+      "entry_type": "Bike & scooter station",
       "error": {
         "station_not_found": "The station is no longer in the feed. Pick another one."
       },
       "initiate_flow": {
-        "user": "Add station"
+        "user": "Add bike & scooter station"
       },
       "step": {
         "user": {
@@ -366,7 +349,7 @@
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
         "nothing_to_change": "No route or headsign serves this board's station now, and none is stored, so there's nothing to change."
       },
-      "entry_type": "Stop",
+      "entry_type": "Transit stop",
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
@@ -374,7 +357,7 @@
       },
       "initiate_flow": {
         "reconfigure": "Change routes and headsigns",
-        "user": "Add stop"
+        "user": "Add transit stop"
       },
       "step": {
         "headsigns": {
@@ -434,7 +417,7 @@
         "already_configured": "This trip is already added.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
-      "entry_type": "Trip",
+      "entry_type": "Transit trip",
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
@@ -442,7 +425,7 @@
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
       "initiate_flow": {
-        "user": "Add trip"
+        "user": "Add transit trip"
       },
       "step": {
         "destination": {

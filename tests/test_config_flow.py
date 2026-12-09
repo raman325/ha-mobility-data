@@ -13,12 +13,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.config_entries import (
-    SOURCE_IGNORE,
-    SOURCE_INTEGRATION_DISCOVERY,
-    SOURCE_USER,
-    ConfigEntryState,
-)
+from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER
 from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LOCATION,
@@ -31,9 +26,8 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.mobility_data.config_flow import MobilityDataConfigFlow
 from custom_components.mobility_data.const import (
+    CONF_FEED,
     CONF_FEED_TYPE,
-    CONF_GBFS_FEEDS,
-    CONF_GTFS_FEEDS,
     DOMAIN,
     FeedType,
 )
@@ -81,15 +75,33 @@ def _shown_location(result: Any) -> Any:
     return get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION)
 
 
-def _options(result: Any, field: str) -> list[tuple[str, str]]:
+# How the picker labels each kind of feed.
+GBFS_LABEL = "Bike & scooter share: "
+GTFS_LABEL = "Transit: "
+
+
+def _options(result: Any) -> list[tuple[str, str]]:
     selector = next(
-        value for key, value in result["data_schema"].schema.items() if key == field
+        value for key, value in result["data_schema"].schema.items() if key == CONF_FEED
     )
     return [(option["value"], option["label"]) for option in selector.config["options"]]
 
 
+def _kind_options(result: Any, kind_label: str) -> list[tuple[str, str]]:
+    """Return the options of one kind, without the label saying the kind."""
+    return [
+        (value, label.removeprefix(kind_label))
+        for value, label in _options(result)
+        if label.startswith(kind_label)
+    ]
+
+
 def _gbfs_options(result: Any) -> list[tuple[str, str]]:
-    return _options(result, CONF_GBFS_FEEDS)
+    return _kind_options(result, GBFS_LABEL)
+
+
+def _gtfs_options(result: Any) -> list[tuple[str, str]]:
+    return _kind_options(result, GTFS_LABEL)
 
 
 def _assert_feeds(result: Any) -> None:
@@ -316,99 +328,62 @@ async def test_search_invalid_radius(
     _assert_feeds(await _search_again(hass, result))
 
 
-@pytest.mark.usefixtures("mock_catalog")
-@pytest.mark.parametrize("user_input", [{}, {CONF_GBFS_FEEDS: []}])
-async def test_feeds_nothing_selected(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, user_input: dict[str, Any]
-) -> None:
-    """Test submitting no picks asks for one."""
-    mock_feed(aioclient_mock, "v3")
-    result = await _search(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "feeds"
-    assert result["errors"] == {"base": "nothing_selected"}
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_GBFS_FEEDS: ["gbfs-example"]}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovered"
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_start_discovery_flows(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test each pick is offered under Discovered."""
-    mock_feed(aioclient_mock, "v3")
-    mock_feed(aioclient_mock, "v3_dockless")
-    result = await _search(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_GBFS_FEEDS: ["gbfs-example", "gbfs-scooters"]}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovered"
-    assert result["description_placeholders"] == {"count": "2"}
-    assert sorted(
-        (
-            flow["context"]["source"],
-            flow["step_id"],
-            flow["context"]["title_placeholders"]["name"],
-        )
-        for flow in hass.config_entries.flow.async_progress()
-    ) == [
-        (SOURCE_INTEGRATION_DISCOVERY, "discovery_confirm", "Example Bikes"),
-        (SOURCE_INTEGRATION_DISCOVERY, "discovery_confirm", "Example Scooters"),
-    ]
-
-
 BROKEN_URL = "https://gbfs.example.com/broken/gbfs.json"
-MARKDOWN_URL = "https://gbfs.example.com/tokyo/gbfs.json"
-TOKYO = {CONF_LATITUDE: 35.7, CONF_LONGITUDE: 139.7}
-ALREADY_IN_PROGRESS = "It's already waiting under **Discovered**, or being added."
 
 
 async def _pick(
-    hass: HomeAssistant, *feed_ids: str, location: dict[str, float] = HOME
+    hass: HomeAssistant, feed_id: str, location: dict[str, float] = HOME
 ) -> Any:
     result = await _search(hass, location)
     return await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_GBFS_FEEDS: list(feed_ids)}
+        result["flow_id"], {CONF_FEED: feed_id}
     )
 
 
-def _discovery_flows(hass: HomeAssistant) -> list[str]:
-    return sorted(
-        flow["context"]["title_placeholders"]["name"]
-        for flow in hass.config_entries.flow.async_progress()
-        if flow["context"]["source"] == SOURCE_INTEGRATION_DISCOVERY
-    )
+def _shown_pick(result: Any) -> Any:
+    return get_schema_suggested_value(result["data_schema"].schema, CONF_FEED)
 
 
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_skip_picks_that_cannot_be_added(
+@pytest.mark.usefixtures("mock_catalog", "mock_setup_entry")
+async def test_feeds_pick_adds_system(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a pick that fails the check is named and not offered."""
+    """Test a picked system is read, then added, in the same flow."""
+    mock_feed(aioclient_mock, "v3")
+    result = await _pick(hass, "gbfs-example")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Example Bikes"
+    assert result["data"] == {CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL}
+    assert result["result"].unique_id == "example_bikes"
+    assert result["result"].source == SOURCE_USER
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.usefixtures("mock_catalog", "mock_setup_entry")
+async def test_feeds_pick_that_cannot_be_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a pick that can't be read says why, keeping the list to pick again."""
     mock_feed(aioclient_mock, "v3")
     aioclient_mock.get(BROKEN_URL, exc=ClientError())
-    result = await _pick(hass, "gbfs-example", "gbfs-broken")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovered_with_skips"
-    assert result["description_placeholders"] == {
-        "count": "1",
-        "skipped": "- Broken Bikes: Failed to connect",
-    }
-    assert _discovery_flows(hass) == ["Example Bikes"]
+    result = await _pick(hass, "gbfs-broken")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "feeds"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert _shown_pick(result) == "gbfs-broken"
+    assert _gbfs_options(result) == ALL_NEAR_HOME
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_FEED: "gbfs-example"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Example Bikes"
 
 
-async def test_feeds_skip_says_why_a_url_cannot_be_fetched(
+async def test_feeds_pick_says_why_a_url_cannot_be_fetched(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a pick whose URL no request can be made to is named with the reason."""
+    """Test a pick whose URL no request can be made to says why."""
     header = load_fixture("feeds_v2.csv", DOMAIN).splitlines()[0]
     aioclient_mock.get(
         CATALOG_URL,
@@ -420,57 +395,42 @@ async def test_feeds_skip_says_why_a_url_cannot_be_fetched(
         ),
     )
     result = await _pick(hass, "gbfs-bad")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "nothing_added"
-    assert result["description_placeholders"] == {
-        "skipped": "- Bad Bikes: The URL can't be fetched: the URL doesn't parse."
-    }
+    assert result["errors"] == {"base": "invalid_url"}
+    assert result["description_placeholders"] == {"problem": "the URL doesn't parse"}
 
 
 @pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_nothing_added(
+async def test_feeds_pick_that_needs_credentials(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test picks that all fail end the flow without offering anything."""
-    aioclient_mock.get(BROKEN_URL, exc=ClientError())
-    result = await _pick(hass, "gbfs-broken")
-    assert result["reason"] == "nothing_added"
-    assert result["description_placeholders"] == {
-        "skipped": "- Broken Bikes: Failed to connect"
-    }
-    assert _discovery_flows(hass) == []
+    """Test a picked system that refuses access says to add it by its URL."""
+    aioclient_mock.get(V3_URL, status=HTTPStatus.UNAUTHORIZED)
+    result = await _pick(hass, "gbfs-example")
+    assert result["errors"] == {"base": "catalog_authentication_required"}
 
 
 @pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_reasons_fall_back_to_english(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+async def test_feeds_pick_unexpected_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a reason missing from the system language is given in English."""
-    hass.config.language = "de"
-    aioclient_mock.get(BROKEN_URL, exc=ClientError())
-    result = await _pick(hass, "gbfs-broken")
-    assert result["description_placeholders"]["skipped"] == (
-        "- Broken Bikes: Failed to connect"
-    )
+    """Test an unexpected error reading a pick is reported and logged."""
+    mock_feed(aioclient_mock, "v3")
+    with patch(
+        "aiomobilitydatabase.feeds.GbfsFeedHandle.get_system_info",
+        side_effect=RuntimeError,
+    ):
+        result = await _pick(hass, "gbfs-example")
+    assert result["errors"] == {"base": "unknown"}
+    assert "Unexpected exception reading a GBFS system" in caplog.text
 
 
 @pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_names_are_escaped(
+async def test_feeds_pick_system_already_added(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a name is kept from reading as Markdown in the message."""
-    aioclient_mock.get(MARKDOWN_URL, exc=ClientError())
-    result = await _pick(hass, "gbfs-markdown", location=TOKYO)
-    assert result["description_placeholders"]["skipped"] == (
-        r"- Bike\_Share \*Tokyo\*: Failed to connect"
-    )
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_skip_system_already_added(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test a pick whose system is added under another URL is skipped."""
+    """Test a pick whose system is added under another URL isn't added again."""
     mock_feed(aioclient_mock, "v3")
     MockConfigEntry(
         domain=DOMAIN,
@@ -478,72 +438,21 @@ async def test_feeds_skip_system_already_added(
         data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: MIRROR_URL},
     ).add_to_hass(hass)
     result = await _pick(hass, "gbfs-example")
-    assert result["reason"] == "nothing_added"
-    assert result["description_placeholders"]["skipped"] == (
-        "- Example Bikes: This feed is already added."
-    )
-    assert _discovery_flows(hass) == []
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_pick_reloads_retrying_entry(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test picking a system whose entry is retrying setup reloads that entry."""
-    mock_feed(aioclient_mock, "v3")
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="example_bikes",
-        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: MIRROR_URL},
-    )
-    entry.add_to_hass(hass)
-    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
-    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
-        result = await _pick(hass, "gbfs-example")
-    assert result["reason"] == "nothing_added"
-    assert result["description_placeholders"]["skipped"] == (
-        "- Example Bikes: This feed is already added."
-    )
-    reload.assert_called_once_with(entry.entry_id)
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_skip_system_already_offered(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test a pick whose discovery is already pending is named, not counted."""
-    mock_feed(aioclient_mock, "v3")
-    mock_feed(aioclient_mock, "v3_dockless")
-    result = await _pick(hass, "gbfs-example")
-    assert result["reason"] == "discovered"
-
-    result = await _pick(hass, "gbfs-example", "gbfs-scooters")
-    assert result["reason"] == "discovered_with_skips"
-    assert result["description_placeholders"] == {
-        "count": "1",
-        "skipped": f"- Example Bikes: {ALREADY_IN_PROGRESS}",
-    }
-    assert _discovery_flows(hass) == ["Example Bikes", "Example Scooters"]
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 @pytest.mark.usefixtures("mock_catalog", "mock_setup_entry")
-async def test_feeds_ignored_pick_is_offered(
+async def test_feeds_ignored_pick_is_added(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a picked system the user ignored is offered; adding it ends the ignore."""
+    """Test picking a system the user ignored adds it, ending the ignore."""
     mock_feed(aioclient_mock, "v3")
     ignored = MockConfigEntry(
         domain=DOMAIN, source=SOURCE_IGNORE, unique_id="example_bikes"
     )
     ignored.add_to_hass(hass)
     result = await _pick(hass, "gbfs-example")
-    assert result["reason"] == "discovered"
-    assert result["description_placeholders"] == {"count": "1"}
-    assert hass.config_entries.async_get_entry(ignored.entry_id) is not None
-    [discovery] = hass.config_entries.flow.async_progress()
-    assert discovery["context"]["title_placeholders"] == {"name": "Example Bikes"}
-
-    result = await hass.config_entries.flow.async_configure(discovery["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert hass.config_entries.async_get_entry(ignored.entry_id) is None
     [entry] = hass.config_entries.async_entries(DOMAIN)
@@ -554,50 +463,18 @@ async def test_feeds_ignored_pick_is_offered(
 async def test_feeds_ignored_pick_that_fails_stays_ignored(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a picked system the user ignored stays ignored if it can't be added."""
+    """Test a picked system the user ignored stays ignored if it can't be read."""
     aioclient_mock.get(V3_URL, exc=ClientError())
     ignored = MockConfigEntry(
         domain=DOMAIN, source=SOURCE_IGNORE, unique_id="example_bikes"
     )
     ignored.add_to_hass(hass)
     result = await _pick(hass, "gbfs-example")
-    assert result["reason"] == "nothing_added"
+    assert result["errors"] == {"base": "cannot_connect"}
     assert hass.config_entries.async_get_entry(ignored.entry_id) is not None
-    assert _discovery_flows(hass) == []
 
 
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_same_system_twice(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test two catalog entries of one system offer it once, naming the second."""
-    mock_feed(aioclient_mock, "v3")
-    aioclient_mock.get(MIRROR_URL, text=load_fixture("gbfs/v3/gbfs.json", DOMAIN))
-    result = await _pick(hass, "gbfs-example", "gbfs-mirror")
-    assert result["reason"] == "discovered_with_skips"
-    assert result["description_placeholders"] == {
-        "count": "1",
-        "skipped": "- Example Bikes Mirror: Same system as Example Bikes",
-    }
-    assert _discovery_flows(hass) == ["Example Bikes"]
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_same_system_twice_first_fails(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test a system is offered from its second catalog entry if the first fails."""
-    mock_feed(aioclient_mock, "v3")
-    aioclient_mock.get(MIRROR_URL, exc=ClientError())
-    result = await _pick(hass, "gbfs-mirror", "gbfs-example")
-    assert result["reason"] == "discovered_with_skips"
-    assert result["description_placeholders"] == {
-        "count": "1",
-        "skipped": "- Example Bikes Mirror: Failed to connect",
-    }
-    assert _discovery_flows(hass) == ["Example Bikes"]
-
-
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_feeds_title_falls_back_to_the_catalog_name(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -611,29 +488,17 @@ async def test_feeds_title_falls_back_to_the_catalog_name(
     aioclient_mock.get(MIRROR_URL, text=load_fixture("gbfs/v3/gbfs.json", DOMAIN))
     serve_catalog(aioclient_mock)
     result = await _pick(hass, "gbfs-mirror")
-    assert result["reason"] == "discovered"
-    assert _discovery_flows(hass) == ["Example Bikes Mirror"]
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Example Bikes Mirror"
 
 
 @pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_check_unexpected_error(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test an unexpected error checking a pick skips it and is logged."""
-    mock_feed(aioclient_mock, "v3")
-    with patch(
-        "aiomobilitydatabase.feeds.GbfsFeedHandle.get_system_info",
-        side_effect=RuntimeError,
-    ):
-        result = await _pick(hass, "gbfs-example")
-    assert result["reason"] == "nothing_added"
-    assert result["description_placeholders"]["skipped"] == (
-        "- Example Bikes: Unexpected error"
-    )
-    assert "Unexpected exception reading a GBFS system" in caplog.text
-    assert _discovery_flows(hass) == []
+async def test_feeds_labels_fall_back_to_english(hass: HomeAssistant) -> None:
+    """Test a label missing from the system language is given in English."""
+    hass.config.language = "de"
+    result = await _search(hass)
+    assert _gbfs_options(result) == ALL_NEAR_HOME
+    assert _gtfs_options(result) == ALL_GTFS_NEAR_HOME
 
 
 @pytest.mark.parametrize(
@@ -712,15 +577,27 @@ async def test_search_lists_gtfs_feeds(hass: HomeAssistant) -> None:
     """Test transit feeds near home are listed, noting those of a large region."""
     result = await _search(hass)
     _assert_feeds(result)
-    assert _options(result, CONF_GTFS_FEEDS) == ALL_GTFS_NEAR_HOME
+    assert _gtfs_options(result) == ALL_GTFS_NEAR_HOME
 
 
 @pytest.mark.usefixtures("mock_catalog")
-async def test_search_shows_only_fields_with_feeds(hass: HomeAssistant) -> None:
-    """Test a kind of feed the search found none of has no field."""
+async def test_search_lists_each_kind_by_its_label(hass: HomeAssistant) -> None:
+    """Test one list holds both kinds, bike and scooter share first."""
+    result = await _search(hass)
+    assert _options(result) == [
+        *((value, GBFS_LABEL + label) for value, label in ALL_NEAR_HOME),
+        *((value, GTFS_LABEL + label) for value, label in ALL_GTFS_NEAR_HOME),
+    ]
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_search_lists_only_the_kinds_found(hass: HomeAssistant) -> None:
+    """Test a search finding only transit feeds lists only those."""
     result = await _search(hass, SOUTH_JERSEY)
     _assert_feeds(result)
-    assert list(result["data_schema"].schema) == [CONF_GTFS_FEEDS]
+    assert _options(result) == [
+        ("mdb-3", f"{GTFS_LABEL}Example Transit – Statewide Rail (large region)")
+    ]
 
 
 @pytest.mark.usefixtures("mock_catalog")
@@ -735,70 +612,29 @@ async def test_search_leaves_out_configured_gtfs_feeds(hass: HomeAssistant) -> N
         hass
     )
     result = await _search(hass)
-    assert _options(result, CONF_GTFS_FEEDS) == ALL_GTFS_NEAR_HOME[1:]
-
-
-async def _pick_gtfs(hass: HomeAssistant, *feed_ids: str) -> Any:
-    result = await _search(hass)
-    return await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_GTFS_FEEDS: list(feed_ids)}
-    )
+    assert _gtfs_options(result) == ALL_GTFS_NEAR_HOME[1:]
 
 
 @pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_gtfs_picks_start_discovery_flows(hass: HomeAssistant) -> None:
-    """Test each transit pick is offered under Discovered without a download.
+async def test_feeds_gtfs_pick_asks_for_the_api_key(hass: HomeAssistant) -> None:
+    """Test picking a feed whose realtime feed takes a key asks for it.
 
-    Confirming one whose realtime feed takes a key asks for it, linking
-    the producer's page.
+    The form links the producer's page; nothing is downloaded before.
     """
-    result = await _pick_gtfs(hass, "mdb-1", "mdb-3")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovered"
-    assert result["description_placeholders"] == {"count": "2"}
-    assert _discovery_flows(hass) == [
-        "Example Transit – Buses",
-        "Example Transit – Statewide Rail",
-    ]
-    [flow] = [
-        flow
-        for flow in hass.config_entries.flow.async_progress()
-        if flow["context"]["unique_id"] == "mdb-1"
-    ]
-    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    result = await _pick(hass, "mdb-1")
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "api_key"
-    assert result["description_placeholders"]["url"] == (
-        "https://transit.example.com/developers"
-    )
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_gbfs_and_gtfs_picks(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test bike share and transit picks are offered together."""
-    mock_feed(aioclient_mock, "v3")
-    result = await _search(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_GBFS_FEEDS: ["gbfs-example"], CONF_GTFS_FEEDS: ["mdb-3"]},
-    )
-    assert result["reason"] == "discovered"
-    assert result["description_placeholders"] == {"count": "2"}
-    assert _discovery_flows(hass) == [
-        "Example Bikes",
-        "Example Transit – Statewide Rail",
-    ]
-
-
-@pytest.mark.usefixtures("mock_catalog")
-async def test_feeds_skip_gtfs_feed_already_offered(hass: HomeAssistant) -> None:
-    """Test a transit feed already waiting under Discovered is named as skipped."""
-    await _pick_gtfs(hass, "mdb-3")
-    result = await _pick_gtfs(hass, "mdb-3")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "nothing_added"
     assert result["description_placeholders"] == {
-        "skipped": "- Example Transit – Statewide Rail (large region): "
-        + ALREADY_IN_PROGRESS
+        "name": "Example Transit – Buses",
+        "url": "https://transit.example.com/developers",
     }
+
+
+@pytest.mark.usefixtures("mock_catalog")
+async def test_feeds_gtfs_pick_already_in_progress(hass: HomeAssistant) -> None:
+    """Test a transit feed another flow is adding isn't added twice."""
+    result = await _pick(hass, "mdb-1")
+    assert result["step_id"] == "api_key"
+    result = await _pick(hass, "mdb-1")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"

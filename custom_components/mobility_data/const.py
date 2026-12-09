@@ -5,10 +5,8 @@ from enum import StrEnum
 DOMAIN = "mobility_data"
 
 CONF_FEED_TYPE = "feed_type"
-CONF_GBFS_FEEDS = "gbfs_feeds"
-CONF_GTFS_FEEDS = "gtfs_feeds"
-# Discovery data: the title of the feed the feeds step picked.
-CONF_TITLE = "title"
+# The feed picked from the search.
+CONF_FEED = "feed"
 
 
 class FeedType(StrEnum):

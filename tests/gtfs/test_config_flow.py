@@ -40,9 +40,7 @@ from homeassistant.data_entry_flow import (
 from custom_components.mobility_data.client import cache_dir
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gtfs.const import (
-    CONF_API_KEY_URL,
     CONF_FEED_ID,
-    CONF_NEEDS_API_KEY,
     CONF_SERVICE_ALERTS_URL,
     CONF_STATIC_FEED_ID,
     CONF_STATIC_URL,
@@ -54,28 +52,26 @@ from tests import CATALOG_URL, serve_catalog
 from . import (
     ALERTS_URL,
     LATEST_URL,
+    PICK,
     STATIC_URL,
     StreamedResponse,
     alerts_message,
     gtfs_zip,
+    search_catalog,
     serve_schedule,
-    start_discovery,
 )
 
 TRIP_UPDATES_URL = "https://transit.example.com/trip_updates.pb"
 
 
 @pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
-async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
-    """Test a picked feed is confirmed, then its schedule built, then added.
+async def test_pick_builds_the_schedule(hass: HomeAssistant) -> None:
+    """Test a picked feed's schedule is built, then the feed added.
 
     The build shows each phase and how far it got; the schedule's index is
     left in the cache directory for setup.
     """
-    result = await start_discovery(hass)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "discovery_confirm"
-    assert result["description_placeholders"] == {"name": "Example Transit – Buses"}
+    result = await search_catalog(hass)
     flow_id = result["flow_id"]
 
     fractions = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE)
@@ -93,7 +89,7 @@ async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
             hass.async_create_task(async_read_flow())
 
     hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESSED, async_flow_changed)
-    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    result = await hass.config_entries.flow.async_configure(flow_id, PICK)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     assert result["step_id"] == "build"
     assert result["progress_action"] == "download"
@@ -113,10 +109,10 @@ async def test_discovery_builds_the_schedule(hass: HomeAssistant) -> None:
     assert (cache_dir(hass) / "mdb-1").is_dir()
 
 
-async def _confirm_and_build(hass: HomeAssistant) -> ConfigFlowResult:
-    """Confirm the discovered feed and read the flow once its build ended."""
-    result = await start_discovery(hass)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+async def _pick_and_build(hass: HomeAssistant) -> ConfigFlowResult:
+    """Pick the feed and read the flow once its build ended."""
+    result = await search_catalog(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], PICK)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     return await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -131,7 +127,7 @@ async def test_setup_reopens_the_built_schedule(
     The dataset's ETag is the same, so the schedule is downloaded once
     across the flow and the setup.
     """
-    result = await _confirm_and_build(hass)
+    result = await _pick_and_build(hass)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     entry = result["result"]
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -154,14 +150,14 @@ async def test_setup_reopens_the_built_schedule(
     assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
 
 
-async def test_discovery_build_failed(
+async def test_pick_build_failed(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a schedule that can't be downloaded aborts, saying why."""
     serve_catalog(aioclient_mock)
     aioclient_mock.head(LATEST_URL, status=HTTPStatus.NOT_FOUND)
     aioclient_mock.get(LATEST_URL, status=HTTPStatus.NOT_FOUND)
-    result = await _confirm_and_build(hass)
+    result = await _pick_and_build(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
     assert "404" in result["description_placeholders"]["error"]
@@ -169,13 +165,13 @@ async def test_discovery_build_failed(
 
 
 @pytest.mark.usefixtures("mock_catalog_feed")
-async def test_discovery_build_disk_error(hass: HomeAssistant) -> None:
+async def test_pick_build_disk_error(hass: HomeAssistant) -> None:
     """Test a schedule that can't be written aborts, saying why."""
     # A file where the cache directory goes: the index can't be written.
     cache = cache_dir(hass)
     await hass.async_add_executor_job(cache.parent.mkdir)
     await hass.async_add_executor_job(cache.write_bytes, b"")
-    result = await _confirm_and_build(hass)
+    result = await _pick_and_build(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "build_failed"
 
@@ -183,9 +179,9 @@ async def test_discovery_build_disk_error(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("mock_catalog_feed")
 async def test_flow_removed_after_the_build(hass: HomeAssistant) -> None:
     """Test a built schedule is closed when its flow goes without adding it."""
-    result = await start_discovery(hass)
+    result = await search_catalog(hass)
     flow_id = result["flow_id"]
-    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    result = await hass.config_entries.flow.async_configure(flow_id, PICK)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     with warnings.catch_warnings(record=True) as caught:
@@ -216,9 +212,9 @@ async def test_flow_removed_during_the_build(
 
     aioclient_mock.head(LATEST_URL)
     aioclient_mock.get(LATEST_URL, side_effect=respond)
-    result = await start_discovery(hass)
+    result = await search_catalog(hass)
     flow_id = result["flow_id"]
-    await hass.config_entries.flow.async_configure(flow_id, {})
+    await hass.config_entries.flow.async_configure(flow_id, PICK)
     await downloading.wait()
     hass.config_entries.flow.async_abort(flow_id)
     await hass.async_block_till_done()
@@ -246,10 +242,10 @@ async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
         finally:
             finished.set()
 
-    result = await start_discovery(hass)
+    result = await search_catalog(hass)
     flow_id = result["flow_id"]
     with patch.object(StaticIndex, "build", held_build):
-        await hass.config_entries.flow.async_configure(flow_id, {})
+        await hass.config_entries.flow.async_configure(flow_id, PICK)
         try:
             assert await hass.async_add_executor_job(indexing.wait, 10)
             hass.config_entries.flow.async_abort(flow_id)
@@ -265,7 +261,7 @@ async def test_flow_removed_while_indexing(hass: HomeAssistant) -> None:
     assert not await hass.async_add_executor_job(lambda: list(feed_dir.glob("*.db")))
 
 
-async def test_discovery_build_unexpected_error(hass: HomeAssistant) -> None:
+async def test_pick_build_unexpected_error(hass: HomeAssistant) -> None:
     """Test an unexpected error building the schedule aborts."""
 
     async def fail(*_: Any) -> None:
@@ -273,35 +269,36 @@ async def test_discovery_build_unexpected_error(hass: HomeAssistant) -> None:
         raise RuntimeError
 
     with patch("custom_components.mobility_data.config_flow.async_open_feed", fail):
-        result = await _confirm_and_build(hass)
+        result = await _pick_and_build(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown"
 
 
-async def test_discovery_already_configured(
+async def test_pick_already_configured(
     hass: HomeAssistant, catalog_entry: MockConfigEntry
 ) -> None:
-    """Test a feed already added isn't offered again."""
+    """Test a feed added while the picker was open isn't added again."""
+    result = await search_catalog(hass)
     catalog_entry.add_to_hass(hass)
-    result = await start_discovery(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], PICK)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
 
 @pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
-async def test_discovery_ignored_feed_is_offered(hass: HomeAssistant) -> None:
-    """Test a feed the user ignored is offered when picked, and replaces the ignore."""
+async def test_pick_ignored_feed_is_offered(hass: HomeAssistant) -> None:
+    """Test a feed the user ignored is added when picked, replacing the ignore."""
     MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, unique_id="mdb-1").add_to_hass(
         hass
     )
-    result = await _confirm_and_build(hass)
+    result = await _pick_and_build(hass)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     [entry] = hass.config_entries.async_entries(DOMAIN)
     assert entry.source != SOURCE_IGNORE
 
 
 @pytest.mark.usefixtures("mock_catalog_feed", "mock_setup_entry")
-async def test_discovery_asks_for_the_api_key(
+async def test_pick_asks_for_the_api_key(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a feed whose realtime feeds take a key asks for it before the build.
@@ -310,14 +307,12 @@ async def test_discovery_asks_for_the_api_key(
     and the build checks the producer takes the key.
     """
     aioclient_mock.get(f"{ALERTS_URL}?key=secret", content=alerts_message("Detour"))
-    result = await start_discovery(
+    result = await search_catalog(
         hass,
-        **{
-            CONF_NEEDS_API_KEY: True,
-            CONF_API_KEY_URL: "https://transit.example.com/developers",
-        },
+        needs_api_key=True,
+        api_key_url="https://transit.example.com/developers",
     )
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], PICK)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "api_key"
     assert result["description_placeholders"] == {
@@ -340,8 +335,8 @@ async def test_discovery_asks_for_the_api_key(
 
 async def test_api_key_page_falls_back_to_the_catalog(hass: HomeAssistant) -> None:
     """Test the form links the feed's catalog page when the producer names none."""
-    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await search_catalog(hass, needs_api_key=True)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], PICK)
     assert result["description_placeholders"]["url"] == (
         "https://mobilitydatabase.org/feeds/gtfs/mdb-1"
     )
@@ -365,9 +360,9 @@ async def test_refused_api_key_is_asked_again(
         return AiohttpClientMockResponse(method, url, response=alerts_message("Detour"))
 
     aioclient_mock.get(ALERTS_URL, side_effect=respond)
-    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
+    result = await search_catalog(hass, needs_api_key=True)
     flow_id = result["flow_id"]
-    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    result = await hass.config_entries.flow.async_configure(flow_id, PICK)
     # Read the flow again when it says it changed, as the frontend does.
     reads: list[ConfigFlowResult] = []
 
@@ -428,8 +423,8 @@ async def test_refused_api_key_without_stops_is_asked_again(
     serve_catalog(aioclient_mock)
     serve_schedule(aioclient_mock, LATEST_URL, gtfs_zip(ZONE_ONLY))
     aioclient_mock.get(f"{ALERTS_URL}?key=wrong", status=HTTPStatus.UNAUTHORIZED)
-    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await search_catalog(hass, needs_api_key=True)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], PICK)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: "wrong"}
     )
@@ -443,8 +438,8 @@ async def test_refused_api_key_without_stops_is_asked_again(
 @pytest.mark.parametrize("api_key", ["   ", "sécret", "sec\tret"])
 async def test_invalid_api_key(hass: HomeAssistant, api_key: str) -> None:
     """Test a key that is empty or not printable ASCII is refused."""
-    result = await start_discovery(hass, **{CONF_NEEDS_API_KEY: True})
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await search_catalog(hass, needs_api_key=True)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], PICK)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: api_key}
     )
@@ -698,7 +693,7 @@ async def test_gtfs_urls_build_failed(
 
 
 @pytest.mark.parametrize("refused", [LATEST_URL, CATALOG_URL])
-async def test_discovery_refused_download_is_a_failed_build(
+async def test_pick_refused_download_is_a_failed_build(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, refused: str
 ) -> None:
     """Test a refused schedule or export, which no key of the user's reaches, aborts.
@@ -709,7 +704,7 @@ async def test_discovery_refused_download_is_a_failed_build(
         serve_catalog(aioclient_mock)
     aioclient_mock.head(refused, status=HTTPStatus.FORBIDDEN)
     aioclient_mock.get(refused, status=HTTPStatus.FORBIDDEN)
-    result = await _confirm_and_build(hass)
+    result = await _pick_and_build(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "download_refused"
     assert result["description_placeholders"] == {

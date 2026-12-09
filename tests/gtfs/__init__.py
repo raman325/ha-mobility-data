@@ -22,7 +22,7 @@ from yarl import URL
 
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import (
-    SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
     ConfigEntry,
     ConfigFlowResult,
     ConfigSubentry,
@@ -30,6 +30,9 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     CONF_ENTITY_ID,
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
     CONF_NAME,
     CONF_RADIUS,
     EntityStateAttribute,
@@ -38,20 +41,18 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 
 from custom_components.mobility_data import PLATFORMS
+from custom_components.mobility_data.catalog import GtfsCandidate
 from custom_components.mobility_data.const import (
+    CONF_FEED,
     CONF_FEED_TYPE,
-    CONF_TITLE,
     DOMAIN,
     FeedType,
 )
 from custom_components.mobility_data.gtfs.const import (
-    CONF_API_KEY_URL,
     CONF_DESTINATION_NAME,
     CONF_DESTINATION_STOP_IDS,
-    CONF_FEED_ID,
     CONF_HEADSIGNS,
     CONF_MAX_STATIONS,
-    CONF_NEEDS_API_KEY,
     CONF_ORIGIN_NAME,
     CONF_ORIGIN_STOP_IDS,
     CONF_ROUTE_IDS,
@@ -261,20 +262,42 @@ def serve_schedule(
     aioclient_mock.get(url, side_effect=respond)
 
 
-async def start_discovery(hass: HomeAssistant, **data: Any) -> ConfigFlowResult:
-    """Start the discovery flow the feeds step starts for mdb-1."""
-    return await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_INTEGRATION_DISCOVERY},
-        data={
-            CONF_FEED_TYPE: FeedType.GTFS,
-            CONF_FEED_ID: "mdb-1",
-            CONF_TITLE: "Example Transit – Buses",
-            CONF_NEEDS_API_KEY: False,
-            CONF_API_KEY_URL: None,
-            **data,
-        },
+# The feed picker's answer picking mdb-1.
+PICK = {CONF_FEED: "mdb-1"}
+
+
+async def search_catalog(hass: HomeAssistant, **candidate: Any) -> ConfigFlowResult:
+    """Search the catalog, finding mdb-1 alone, and return the feed picker.
+
+    The candidate's fields, which the catalog tests check, can be given.
+    """
+    found = GtfsCandidate(
+        **{
+            "feed_id": "mdb-1",
+            "name": "Example Transit – Buses",
+            "large_region": False,
+            "needs_api_key": False,
+            "api_key_url": None,
+            **candidate,
+        }
     )
+    flow = "custom_components.mobility_data.config_flow"
+    with (
+        patch(f"{flow}.async_find_gbfs_feeds", return_value=[]),
+        patch(f"{flow}.async_find_gtfs_feeds", return_value=[found]),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "search"}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}},
+        )
+    assert result["step_id"] == "feeds"
+    return result
 
 
 def set_zone(

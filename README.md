@@ -24,11 +24,9 @@ Go to **Settings > Devices & services > Add integration > MobilityData (GTFS &
 GBFS)** and choose one of:
 
 - **Find feeds near a location.** Draw a circle on the map. Bike and
-  scooter share systems, and transit feeds under **Transit schedules
-  (GTFS)**, whose coverage in the
+  scooter share systems, then transit feeds, whose coverage in the
   [Mobility Database](https://mobilitydatabase.org) catalog reaches into the
-  circle are listed, nearest first. Each one you pick is offered under
-  **Discovered** on the integrations page, where you add it.
+  circle are listed, nearest first. Pick one to add it.
 - **Enter a bike or scooter share's GBFS URL**: the system's auto-discovery
   URL, usually ending in `gbfs.json`.
 - **Enter a transit feed's GTFS URLs**: the schedule (a zip file) and,
@@ -54,7 +52,7 @@ More: [details](docs/details.md#add-a-feed).
 
 ### Stations
 
-**Add station**, on the system's page, follows one docking station.
+**Add bike & scooter station**, on the system's page, follows one docking station.
 
 - Pick the station; those closest to your home are listed first.
 
@@ -68,8 +66,8 @@ More: [details](docs/details.md#stations).
 
 ### Areas
 
-If the system publishes vehicles, **Add area** counts the free-floating
-vehicles inside a circle. Choose one of:
+If the system publishes vehicles, **Add bike & scooter area** counts the
+free-floating vehicles inside a circle. Choose one of:
 
 - A zone: the area follows the zone's position and size.
 - A person or device tracker, and a radius: the area moves with it.
@@ -93,7 +91,7 @@ More: [details](docs/details.md#areas).
 
 ### Stops
 
-**Add stop**, on a transit feed's page, shows the next departures from a
+**Add transit stop**, on a transit feed's page, shows the next departures from a
 station.
 
 - Find the station in a zone or in a circle on the map, then pick it. A
@@ -118,7 +116,7 @@ More: [details](docs/details.md#stops).
 
 ### Trips
 
-**Add trip** shows the next departures from one station to another.
+**Add transit trip** shows the next departures from one station to another.
 
 - Find and pick the origin station, then the destination station, each in
   a zone or on the map. Each end gets every platform of its station.

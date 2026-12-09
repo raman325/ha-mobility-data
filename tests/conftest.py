@@ -12,7 +12,6 @@ import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import (
-    DISCOVERY_SOURCES,
     ConfigEntriesFlowManager,
     ConfigSubentryFlowManager,
 )
@@ -57,7 +56,6 @@ class FlowTranslationChecker:
             TRANSLATIONS_PATH.read_text(encoding="utf-8")
         )
         self.errors: list[str] = []
-        self._seen_flows: set[str] = set()
 
     def _check_placeholders(
         self,
@@ -153,8 +151,6 @@ class FlowTranslationChecker:
         if domain != DOMAIN:
             return
 
-        seen_before = flow.flow_id in self._seen_flows
-        self._seen_flows.add(flow.flow_id)
         placeholders = result.get("description_placeholders")
 
         if result["type"] is FlowResultType.FORM:
@@ -188,9 +184,6 @@ class FlowTranslationChecker:
             translation_domain = result.get("translation_domain")
             if translation_domain is not None and translation_domain != DOMAIN:
                 await self._check_shared_abort(flow, prefix, reason, translation_domain)
-                return
-            # A discovery flow that aborts right away is never seen by users
-            if not seen_before and flow.context.get("source") in DISCOVERY_SOURCES:
                 return
             self._check(f"{prefix}.abort.{reason}", placeholders)
 
