@@ -4,10 +4,12 @@ from types import MappingProxyType
 from typing import Any
 
 from aiomobilitydatabase import Circle
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
+from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
@@ -30,6 +32,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+)
 
 from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
@@ -44,6 +51,7 @@ from custom_components.mobility_data.zones import (
     radius_is_valid,
     subentry_circle,
     tracker_unique_id,
+    without_trackers,
 )
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
@@ -459,6 +467,73 @@ async def test_placed_circle_continues_to_the_handlers_next_step(
             "40.71000,-74.01000,1000",
         ),
     ]
+
+
+_PERSON = probatio.Required(CONF_ENTITY_ID)
+_RADIUS = probatio.Required(CONF_RADIUS)
+# A tracker step following only people.
+_PERSON_SCHEMA = probatio.Schema(
+    {
+        _PERSON: EntitySelector(EntitySelectorConfig(domain=PERSON_DOMAIN)),
+        _RADIUS: NumberSelector(),
+    },
+    required=True,
+    extra=probatio.ALLOW_EXTRA,
+)
+
+
+def test_without_trackers_keeps_the_rest_of_the_schema() -> None:
+    """Test leaving trackers out of a picker changes nothing else.
+
+    Not the picker's other settings, nor the fields, their markers and
+    order, nor the schema's own settings.
+    """
+    schema = without_trackers(_PERSON_SCHEMA, ["person.bot"])
+    assert schema.required is True
+    assert schema.extra == probatio.ALLOW_EXTRA
+    person, radius = schema.schema
+    assert person is _PERSON
+    assert radius is _RADIUS
+    assert schema.schema[person].config["domain"] == [PERSON_DOMAIN]
+    assert schema.schema[person].config["exclude_entities"] == ["person.bot"]
+    assert schema.schema[radius] is _PERSON_SCHEMA.schema[_RADIUS]
+    assert "exclude_entities" not in _PERSON_SCHEMA.schema[_PERSON].config
+
+
+class _PersonFlow(_BoardFlow):
+    """Follows only people, and never the bot."""
+
+    tracker_schema = _PERSON_SCHEMA
+
+    def _excluded_trackers(self) -> list[str]:
+        """Leave out the bot."""
+        return ["person.bot"]
+
+
+async def test_excluded_trackers_keep_the_handlers_picker(
+    hass: HomeAssistant,
+) -> None:
+    """Test the tracker step leaves out the handler's excluded trackers.
+
+    Its picker stays as narrow as the handler made it. A left-out tracker
+    sent anyway is refused.
+    """
+    hass.states.async_set("person.bot", "not_home", {})
+    flow = _PersonFlow()
+    flow.hass = hass
+    flow.handler = (_entry(hass).entry_id, "board")
+    flow.flow_id = "board_flow"
+    flow.context = {"source": SOURCE_USER}
+    result = await flow.async_step_tracker()
+    config = result["data_schema"].schema[CONF_ENTITY_ID].config
+    assert config["domain"] == [PERSON_DOMAIN]
+    assert config["exclude_entities"] == ["person.bot"]
+
+    result = await flow.async_step_tracker(
+        {CONF_ENTITY_ID: "person.bot", CONF_RADIUS: 300}
+    )
+    assert result["errors"] == {CONF_ENTITY_ID: "excluded_tracker"}
+    assert flow.placed == []
 
 
 async def test_move_starts_from_the_circle_alone(hass: HomeAssistant) -> None:

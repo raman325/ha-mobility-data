@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from aiomobilitydatabase.feeds import (
     GbfsFeedHandle,
@@ -13,7 +13,7 @@ from aiomobilitydatabase.feeds import (
     MobilityFeedsError,
 )
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -21,9 +21,22 @@ from custom_components.mobility_data.client import failure_text
 
 from .const import SUBENTRY_TYPE_AREA, UPDATE_INTERVAL
 
+if TYPE_CHECKING:
+    from .area import AreaVehicles
+
 _LOGGER = logging.getLogger(__name__)
 
 type GbfsConfigEntry = ConfigEntry[GbfsCoordinator]
+
+
+def entry_is_running(entry: ConfigEntry) -> bool:
+    """Return whether a system is set up or setting up, not unloading or unloaded.
+
+    Unloading removes the platforms' entities before it stops the entry's
+    listeners, and a failed unload never stops them: listeners check this
+    before they act.
+    """
+    return entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,6 +73,8 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
         self.feed = feed
         self.system = system
         self._vehicles_unavailable = False
+        # Each area subentry's ranking, by subentry ID (see AreaVehicles).
+        self.areas: dict[str, AreaVehicles] = {}
 
     @override
     async def _async_update_data(self) -> GbfsData:

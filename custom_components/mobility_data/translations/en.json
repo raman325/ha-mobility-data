@@ -135,6 +135,7 @@
       "entry_type": "Bike & scooter area",
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
+        "excluded_tracker": "An area can't follow a closest-vehicle tracker: it could end up placed by its own vehicles and stay unavailable.",
         "invalid_radius": "The radius must be greater than 0.",
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
@@ -149,7 +150,7 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors are unavailable.",
+            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
             "radius": "Free-floating vehicles within this distance of it are counted."
           }
         },
@@ -196,7 +197,7 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors are unavailable.",
+            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
             "radius": "Free-floating vehicles within this distance of it are counted."
           }
         },
@@ -515,8 +516,104 @@
       }
     },
     "device_tracker": {
+      "closest_vehicle": {
+        "name": "Closest vehicle",
+        "state_attributes": {
+          "current_fuel_percent": {
+            "name": "Current fuel"
+          },
+          "current_range": {
+            "name": "Current range"
+          },
+          "distance": {
+            "name": "Distance"
+          },
+          "rental_uris": {
+            "name": "Rental links"
+          },
+          "vehicle_group": {
+            "name": "Vehicle group",
+            "state": {
+              "cargo_bike": "Cargo bike",
+              "car": "Car",
+              "classic_bike": "Classic bike",
+              "e_bike": "E-bike",
+              "moped": "Moped",
+              "other_vehicle": "Other vehicle",
+              "scooter": "Scooter"
+            }
+          },
+          "vehicle_type": {
+            "name": "Vehicle type"
+          }
+        }
+      },
       "next_vehicle": {
         "name": "Next vehicle"
+      },
+      "second_closest_vehicle": {
+        "name": "2nd closest vehicle",
+        "state_attributes": {
+          "current_fuel_percent": {
+            "name": "Current fuel"
+          },
+          "current_range": {
+            "name": "Current range"
+          },
+          "distance": {
+            "name": "Distance"
+          },
+          "rental_uris": {
+            "name": "Rental links"
+          },
+          "vehicle_group": {
+            "name": "Vehicle group",
+            "state": {
+              "cargo_bike": "Cargo bike",
+              "car": "Car",
+              "classic_bike": "Classic bike",
+              "e_bike": "E-bike",
+              "moped": "Moped",
+              "other_vehicle": "Other vehicle",
+              "scooter": "Scooter"
+            }
+          },
+          "vehicle_type": {
+            "name": "Vehicle type"
+          }
+        }
+      },
+      "third_closest_vehicle": {
+        "name": "3rd closest vehicle",
+        "state_attributes": {
+          "current_fuel_percent": {
+            "name": "Current fuel"
+          },
+          "current_range": {
+            "name": "Current range"
+          },
+          "distance": {
+            "name": "Distance"
+          },
+          "rental_uris": {
+            "name": "Rental links"
+          },
+          "vehicle_group": {
+            "name": "Vehicle group",
+            "state": {
+              "cargo_bike": "Cargo bike",
+              "car": "Car",
+              "classic_bike": "Classic bike",
+              "e_bike": "E-bike",
+              "moped": "Moped",
+              "other_vehicle": "Other vehicle",
+              "scooter": "Scooter"
+            }
+          },
+          "vehicle_type": {
+            "name": "Vehicle type"
+          }
+        }
       }
     },
     "geo_location": {

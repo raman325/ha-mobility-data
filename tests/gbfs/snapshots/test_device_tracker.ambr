@@ -1,0 +1,190 @@
+# serializer version: 1
+# name: test_trackers[device_tracker.near_home_2nd_closest_vehicle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='area' title='Near home'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'example_scooters_area_area_1')]>,
+    'disabled_by': None,
+    'domain': 'device_tracker',
+    'entity_category': None,
+    'entity_id': 'device_tracker.near_home_2nd_closest_vehicle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '2nd closest vehicle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': '2nd closest vehicle',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'second_closest_vehicle',
+    'unique_id': 'example_scooters_area_area_1_closest_vehicle_2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_trackers[device_tracker.near_home_2nd_closest_vehicle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'current_range': 9000.0,
+      'distance': 333.6,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Near home 2nd closest vehicle',
+      <TrackerEntityStateAttribute.GPS_ACCURACY: 'gps_accuracy'>: 0,
+      <DeviceTrackerEntityStateAttribute.IN_ZONES: 'in_zones'>: list([
+      ]),
+      <EntityStateAttribute.LATITUDE: 'latitude'>: 40.703,
+      <EntityStateAttribute.LONGITUDE: 'longitude'>: -74.0,
+      <DeviceTrackerEntityStateAttribute.SOURCE_TYPE: 'source_type'>: <SourceType.GPS: 'gps'>,
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+      'vehicle_group': 'scooter',
+      'vehicle_type': 'Scooter',
+    }),
+    'context': <ANY>,
+    'entity_id': 'device_tracker.near_home_2nd_closest_vehicle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'not_home',
+  })
+# ---
+# name: test_trackers[device_tracker.near_home_3rd_closest_vehicle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='area' title='Near home'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'example_scooters_area_area_1')]>,
+    'disabled_by': None,
+    'domain': 'device_tracker',
+    'entity_category': None,
+    'entity_id': 'device_tracker.near_home_3rd_closest_vehicle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '3rd closest vehicle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': '3rd closest vehicle',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'third_closest_vehicle',
+    'unique_id': 'example_scooters_area_area_1_closest_vehicle_3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_trackers[device_tracker.near_home_3rd_closest_vehicle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'current_range': 30000.0,
+      'distance': 337.2,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Near home 3rd closest vehicle',
+      <TrackerEntityStateAttribute.GPS_ACCURACY: 'gps_accuracy'>: 0,
+      <DeviceTrackerEntityStateAttribute.IN_ZONES: 'in_zones'>: list([
+      ]),
+      <EntityStateAttribute.LATITUDE: 'latitude'>: 40.7,
+      <EntityStateAttribute.LONGITUDE: 'longitude'>: -74.004,
+      <DeviceTrackerEntityStateAttribute.SOURCE_TYPE: 'source_type'>: <SourceType.GPS: 'gps'>,
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+      'vehicle_group': 'e_bike',
+      'vehicle_type': 'E-bike',
+    }),
+    'context': <ANY>,
+    'entity_id': 'device_tracker.near_home_3rd_closest_vehicle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'not_home',
+  })
+# ---
+# name: test_trackers[device_tracker.near_home_closest_vehicle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='area' title='Near home'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('mobility_data', 'example_scooters_area_area_1')]>,
+    'disabled_by': None,
+    'domain': 'device_tracker',
+    'entity_category': None,
+    'entity_id': 'device_tracker.near_home_closest_vehicle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Closest vehicle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Closest vehicle',
+    'platform': 'mobility_data',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'closest_vehicle',
+    'unique_id': 'example_scooters_area_area_1_closest_vehicle_1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_trackers[device_tracker.near_home_closest_vehicle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'current_range': 12000.0,
+      'distance': 111.2,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Near home Closest vehicle',
+      <TrackerEntityStateAttribute.GPS_ACCURACY: 'gps_accuracy'>: 0,
+      <DeviceTrackerEntityStateAttribute.IN_ZONES: 'in_zones'>: list([
+      ]),
+      <EntityStateAttribute.LATITUDE: 'latitude'>: 40.701,
+      <EntityStateAttribute.LONGITUDE: 'longitude'>: -74.0,
+      <DeviceTrackerEntityStateAttribute.SOURCE_TYPE: 'source_type'>: <SourceType.GPS: 'gps'>,
+      <DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: 'tracking_type'>: <TrackingType.POSITION: 'position'>,
+      'vehicle_group': 'scooter',
+      'vehicle_type': 'Scooter',
+    }),
+    'context': <ANY>,
+    'entity_id': 'device_tracker.near_home_closest_vehicle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'not_home',
+  })
+# ---

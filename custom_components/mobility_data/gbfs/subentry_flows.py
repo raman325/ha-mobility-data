@@ -6,6 +6,7 @@ from typing import Any
 from aiomobilitydatabase.feeds import GbfsStation
 import probatio
 
+from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntryState,
@@ -13,7 +14,8 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.const import UnitOfLength
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
     SelectOptionDict,
@@ -23,6 +25,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.location import distance
 
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.zones import (
     CircleKind,
     CircleSubentryFlow,
@@ -30,6 +33,7 @@ from custom_components.mobility_data.zones import (
 )
 
 from .const import (
+    CLOSEST_VEHICLE_KEYS,
     CONF_SHOW_ON_MAP,
     CONF_STATION_ID,
     DEFAULT_AREA_RADIUS,
@@ -70,6 +74,18 @@ def _station_options(
         )
         for meters, station in located
     ]
+
+
+@callback
+def _closest_vehicle_trackers(hass: HomeAssistant) -> list[str]:
+    """Return the closest-vehicle trackers of every area, disabled ones too."""
+    return sorted(
+        entity.entity_id
+        for entity in er.async_get(hass).entities.values()
+        if entity.platform == DOMAIN
+        and entity.domain == DEVICE_TRACKER_DOMAIN
+        and entity.translation_key in CLOSEST_VEHICLE_KEYS
+    )
 
 
 class StationSubentryFlowHandler(ConfigSubentryFlow):
@@ -148,6 +164,14 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
         return self.async_show_menu(
             step_id="user", menu_options=["zone", "tracker", "location"]
         )
+
+    def _excluded_trackers(self) -> list[str]:
+        """Return the areas' closest-vehicle trackers, which an area can't follow.
+
+        An area following one can end up placed by its own vehicles, or by
+        another area's that it places in turn, and stay unavailable.
+        """
+        return _closest_vehicle_trackers(self.hass)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None

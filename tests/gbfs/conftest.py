@@ -1,5 +1,8 @@
 """Fixtures for the GBFS tests."""
 
+from collections.abc import Iterator
+from unittest.mock import patch
+
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -68,6 +71,16 @@ def mock_dockless_feed(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMock
     """Serve the dockless fixture system."""
     mock_feed(aioclient_mock, "v3_dockless")
     return aioclient_mock
+
+
+@pytest.fixture
+def gbfs_without_entities() -> Iterator[None]:
+    """Set up and unload GBFS systems without their entity platforms.
+
+    So a test's own listeners are an area's only ones.
+    """
+    with patch.dict("custom_components.mobility_data.PLATFORMS", {FeedType.GBFS: []}):
+        yield
 
 
 @pytest.fixture

@@ -13,7 +13,7 @@ from homeassistant.components.geo_location import (
     GeolocationEntityStateAttribute,
     GeolocationEvent,
 )
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import (
     DEVICE_DEFAULT_NAME,
     MAX_LENGTH_STATE_ENTITY_ID,
@@ -43,20 +43,25 @@ from custom_components.mobility_data.zones import async_track_circles, subentry_
 
 from .area import vehicles_in_any
 from .const import CONF_SHOW_ON_MAP, SUBENTRY_TYPE_AREA
-from .coordinator import GbfsConfigEntry
-from .sensor import vehicle_group
+from .coordinator import GbfsConfigEntry, entry_is_running
+from .sensor import VEHICLE_GROUP_KEYS, vehicle_group
 
-# Each sensor group's event name (a translation key) and icon: the icon its
-# sensors have in icons.json. Events aren't in the entity registry, through
-# which icons.json icons reach the frontend, so they set theirs here.
+# Each sensor group's icon: the one its sensors have in icons.json. Events
+# aren't in the entity registry, through which icons.json icons reach the
+# frontend, so they set theirs here.
+_GROUP_ICONS = {
+    "classic_bikes": "mdi:bicycle",
+    "e_bikes": "mdi:bicycle-electric",
+    "cargo_bikes": "mdi:bicycle-cargo",
+    "scooters": "mdi:scooter-electric",
+    "mopeds": "mdi:moped-electric",
+    "cars": "mdi:car",
+    "other_vehicles": "mdi:dots-horizontal-circle-outline",
+}
+# Each sensor group's event name (a translation key: the group's singular
+# key) and icon.
 GROUP_EVENTS: dict[str, tuple[str, str]] = {
-    "classic_bikes": ("classic_bike", "mdi:bicycle"),
-    "e_bikes": ("e_bike", "mdi:bicycle-electric"),
-    "cargo_bikes": ("cargo_bike", "mdi:bicycle-cargo"),
-    "scooters": ("scooter", "mdi:scooter-electric"),
-    "mopeds": ("moped", "mdi:moped-electric"),
-    "cars": ("car", "mdi:car"),
-    "other_vehicles": ("other_vehicle", "mdi:dots-horizontal-circle-outline"),
+    group: (VEHICLE_GROUP_KEYS[group], icon) for group, icon in _GROUP_ICONS.items()
 }
 # The event name and icon of a vehicle without a known, grouped type.
 VEHICLE_EVENT = ("vehicle", "mdi:map-marker")
@@ -166,7 +171,7 @@ class GbfsVehicleEvent(GeolocationEvent):
         """
         await super().async_added_to_hass()
         self.added = True
-        if self.gone or not _is_running(self._config_entry):
+        if self.gone or not entry_is_running(self._config_entry):
             # Not at once: the platform writes the state after this returns.
             self.async_remove_in_task(eager_start=False)
 
@@ -186,11 +191,6 @@ class GbfsVehicleEvent(GeolocationEvent):
             f"{DOMAIN} remove {self.entity_id}",
             eager_start=eager_start,
         )
-
-
-def _is_running(entry: ConfigEntry) -> bool:
-    """Return whether a system is set up or setting up, not unloading or unloaded."""
-    return entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
 
 
 class _EntityIds:
@@ -362,7 +362,7 @@ class GbfsMapManager:
         removes the events before it stops the listeners, and a failed
         unload may have removed them without stopping the listeners at all.
         """
-        if not _is_running(self._entry):
+        if not entry_is_running(self._entry):
             return
         coordinator = self._entry.runtime_data
         data = coordinator.data

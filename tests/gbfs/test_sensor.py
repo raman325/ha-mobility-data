@@ -19,6 +19,7 @@ from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttr
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     CONF_ENTITY_ID,
     CONF_LATITUDE,
@@ -28,9 +29,11 @@ from homeassistant.const import (
     CONF_ZONE,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.area import vehicles_in
@@ -318,13 +321,17 @@ async def test_area_sensors(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test the sensors of an area in a dockless system."""
-    entry = await _setup(
-        hass,
-        DOCKLESS_URL,
-        "example_scooters",
-        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
-    )
-    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+    with patch.dict(
+        "custom_components.mobility_data.PLATFORMS",
+        {FeedType.GBFS: [Platform.SENSOR]},
+    ):
+        entry = await _setup(
+            hass,
+            DOCKLESS_URL,
+            "example_scooters",
+            [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+        )
+        await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
     assert hass.states.get("sensor.near_home_vehicles_available").state == "3"
     assert hass.states.get("sensor.near_home_scooters").state == "2"
     assert hass.states.get("sensor.near_home_e_bikes").state == "1"
@@ -488,7 +495,7 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
     )
     count = "sensor.work_vehicles_available"
     with patch(
-        "custom_components.mobility_data.gbfs.sensor.vehicles_in", wraps=vehicles_in
+        "custom_components.mobility_data.gbfs.area.vehicles_in", wraps=vehicles_in
     ) as scan:
         occupied = {
             **attributes,
@@ -504,9 +511,8 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
             "zone.work", "1", {**occupied, ZoneEntityStateAttribute.RADIUS: 150}
         )
         await hass.async_block_till_done()
-        assert scan.call_count == len(
-            [e for e in er.async_get(hass).entities.values() if e.platform == DOMAIN]
-        )
+        # One scan for the area, shared by its sensors.
+        assert scan.call_count == 1
         assert hass.states.get(count).state == "1"
 
 
@@ -696,7 +702,7 @@ async def test_tracker_area_follows_the_zone_it_is_placed_in(
     reported = hass.states.get(nearest).last_reported
     freezer.tick(timedelta(seconds=1))
     with patch(
-        "custom_components.mobility_data.gbfs.sensor.vehicles_in", wraps=vehicles_in
+        "custom_components.mobility_data.gbfs.area.vehicles_in", wraps=vehicles_in
     ) as scan:
         _set_zone(hass, "zone.school", 41.1)
         hass.states.async_set(
@@ -724,3 +730,90 @@ async def test_tracker_area_follows_the_zone_it_is_placed_in(
     hass.states.async_remove("zone.work")
     await hass.async_block_till_done()
     assert hass.states.get(nearest).state == STATE_UNAVAILABLE
+
+
+def _without_sc1(document: dict[str, Any]) -> None:
+    document["data"]["vehicles"] = [
+        vehicle
+        for vehicle in document["data"]["vehicles"]
+        if vehicle["vehicle_id"] != "sc1"
+    ]
+
+
+async def test_area_sensor_update_polls_the_system(
+    hass: HomeAssistant, mock_dockless_feed: AiohttpClientMocker
+) -> None:
+    """Test updating an area sensor fetches the vehicles again and re-counts."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+    )
+    count = "sensor.near_home_vehicles_available"
+    nearest = "sensor.near_home_nearest_vehicle"
+    assert hass.states.get(count).state == "3"
+    await serve_edited_feed(
+        hass, mock_dockless_feed, {"vehicle_status": _without_sc1}, "v3_dockless"
+    )
+
+    await hass.services.async_call(
+        "homeassistant", "update_entity", {ATTR_ENTITY_ID: count}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert [str(call[1]) for call in mock_dockless_feed.mock_calls].count(
+        DOCKLESS_VEHICLES_URL
+    ) == 1
+    assert hass.states.get(count).state == "2"
+    assert float(hass.states.get(nearest).state) == pytest.approx(333.6, abs=0.1)
+
+
+async def test_nearest_vehicle_matches_the_closest_tracker(
+    hass: HomeAssistant, mock_dockless_feed: AiohttpClientMocker
+) -> None:
+    """Test "Nearest vehicle" is the closest tracker's distance.
+
+    At setup, after the area moves and after a later poll.
+    """
+    work = {
+        EntityStateAttribute.LATITUDE: 40.7,
+        EntityStateAttribute.LONGITUDE: -74.0,
+        ZoneEntityStateAttribute.RADIUS: 500,
+        ATTR_FRIENDLY_NAME: "Work",
+    }
+    hass.states.async_set("zone.work", "0", work)
+    entry = await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+    )
+
+    def nearest_and_closest() -> tuple[float, float]:
+        nearest = float(hass.states.get("sensor.work_nearest_vehicle").state)
+        closest = hass.states.get("device_tracker.work_closest_vehicle")
+        return nearest, closest.attributes["distance"]
+
+    assert nearest_and_closest() == (111.2, 111.2)
+    hass.states.async_set(
+        "zone.work", "0", {**work, EntityStateAttribute.LATITUDE: 40.7025}
+    )
+    await hass.async_block_till_done()
+    nearest, closest = nearest_and_closest()
+    assert nearest == closest
+    assert nearest != 111.2
+
+    # The nearest there, sc2 (55.6 m), is rented: sc1 is next.
+    def rent_sc2(document: dict[str, Any]) -> None:
+        for vehicle in document["data"]["vehicles"]:
+            if vehicle["vehicle_id"] == "sc2":
+                vehicle["is_reserved"] = True
+
+    await serve_edited_feed(
+        hass, mock_dockless_feed, {"vehicle_status": rent_sc2}, "v3_dockless"
+    )
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert nearest_and_closest() == (166.8, 166.8)

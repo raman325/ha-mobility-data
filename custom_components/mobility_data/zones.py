@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 import math
-from typing import Any
+from typing import Any, cast
 
 from aiomobilitydatabase import Circle
 import probatio
@@ -99,6 +99,30 @@ TRACKER_SCHEMA = probatio.Schema(
         ),
     }
 )
+
+
+def without_trackers(schema: probatio.Schema, excluded: list[str]) -> probatio.Schema:
+    """Return a tracker step's schema with ``excluded`` left out of its picker.
+
+    Everything else stays: the picker's other settings, the fields with their
+    markers in their order, and the schema's own settings. (``extend`` would
+    move the picker last, behind a new marker.)
+    """
+    return probatio.Schema(
+        {
+            key: EntitySelector(
+                cast(
+                    EntitySelectorConfig,
+                    {**value.config, "exclude_entities": excluded},
+                )
+            )
+            if key == CONF_ENTITY_ID
+            else value
+            for key, value in schema.schema.items()
+        },
+        required=schema.required,
+        extra=schema.extra,
+    )
 
 
 class CircleKind(StrEnum):
@@ -341,7 +365,8 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     raises :class:`CircleRejected` there, and the step asks again; one
     adding fields to the tracker step checks them in ``_tracker_errors``. A
     handler with steps of its own ids calls ``_async_step_zone`` and
-    ``_async_step_location`` with them.
+    ``_async_step_location`` with them. One whose circle can't follow some
+    trackers lists them in ``_excluded_trackers``.
     """
 
     # The radius a new map circle or tracker circle starts with, in meters.
@@ -424,6 +449,15 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         """
         return {}
 
+    def _excluded_trackers(self) -> list[str]:
+        """Return the trackers the circle can't follow.
+
+        The tracker step leaves them out of its picker, and refuses one sent
+        anyway, such as one that appeared while the step was open. None by
+        default.
+        """
+        return []
+
     async def async_step_change_tracker(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -439,6 +473,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         current: Mapping[str, Any],
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
+        excluded = self._excluded_trackers()
         if user_input is not None:
             radius: float = user_input[CONF_RADIUS]
             if not radius_is_valid(radius):
@@ -447,7 +482,9 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             entity_id: str = user_input[CONF_ENTITY_ID]
             # The selector checks the id's form, not that the entity exists. A
             # tracker without a position now is accepted: it may get one later.
-            if (state := self.hass.states.get(entity_id)) is None:
+            if entity_id in excluded:
+                errors[CONF_ENTITY_ID] = "excluded_tracker"
+            elif (state := self.hass.states.get(entity_id)) is None:
                 errors[CONF_ENTITY_ID] = "entity_not_found"
             elif not errors:
                 # The tracker, its radius and the handler's own fields.
@@ -462,7 +499,10 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                self.tracker_schema, user_input or current
+                without_trackers(self.tracker_schema, excluded)
+                if excluded
+                else self.tracker_schema,
+                user_input or current,
             ),
             errors=errors,
         )
