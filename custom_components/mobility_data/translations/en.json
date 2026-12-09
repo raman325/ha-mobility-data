@@ -132,7 +132,7 @@
         "entry_not_loaded": "The system must finish loading before areas can be added.",
         "no_vehicles": "This system doesn't publish free-floating vehicles. Add a station instead."
       },
-      "entry_type": "Area",
+      "entry_type": "Bike & scooter area",
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
@@ -140,7 +140,7 @@
       },
       "initiate_flow": {
         "reconfigure": "Change area",
-        "user": "Add area"
+        "user": "Add bike & scooter area"
       },
       "step": {
         "change_tracker": {
@@ -325,12 +325,12 @@
         "entry_not_loaded": "The system must finish loading before stations can be added.",
         "no_stations": "This system has no stations right now. If it has free-floating vehicles, add an area instead."
       },
-      "entry_type": "Station",
+      "entry_type": "Bike & scooter station",
       "error": {
         "station_not_found": "The station is no longer in the feed. Pick another one."
       },
       "initiate_flow": {
-        "user": "Add station"
+        "user": "Add bike & scooter station"
       },
       "step": {
         "user": {
@@ -349,7 +349,7 @@
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
         "nothing_to_change": "No route or headsign serves this board's station now, and none is stored, so there's nothing to change."
       },
-      "entry_type": "Stop",
+      "entry_type": "Transit stop",
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
@@ -357,7 +357,7 @@
       },
       "initiate_flow": {
         "reconfigure": "Change routes and headsigns",
-        "user": "Add stop"
+        "user": "Add transit stop"
       },
       "step": {
         "headsigns": {
@@ -417,7 +417,7 @@
         "already_configured": "This trip is already added.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
-      "entry_type": "Trip",
+      "entry_type": "Transit trip",
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
@@ -425,7 +425,7 @@
         "zone_not_found": "That zone doesn't exist. Pick another one."
       },
       "initiate_flow": {
-        "user": "Add trip"
+        "user": "Add transit trip"
       },
       "step": {
         "destination": {

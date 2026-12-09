@@ -107,8 +107,8 @@ fails, the dialog says why and nothing is added.
 
 ### Stations
 
-- On the system's page, **Add station** lists its stations, closest to your
-  home first.
+- On the system's page, **Add bike & scooter station** lists its stations,
+  closest to your home first.
 - Each station gets sensors for vehicles available, docks available (not
   for virtual stations), and one count per vehicle group the system has:
   classic bikes, e-bikes, cargo bikes, scooters, mopeds, cars and other
