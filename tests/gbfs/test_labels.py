@@ -81,6 +81,11 @@ def test_display_name(name: str | None, expected: str) -> None:
         ("93622, Fresno", "93622 Fresno"),
         (", Washington", "Washington"),
         ("12", None),
+        # The next part is never skipped, even when empty.
+        ("12,, rue de Rivoli", None),
+        # Shapes seen in real feeds that carry no street.
+        (", ", None),
+        ("34.766744 32.078238", None),
         # Only the first two parts: later ones are city, region, post code.
         ("12, 34, Main St", None),
         # A first part repeating the name means no address: the name says
@@ -101,12 +106,15 @@ def test_short_address(address: str | None, expected: str | None) -> None:
         ("93622, Fresno", " 93622 ", "Fresno"),
         ("12, rue de Rivoli, 75001 Paris", "75001", "12 rue de Rivoli"),
         ("93622", "93622", None),
+        # A post code with letters is no street either.
+        ("SW1A 1AA, London", "SW1A 1AA", "London"),
+        ("SW1A 1AA", "sw1a 1aa", None),
     ],
 )
 def test_short_address_drops_the_post_code(
     address: str, post_code: str, expected: str | None
 ) -> None:
-    """A first part that is the published post code is no house number."""
+    """A first part that is the published post code is dropped."""
     station = _station(address=address, post_code=post_code)
     assert short_address(station) == expected
 

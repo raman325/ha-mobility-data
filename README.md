@@ -55,7 +55,7 @@ More: [details](docs/details.md#add-a-feed).
 **Add bike & scooter station**, on the system's page, follows one docking station.
 
 - Pick the station; those closest to your home are listed first, each with
-  its address (when the system publishes one) and its distance and
+  its address (when the system publishes a usable one) and its distance and
   direction from your home.
 - The added station is called by its name and address, e.g.
   `DDOT Pin 158 · 1400 K St NW`.
