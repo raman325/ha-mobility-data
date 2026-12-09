@@ -100,6 +100,22 @@ def test_short_address_repeated_in_a_name_with_a_comma(name: str, title: str) ->
     assert station_title(station) == title
 
 
+@pytest.mark.parametrize(
+    ("name", "address"),
+    [
+        # casefold, not lower(): "ß" folds to "ss".
+        ("Straße 1", "STRASSE 1, Berlin"),
+        # The name's part before its comma is compared without its spaces.
+        ("200 Park Ave , New York", "200 Park Ave, New York, NY"),
+    ],
+)
+def test_short_address_repeats_the_name_loosely(name: str, address: str) -> None:
+    """Case is folded and spaces around the name's comma don't count."""
+    station = _station(name=name, address=address)
+    assert short_address(station) is None
+    assert station_title(station) == name
+
+
 def test_short_address_compares_with_the_shown_name() -> None:
     """A nameless station shows its id, so an address equal to it adds nothing."""
     assert short_address(_station(name=None, address="PIN-158")) is None
