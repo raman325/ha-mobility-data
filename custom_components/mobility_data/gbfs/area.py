@@ -146,7 +146,7 @@ class AreaVehicles:
         # What stops following the coordinator and the circle; empty while
         # not following them.
         self._unsubscribers: list[CALLBACK_TYPE] = []
-        # Should the system unload while something still listens.
+        # Stops following if the system unloads while something still listens.
         entry.async_on_unload(self._async_unsubscribe)
 
     @property

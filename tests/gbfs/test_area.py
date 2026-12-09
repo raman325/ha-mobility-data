@@ -1,5 +1,6 @@
 """Tests for the GBFS area helpers."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import logging
@@ -260,7 +261,7 @@ async def test_area_vehicles_follow_the_circle(hass: HomeAssistant) -> None:
     assert listener.call_count == 2
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
 async def test_area_vehicles_notify_until_their_listener_is_removed(
     hass: HomeAssistant,
 ) -> None:
@@ -268,13 +269,33 @@ async def test_area_vehicles_notify_until_their_listener_is_removed(
     entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
     area = entry.runtime_data.areas["area_1"]
     listener = Mock()
+    remaining = Mock()
     remove = area.async_add_listener(listener)
+    area.async_add_listener(remaining)
     await entry.runtime_data.async_refresh()
     listener.assert_called_once_with()
+    remaining.assert_called_once_with()
 
     remove()
     await entry.runtime_data.async_refresh()
     listener.assert_called_once_with()
+    assert remaining.call_count == 2
+
+
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
+async def test_area_vehicles_listener_removing_itself(hass: HomeAssistant) -> None:
+    """Test a listener may stop listening while it is told; the others are told."""
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    area = entry.runtime_data.areas["area_1"]
+    remove: list[Callable[[], None]] = []
+    leaving = Mock(side_effect=lambda: remove.pop()())
+    remaining = Mock()
+    remove.append(area.async_add_listener(leaving))
+    area.async_add_listener(remaining)
+    await entry.runtime_data.async_refresh()
+    await entry.runtime_data.async_refresh()
+    leaving.assert_called_once_with()
+    assert remaining.call_count == 2
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
@@ -344,7 +365,7 @@ def _followers(coordinator: GbfsCoordinator) -> int:
     return len(coordinator._listeners)
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
 async def test_area_vehicles_follow_only_while_listened_to(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -355,20 +376,20 @@ async def test_area_vehicles_follow_only_while_listened_to(
     entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
     coordinator = entry.runtime_data
     area = coordinator.areas["area_1"]
-    others = _followers(coordinator)
+    assert _followers(coordinator) == 0
     assert not area.available
     assert area.ranked == ()
 
     first = area.async_add_listener(Mock())
-    assert _followers(coordinator) == others + 1
+    assert _followers(coordinator) == 1
     assert area.available
     assert len(area.ranked) == 3
     second = area.async_add_listener(Mock())
-    assert _followers(coordinator) == others + 1
+    assert _followers(coordinator) == 1
     first()
-    assert _followers(coordinator) == others + 1
+    assert _followers(coordinator) == 1
     second()
-    assert _followers(coordinator) == others
+    assert _followers(coordinator) == 0
 
     # Unfollowed, a failed poll leaves the ranking as it was.
     aioclient_mock.clear_requests()
@@ -384,7 +405,7 @@ async def test_area_vehicles_follow_only_while_listened_to(
     assert area.ranked == ()
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
 async def test_area_vehicles_unload_after_the_last_listener_left(
     hass: HomeAssistant,
 ) -> None:
@@ -396,7 +417,7 @@ async def test_area_vehicles_unload_after_the_last_listener_left(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
 async def test_area_vehicles_unload_while_listened_to(hass: HomeAssistant) -> None:
     """Test unloading unfollows, once, what a remaining listener started."""
     entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
@@ -404,13 +425,13 @@ async def test_area_vehicles_unload_while_listened_to(hass: HomeAssistant) -> No
     area = coordinator.areas["area_1"]
     remove = area.async_add_listener(Mock())
     assert await hass.config_entries.async_unload(entry.entry_id)
-    # The entities' listeners went with them, and the area's with the unload.
+    # The test's listener stays, so the unload is what unfollows.
     assert _followers(coordinator) == 0
     remove()
     assert _followers(coordinator) == 0
 
 
-@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
 async def test_area_vehicles_not_followed_once_unloading(
     hass: HomeAssistant,
 ) -> None:
@@ -442,3 +463,21 @@ async def test_area_vehicles_listener_errors_are_isolated(
     assert "Unexpected error updating listener" in caplog.text
     assert "area Near home of Example Scooters" in caplog.text
     assert "RuntimeError: broken" in caplog.text
+
+
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
+async def test_area_vehicles_follow_the_circle_again(hass: HomeAssistant) -> None:
+    """Test a new first listener follows the circle again."""
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    entry = await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    area = entry.runtime_data.areas["area_1"]
+    area.async_add_listener(Mock())()
+    listener = Mock()
+    area.async_add_listener(listener)
+
+    hass.states.async_set(
+        "zone.work", "0", {**WORK_ZONE, EntityStateAttribute.LATITUDE: 40.72}
+    )
+    await hass.async_block_till_done()
+    listener.assert_called_once_with()
+    assert _ranking(area) == [("sc5", 0.0)]
