@@ -44,6 +44,11 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.const import (
@@ -677,7 +682,7 @@ async def test_add_station(
     assert result["type"] is FlowResultType.FORM
     options = result["data_schema"].schema[CONF_STATION_ID].config["options"]
     assert [option["value"] for option in options] == ["s2", "s3"]
-    assert options[0]["label"] == "Park Ave & 2nd St (1.4 km)"
+    assert options[0]["label"] == "Park Ave & 2nd St (1.4 km NW)"
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_STATION_ID: "s2"}
@@ -706,6 +711,123 @@ def _with_station(station_id: str) -> Callable[[dict[str, Any]], None]:
         )
 
     return edit
+
+
+def _with_address(station_id: str, address: str) -> Callable[[dict[str, Any]], None]:
+    def edit(document: dict[str, Any]) -> None:
+        for station in document["data"]["stations"]:
+            if station["station_id"] == station_id:
+                station["address"] = address
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("units", "labels"),
+    [
+        pytest.param(
+            METRIC_SYSTEM,
+            {
+                "s1": "Main St & 1st Ave (0.0 km)",
+                "s5": "Corner (0.0 km)",
+                "s6": "Kiosk (0.1 km NW)",
+                "s2": "Park Ave & 2nd St · 200 Park Ave (1.4 km NW)",
+                "s3": "River Rd (14.0 km NW)",
+                "s4": "Depot · 9 Yard Rd",
+            },
+            id="metric",
+        ),
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            {
+                "s1": "Main St & 1st Ave (0.0 mi)",
+                "s5": "Corner (0.0 mi)",
+                "s6": "Kiosk (0.0 mi)",
+                "s2": "Park Ave & 2nd St · 200 Park Ave (0.9 mi NW)",
+                "s3": "River Rd (8.7 mi NW)",
+                "s4": "Depot · 9 Yard Rd",
+            },
+            id="us_customary",
+        ),
+    ],
+)
+async def test_add_station_labels_and_title(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    units: UnitSystem,
+    labels: dict[str, str],
+) -> None:
+    """Test stations show their address and distance and direction from home.
+
+    A station at or near home (its distance rounds to 0.0) has no
+    direction, one without a position is listed
+    last with no distance, and the added station is named after its name
+    and address.
+    """
+    hass.config.units = units
+
+    def edit(document: dict[str, Any]) -> None:
+        _with_address("s2", "200 Park Ave, New York, NY")(document)
+        document["data"]["stations"].append(
+            {
+                "station_id": "s4",
+                "name": [{"text": "Depot", "language": "en"}],
+                "address": "9 Yard Rd",
+            }
+        )
+        # About 28 m from home: rounds to 0.0, so no direction either.
+        document["data"]["stations"].append(
+            {
+                "station_id": "s5",
+                "name": [{"text": "Corner", "language": "en"}],
+                "lat": 40.7002,
+                "lon": -74.0002,
+            }
+        )
+        # About 70 m from home: 0.1 km but 0.0 mi, so a direction in metric
+        # only: the rule reads the distance as shown in the user's units.
+        document["data"]["stations"].append(
+            {
+                "station_id": "s6",
+                "name": [{"text": "Kiosk", "language": "en"}],
+                "lat": 40.7005,
+                "lon": -74.0005,
+            }
+        )
+
+    await serve_edited_feed(hass, aioclient_mock, {"station_information": edit})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Bikes",
+        unique_id="example_bikes",
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: V3_URL},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_STATION), context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    options = result["data_schema"].schema[CONF_STATION_ID].config["options"]
+    assert [option["value"] for option in options] == [
+        "s1",
+        "s5",
+        "s6",
+        "s2",
+        "s3",
+        "s4",
+    ]
+    assert {option["value"]: option["label"] for option in options} == labels
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION_ID: "s2"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Park Ave & 2nd St · 200 Park Ave"
+    assert result["data"] == {CONF_STATION_ID: "s2"}
+    assert result["unique_id"] == "s2"
 
 
 @pytest.mark.usefixtures("init_integration")
