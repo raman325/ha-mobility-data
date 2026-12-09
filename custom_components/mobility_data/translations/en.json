@@ -515,8 +515,59 @@
       }
     },
     "device_tracker": {
+      "closest_vehicle": {
+        "name": "Closest vehicle",
+        "state_attributes": {
+          "vehicle_group": {
+            "name": "Vehicle group",
+            "state": {
+              "cargo_bike": "Cargo bike",
+              "car": "Car",
+              "classic_bike": "Classic bike",
+              "e_bike": "E-bike",
+              "moped": "Moped",
+              "other_vehicle": "Other vehicle",
+              "scooter": "Scooter"
+            }
+          }
+        }
+      },
       "next_vehicle": {
         "name": "Next vehicle"
+      },
+      "second_closest_vehicle": {
+        "name": "2nd closest vehicle",
+        "state_attributes": {
+          "vehicle_group": {
+            "name": "Vehicle group",
+            "state": {
+              "cargo_bike": "Cargo bike",
+              "car": "Car",
+              "classic_bike": "Classic bike",
+              "e_bike": "E-bike",
+              "moped": "Moped",
+              "other_vehicle": "Other vehicle",
+              "scooter": "Scooter"
+            }
+          }
+        }
+      },
+      "third_closest_vehicle": {
+        "name": "3rd closest vehicle",
+        "state_attributes": {
+          "vehicle_group": {
+            "name": "Vehicle group",
+            "state": {
+              "cargo_bike": "Cargo bike",
+              "car": "Car",
+              "classic_bike": "Classic bike",
+              "e_bike": "E-bike",
+              "moped": "Moped",
+              "other_vehicle": "Other vehicle",
+              "scooter": "Scooter"
+            }
+          }
+        }
       }
     },
     "geo_location": {

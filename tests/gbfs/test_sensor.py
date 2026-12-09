@@ -29,6 +29,7 @@ from homeassistant.const import (
     CONF_ZONE,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -320,13 +321,17 @@ async def test_area_sensors(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test the sensors of an area in a dockless system."""
-    entry = await _setup(
-        hass,
-        DOCKLESS_URL,
-        "example_scooters",
-        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
-    )
-    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+    with patch.dict(
+        "custom_components.mobility_data.PLATFORMS",
+        {FeedType.GBFS: [Platform.SENSOR]},
+    ):
+        entry = await _setup(
+            hass,
+            DOCKLESS_URL,
+            "example_scooters",
+            [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+        )
+        await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
     assert hass.states.get("sensor.near_home_vehicles_available").state == "3"
     assert hass.states.get("sensor.near_home_scooters").state == "2"
     assert hass.states.get("sensor.near_home_e_bikes").state == "1"
@@ -763,3 +768,35 @@ async def test_area_sensor_update_polls_the_system(
     ) == 1
     assert hass.states.get(count).state == "2"
     assert float(hass.states.get(nearest).state) == pytest.approx(333.6, abs=0.1)
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_nearest_vehicle_matches_the_closest_tracker(hass: HomeAssistant) -> None:
+    """Test "Nearest vehicle" is the closest tracker's distance, at setup and after a move."""
+    work = {
+        EntityStateAttribute.LATITUDE: 40.7,
+        EntityStateAttribute.LONGITUDE: -74.0,
+        ZoneEntityStateAttribute.RADIUS: 500,
+        ATTR_FRIENDLY_NAME: "Work",
+    }
+    hass.states.async_set("zone.work", "0", work)
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+    )
+
+    def nearest_and_closest() -> tuple[float, float]:
+        nearest = float(hass.states.get("sensor.work_nearest_vehicle").state)
+        closest = hass.states.get("device_tracker.work_closest_vehicle")
+        return nearest, closest.attributes["distance"]
+
+    assert nearest_and_closest() == (111.2, 111.2)
+    hass.states.async_set(
+        "zone.work", "0", {**work, EntityStateAttribute.LATITUDE: 40.7025}
+    )
+    await hass.async_block_till_done()
+    nearest, closest = nearest_and_closest()
+    assert nearest == closest
+    assert nearest != 111.2
