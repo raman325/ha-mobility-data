@@ -519,6 +519,32 @@
         "name": "Next vehicle"
       }
     },
+    "geo_location": {
+      "cargo_bike": {
+        "name": "Cargo bike"
+      },
+      "car": {
+        "name": "Car"
+      },
+      "classic_bike": {
+        "name": "Classic bike"
+      },
+      "e_bike": {
+        "name": "E-bike"
+      },
+      "moped": {
+        "name": "Moped"
+      },
+      "other_vehicle": {
+        "name": "Other vehicle"
+      },
+      "scooter": {
+        "name": "Scooter"
+      },
+      "vehicle": {
+        "name": "Vehicle"
+      }
+    },
     "sensor": {
       "active_alerts": {
         "name": "Active alerts",
