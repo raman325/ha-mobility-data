@@ -18,23 +18,35 @@ def display_name(station: GbfsStation) -> str:
     return _one_line(station.name or "") or station.id
 
 
+def _has_letter(text: str) -> bool:
+    """Return whether the text has a letter, in any script."""
+    return any(char.isalpha() for char in text)
+
+
 def short_address(station: GbfsStation) -> str | None:
     """Return the street part of the address, on one line.
 
-    The part before the first comma, or the next part when that one has
-    no letter (a house number or bare post code). Left out when it repeats
+    The part before the first comma. When that part has no letter it is a
+    house number, joined to the next part ("12, rue de Rivoli" gives
+    "12 rue de Rivoli"), unless it is the station's published post code,
+    which is dropped. Left out when the street has no letter or repeats
     the shown name or one of the name's own comma parts: the name already
     says where the station is.
     """
     if station.address is None:
         return None
+    parts = [_one_line(part) for part in station.address.split(",")[:2]]
+    number = ""
+    if not _has_letter(parts[0]):
+        number, parts = parts[0], parts[1:]
+        if number.casefold() == _one_line(station.post_code or "").casefold():
+            number = ""
+    if not parts or not _has_letter(street := parts[0]):
+        return None
     name = display_name(station).casefold()
-    repeats = {name, *(part.strip() for part in name.split(","))}
-    for part in station.address.split(",")[:2]:
-        text = _one_line(part)
-        if any(char.isalpha() for char in text):
-            return None if text.casefold() in repeats else text
-    return None
+    if street.casefold() in {name, *(part.strip() for part in name.split(","))}:
+        return None
+    return f"{number} {street}" if number else street
 
 
 def bearing(

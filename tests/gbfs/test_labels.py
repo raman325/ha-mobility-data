@@ -17,6 +17,7 @@ def _station(
     *,
     name: str | None = "DDOT Pin 158",
     address: str | None = None,
+    post_code: str | None = None,
     station_id: str = "pin-158",
 ) -> GbfsStation:
     """Return a station with only the fields labels read."""
@@ -38,7 +39,7 @@ def _station(
         last_reported=None,
         address=address,
         cross_street=None,
-        post_code=None,
+        post_code=post_code,
         region_id=None,
         vehicle_types_available=None,
         rental_uris=None,
@@ -74,11 +75,12 @@ def test_display_name(name: str | None, expected: str) -> None:
         ("   ", None),
         ("93622", None),
         ("#12", None),
-        # A first part without a letter gives way to the second.
-        ("12, rue de Rivoli, 75001 Paris", "rue de Rivoli"),
-        ("12-14, Main St", "Main St"),
-        ("93622, Fresno", "Fresno"),
+        # A first part without a letter is a house number, joined to the next.
+        ("12, rue de Rivoli, 75001 Paris", "12 rue de Rivoli"),
+        ("12-14, Main St", "12-14 Main St"),
+        ("93622, Fresno", "93622 Fresno"),
         (", Washington", "Washington"),
+        ("12", None),
         # Only the first two parts: later ones are city, region, post code.
         ("12, 34, Main St", None),
         # A first part repeating the name means no address: the name says
@@ -88,8 +90,25 @@ def test_display_name(name: str | None, expected: str) -> None:
     ],
 )
 def test_short_address(address: str | None, expected: str | None) -> None:
-    """The first part with a letter, of the first two, unless it repeats the name."""
+    """The street: the first part, a house number joined to the next part."""
     assert short_address(_station(address=address)) == expected
+
+
+@pytest.mark.parametrize(
+    ("address", "post_code", "expected"),
+    [
+        ("93622, Fresno", "93622", "Fresno"),
+        ("93622, Fresno", " 93622 ", "Fresno"),
+        ("12, rue de Rivoli, 75001 Paris", "75001", "12 rue de Rivoli"),
+        ("93622", "93622", None),
+    ],
+)
+def test_short_address_drops_the_post_code(
+    address: str, post_code: str, expected: str | None
+) -> None:
+    """A first part that is the published post code is no house number."""
+    station = _station(address=address, post_code=post_code)
+    assert short_address(station) == expected
 
 
 @pytest.mark.parametrize(
