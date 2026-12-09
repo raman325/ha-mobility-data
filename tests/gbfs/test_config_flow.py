@@ -1477,15 +1477,35 @@ async def test_add_area_shown_on_map(
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
-async def test_change_area_starts_from_its_map_choice(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("data", "unique_id", "answer"),
+    [
+        (
+            OFFICE,
+            "40.71000,-74.01000,250",
+            {CONF_NAME: "Office", CONF_LOCATION: OFFICE},
+        ),
+        ({CONF_ZONE: "zone.work"}, "zone.work", {CONF_ZONE: "zone.work"}),
+        (ALEX_AREA, "person.alex,300", ALEX_AREA),
+    ],
+    ids=["map_spot", "zone", "tracker"],
+)
+async def test_change_area_starts_from_its_map_choice(
+    hass: HomeAssistant,
+    data: dict[str, Any],
+    unique_id: str,
+    answer: dict[str, Any],
+) -> None:
     """Test changing an area shown on the map starts the map step checked."""
-    shown = {**OFFICE, CONF_SHOW_ON_MAP: True}
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    shown = {**data, CONF_SHOW_ON_MAP: True}
     entry = await _setup_dockless_with(
-        hass, [_area("area_office", "Office", shown, "40.71000,-74.01000,250")]
+        hass, [_area("area_x", "Area", shown, unique_id)]
     )
-    result = await entry.start_subentry_reconfigure_flow(hass, "area_office")
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_x")
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_NAME: "Office", CONF_LOCATION: OFFICE}
+        result["flow_id"], answer
     )
     assert result["step_id"] == "map"
     assert result["data_schema"]({}) == {CONF_SHOW_ON_MAP: True}
@@ -1494,7 +1514,7 @@ async def test_change_area_starts_from_its_map_choice(hass: HomeAssistant) -> No
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
-    assert dict(entry.subentries["area_office"].data) == {
-        **OFFICE,
+    assert dict(entry.subentries["area_x"].data) == {
+        **data,
         CONF_SHOW_ON_MAP: False,
     }

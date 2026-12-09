@@ -128,6 +128,8 @@ fails, the dialog says why and nothing is added.
   with that entity ID exists again or you pick another zone.
 - A tracker area can follow another person or device tracker, or get a new
   radius.
+- Any area can be set to show or hide its vehicles on the map, in the last
+  step (see [Vehicles on the map](#vehicles-on-the-map)).
 
 #### Following a tracker
 

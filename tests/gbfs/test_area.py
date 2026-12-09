@@ -113,7 +113,7 @@ def test_vehicles_in_any_keeps_the_nearer_of_a_shared_id() -> None:
 def test_vehicles_in_any_keeps_the_first_listed_of_equally_near_shared_ids() -> None:
     """Test two vehicles sharing an id at equal distance keep the first listed."""
     first = _vehicle("same", latitude=40.701)
-    second = _vehicle("same", latitude=40.699)
+    second = _vehicle("same", latitude=40.701)
     result = vehicles_in_any([HOME], (first, second), NOW)
     assert result["same"][0] is first
     assert result["same"][1] == pytest.approx(111.2, abs=0.1)
