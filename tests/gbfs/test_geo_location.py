@@ -1,6 +1,8 @@
 """Tests for the GBFS map events."""
 
 import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
@@ -23,6 +25,8 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
@@ -86,6 +90,23 @@ async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@contextmanager
+def _adding_waits_once() -> Iterator[None]:
+    """Have each event's add wait once, as an entity's preparation may.
+
+    Otherwise the platform, which starts adding at once, finishes before the
+    next update.
+    """
+    prepare = GbfsVehicleEvent.async_prepare_to_add_to_hass
+
+    async def prepare_slowly(event: GbfsVehicleEvent) -> None:
+        await asyncio.sleep(0)
+        await prepare(event)
+
+    with patch.object(GbfsVehicleEvent, "async_prepare_to_add_to_hass", prepare_slowly):
+        yield
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
@@ -152,16 +173,17 @@ async def test_event_names(
         "v3_dockless",
     )
     await _setup(hass, _area("home", HOME_AREA))
-    names = sorted(
-        (state.name, state.attributes["icon"])
+    events = sorted(
+        (state.entity_id, state.name, state.attributes["icon"])
         for state in hass.states.async_all("geo_location")
     )
-    assert names == [
-        ("E-bike", "mdi:bicycle-electric"),
-        ("Kick", "mdi:scooter-electric"),
-        ("Kick", "mdi:scooter-electric"),
-        ("Vehicle", "mdi:map-marker"),
-        ("Vehicle", "mdi:map-marker"),
+    # The entity IDs Home Assistant derives from the names, in feed order.
+    assert events == [
+        ("geo_location.e_bike", "E-bike", "mdi:bicycle-electric"),
+        ("geo_location.kick", "Kick", "mdi:scooter-electric"),
+        ("geo_location.kick_2", "Kick", "mdi:scooter-electric"),
+        ("geo_location.vehicle", "Vehicle", "mdi:map-marker"),
+        ("geo_location.vehicle_2", "Vehicle", "mdi:map-marker"),
     ]
 
 
@@ -321,10 +343,8 @@ async def test_type_change_replaces_the_event(
 async def test_vehicle_gone_before_its_event_is_added(hass: HomeAssistant) -> None:
     """Test an event whose vehicle leaves before it's added removes itself once added.
 
-    The platform starts adding at once and, with nothing to wait for, finishes
-    before the next update: here adding waits once, as an entity's preparation
-    may, so the next update comes while the first new event is being added
-    and before the second one's add has started.
+    The next update comes while the first new event is being added and
+    before the second one's add has started.
     """
     entry = await _setup(hass, _area("home", HOME_AREA))
     coordinator = entry.runtime_data
@@ -334,13 +354,7 @@ async def test_vehicle_gone_before_its_event_is_added(hass: HomeAssistant) -> No
         replace(data.vehicles[0], id="extra1", latitude=40.7001),
         replace(data.vehicles[0], id="extra2", latitude=40.7002),
     )
-    prepare = GbfsVehicleEvent.async_prepare_to_add_to_hass
-
-    async def prepare_slowly(event: GbfsVehicleEvent) -> None:
-        await asyncio.sleep(0)
-        await prepare(event)
-
-    with patch.object(GbfsVehicleEvent, "async_prepare_to_add_to_hass", prepare_slowly):
+    with _adding_waits_once():
         coordinator.async_set_updated_data(
             replace(data, vehicles=(*data.vehicles, *extras))
         )
@@ -362,3 +376,170 @@ async def test_unload_removes_events(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.async_all("geo_location") == []
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_entity_ids_taken_elsewhere_are_skipped(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test events skip entity IDs another entity has, by state or registration."""
+    hass.states.async_set("geo_location.scooter", "0")
+    entity_registry.async_get_or_create(
+        "geo_location", "other", "scooter_2", suggested_object_id="scooter_2"
+    )
+    await _setup(hass, _area("home", HOME_AREA))
+    assert {
+        state.entity_id: round(float(state.state), 1)
+        for state in hass.states.async_all("geo_location")
+        if state.attributes.get("source") == "mobility_data"
+    } == {
+        "geo_location.scooter_3": 111.2,
+        "geo_location.scooter_4": 333.6,
+        "geo_location.e_bike": 337.2,
+    }
+
+
+async def test_freed_entity_ids_are_reused_lowest_first(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new event takes the lowest entity ID a gone event freed."""
+    mock_feed(aioclient_mock, "v3_dockless")
+    await _setup(hass, _area("home", HOME_AREA))
+
+    def replace_scooters(*new_ids: str) -> Callable[[dict[str, Any]], None]:
+        def edit(document: dict[str, Any]) -> None:
+            vehicles = document["data"]["vehicles"]
+            sc1 = next(v for v in vehicles if v["vehicle_id"] == "sc1")
+            vehicles[:] = [v for v in vehicles if v["vehicle_id"] not in {"sc1", "sc2"}]
+            vehicles += [{**sc1, "vehicle_id": vehicle_id} for vehicle_id in new_ids]
+
+        return edit
+
+    def scooters() -> set[str]:
+        return {
+            state.entity_id
+            for state in hass.states.async_all("geo_location")
+            if state.name == "Scooter"
+        }
+
+    # Both scooters leave and one comes: it takes the lower freed number.
+    await serve_edited_feed(
+        hass, aioclient_mock, {"vehicle_status": replace_scooters("sc8")}, "v3_dockless"
+    )
+    await _poll(hass, freezer)
+    assert scooters() == {"geo_location.scooter"}
+
+    await serve_edited_feed(
+        hass,
+        aioclient_mock,
+        {"vehicle_status": replace_scooters("sc8", "sc9")},
+        "v3_dockless",
+    )
+    await _poll(hass, freezer)
+    assert scooters() == {"geo_location.scooter", "geo_location.scooter_2"}
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_update_while_unloading_adds_no_event(hass: HomeAssistant) -> None:
+    """Test an update between the events' removal and the unload's end adds none.
+
+    Unloading removes the platform's entities before it stops the listeners.
+    """
+    entry = await _setup(hass, _area("home", HOME_AREA))
+    coordinator = entry.runtime_data
+    data = coordinator.data
+    assert data.vehicles is not None
+    extra = replace(data.vehicles[0], id="extra", latitude=40.7001)
+    (platform,) = (
+        platform
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.domain == "geo_location"
+    )
+    reset = platform.async_reset
+
+    async def reset_then_update() -> None:
+        await reset()
+        coordinator.async_set_updated_data(
+            replace(data, vehicles=(*data.vehicles, extra))
+        )
+
+    with patch.object(platform, "async_reset", reset_then_update):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.async_all("geo_location") == []
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_change_that_moves_no_circle_rescans_nothing(
+    hass: HomeAssistant,
+) -> None:
+    """Test a followed tracker's change that doesn't move its area rescans nothing."""
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    entry = await _setup(
+        hass, _area("alex", {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500})
+    )
+    coordinator = entry.runtime_data
+    # Vehicles a rescan would find none of, set without telling the listeners.
+    coordinator.data = replace(coordinator.data, vehicles=())
+    hass.states.async_set("person.alex", "not_home", {**ALEX, "battery_level": 50})
+    await hass.async_block_till_done()
+    assert len(_distances(hass)) == 3
+
+    moved = {**ALEX, EntityStateAttribute.LATITUDE: 40.7001, "battery_level": 50}
+    hass.states.async_set("person.alex", "not_home", moved)
+    await hass.async_block_till_done()
+    assert _distances(hass) == []
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_vehicle_moves_while_its_event_is_added(hass: HomeAssistant) -> None:
+    """Test an event added after its vehicle moved shows the latest position."""
+    entry = await _setup(hass, _area("home", HOME_AREA))
+    coordinator = entry.runtime_data
+    data = coordinator.data
+    assert data.vehicles is not None
+    extra = replace(data.vehicles[0], id="extra", latitude=40.7001)
+    with _adding_waits_once():
+        coordinator.async_set_updated_data(
+            replace(data, vehicles=(*data.vehicles, extra))
+        )
+        coordinator.async_set_updated_data(
+            replace(data, vehicles=(*data.vehicles, replace(extra, latitude=40.7003)))
+        )
+        await hass.async_block_till_done()
+    latitudes = {
+        state.attributes["latitude"] for state in hass.states.async_all("geo_location")
+    }
+    assert 40.7003 in latitudes
+    assert 40.7001 not in latitudes
+    assert len(_distances(hass)) == 4
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_entity_id_of_an_event_gone_before_its_add_is_kept(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test an event gone before its add keeps its entity ID until it's removed.
+
+    It's still added under that ID, so a new event can't take it meanwhile.
+    """
+    entry = await _setup(hass, _area("home", HOME_AREA))
+    coordinator = entry.runtime_data
+    data = coordinator.data
+    assert data.vehicles is not None
+    first = replace(data.vehicles[0], id="first", latitude=40.7001)
+    second = replace(data.vehicles[0], id="second", latitude=40.7003)
+    with _adding_waits_once():
+        coordinator.async_set_updated_data(
+            replace(data, vehicles=(*data.vehicles, first))
+        )
+        coordinator.async_set_updated_data(
+            replace(data, vehicles=(*data.vehicles, second))
+        )
+        await hass.async_block_till_done()
+    assert hass.states.get("geo_location.scooter_3") is None
+    assert hass.states.get("geo_location.scooter_4").attributes["latitude"] == 40.7003
+    assert len(_distances(hass)) == 4
+    assert "already exists" not in caplog.text

@@ -1,19 +1,38 @@
 """Map events of a GBFS system: the free vehicles of areas shown on the map."""
 
 from collections.abc import Mapping
+from heapq import heappop, heappush
 from typing import override
 
+from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import GbfsVehicle, GbfsVehicleType
 
 from homeassistant.components.geo_location import (
+    DOMAIN as GEO_LOCATION_DOMAIN,
     GeolocationEntityStateAttribute,
     GeolocationEvent,
 )
-from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import EntityStateAttribute, UnitOfLength
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util import dt as dt_util
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.const import (
+    DEVICE_DEFAULT_NAME,
+    MAX_LENGTH_STATE_ENTITY_ID,
+    EntityStateAttribute,
+    UnitOfLength,
+)
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    EntityPlatform,
+    async_get_current_platform,
+)
+from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import DistanceConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM, UnitSystem
 
@@ -76,10 +95,12 @@ class GbfsVehicleEvent(GeolocationEvent):
         )
         group = None if vehicle_type is None else vehicle_group(vehicle_type)
         key, self._attr_icon = VEHICLE_EVENT if group is None else GROUP_EVENTS[group]
-        if vehicle_type is not None and vehicle_type.name:
-            self._attr_name = vehicle_type.name
+        self._published_name = None if vehicle_type is None else vehicle_type.name
+        if self._published_name:
+            self._attr_name = self._published_name
         else:
             self._attr_translation_key = key
+        self._name_key = f"component.{DOMAIN}.entity.{GEO_LOCATION_DOMAIN}.{key}.name"
         # GeolocationEvent has no unit conversion: done here, as core's
         # feed integrations do.
         self._feet = units is US_CUSTOMARY_SYSTEM
@@ -91,6 +112,19 @@ class GbfsVehicleEvent(GeolocationEvent):
         self.added = False
         self.gone = False
         self._place(vehicle, distance_m)
+
+    def object_id_name(self, translations: Mapping[str, str]) -> str:
+        """Return the name Home Assistant would derive the entity ID from.
+
+        That's the published name, else the translated one in the language of
+        entity IDs (``translations``, the platform's), else the default name
+        (see ``Entity.suggested_object_id`` and the platform's add).
+        """
+        return (
+            self._published_name
+            or translations.get(self._name_key)
+            or DEVICE_DEFAULT_NAME
+        )
 
     def _place(self, vehicle: GbfsVehicle, distance_m: float) -> bool:
         """Set the event's distance and position; return whether they changed."""
@@ -124,7 +158,79 @@ class GbfsVehicleEvent(GeolocationEvent):
         self.added = True
         if self.gone:
             # Not at once: the platform writes the state after this returns.
-            self.hass.async_create_task(self.async_remove(), eager_start=False)
+            self.async_remove_in_task(eager_start=False)
+
+    @callback
+    def async_remove_in_task(self, *, eager_start: bool = True) -> None:
+        """Remove the event in a task of its config entry."""
+        entry = self.platform.config_entry
+        assert entry is not None
+        entry.async_create_task(
+            self.hass,
+            self.async_remove(),
+            f"{DOMAIN} remove {self.entity_id}",
+            eager_start=eager_start,
+        )
+
+
+class _EntityIds:
+    """Picks the events' entity IDs as Home Assistant would, without its search.
+
+    Events share names and have no unique IDs, so for each event Home
+    Assistant tries ``<name>``, ``<name>_2``, ``<name>_3``, … until one is
+    free: quadratic in the events of one name, all in the event loop. This
+    hands out the same IDs, the lowest free number first, from the numbers
+    of each name this system holds and those it freed.
+    """
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize with no numbers held."""
+        self._hass = hass
+        self._registry = er.async_get(hass)
+        # For each preferred entity ID: the lowest number not tried yet, and
+        # the numbers below it not held (freed, or taken by other entities).
+        self._next: dict[str, int] = {}
+        self._free: dict[str, list[int]] = {}
+
+    @staticmethod
+    def _entity_id(preferred: str, number: int) -> str:
+        """Return the entity ID with a number, as the entity registry makes it."""
+        if number == 1:
+            return preferred[:MAX_LENGTH_STATE_ENTITY_ID].rstrip("_")
+        suffix = f"_{number}"
+        return f"{preferred[: MAX_LENGTH_STATE_ENTITY_ID - len(suffix)]}{suffix}"
+
+    def _available(self, entity_id: str) -> bool:
+        """Return whether no other entity has the ID, by state or registration."""
+        return not self._registry.async_is_registered(
+            entity_id
+        ) and self._hass.states.async_available(entity_id)
+
+    @callback
+    def async_take(self, name: str) -> tuple[str, CALLBACK_TYPE]:
+        """Return the lowest free entity ID for a name, and a callback freeing it."""
+        preferred = f"{GEO_LOCATION_DOMAIN}.{slugify(name)}"
+        free = self._free.setdefault(preferred, [])
+        taken: list[int] = []
+        number: int | None = None
+        while free and number is None:
+            candidate = heappop(free)
+            if self._available(self._entity_id(preferred, candidate)):
+                number = candidate
+            else:
+                taken.append(candidate)
+        while number is None:
+            candidate = self._next.get(preferred, 1)
+            self._next[preferred] = candidate + 1
+            if self._available(self._entity_id(preferred, candidate)):
+                number = candidate
+            else:
+                taken.append(candidate)
+        # Taken by other entities for now: tried again for later events.
+        for candidate in taken:
+            heappush(free, candidate)
+        held = number
+        return self._entity_id(preferred, held), lambda: heappush(free, held)
 
 
 class GbfsMapManager:
@@ -135,14 +241,19 @@ class GbfsMapManager:
         hass: HomeAssistant,
         entry: GbfsConfigEntry,
         areas: list[ConfigSubentry],
+        platform: EntityPlatform,
         async_add_entities: AddConfigEntryEntitiesCallback,
     ) -> None:
         """Initialize the manager for the areas shown on the map."""
         self._hass = hass
         self._entry = entry
         self._areas = areas
+        self._platform = platform
         self._async_add_entities = async_add_entities
         self._events: dict[str, GbfsVehicleEvent] = {}
+        self._entity_ids = _EntityIds(hass)
+        # The areas' circles at the last recompute: None for an area without.
+        self._circles: list[Circle | None] = []
 
     @callback
     def async_start(self) -> None:
@@ -160,9 +271,17 @@ class GbfsMapManager:
         """Show the vehicles again when a zone or tracker an area follows changes.
 
         A callback, so it runs in the event loop: a plain function (or lambda)
-        given to the state tracker would run in an executor thread.
+        given to the state tracker would run in an executor thread. Changes
+        that move no circle (who is in a zone, a tracker's battery) rescan
+        nothing.
         """
+        if self._area_circles() == self._circles:
+            return
         self.async_recompute()
+
+    def _area_circles(self) -> list[Circle | None]:
+        """Return each area's circle now, or None for an area without one."""
+        return [subentry_circle(self._hass, area) for area in self._areas]
 
     @callback
     def async_recompute(self) -> None:
@@ -171,16 +290,18 @@ class GbfsMapManager:
         Without vehicles that can be trusted (the last poll failed, or its
         vehicle fetch did), no vehicle is shown: a stale pin may be long gone.
         An area that has no circle now adds no vehicles.
+
+        Nothing changes while the system unloads: its platform has removed
+        the events, and the listeners are stopped only after that.
         """
+        if self._entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            return
         coordinator = self._entry.runtime_data
         data = coordinator.data
+        self._circles = self._area_circles()
         wanted: dict[str, tuple[GbfsVehicle, float]] = {}
         if coordinator.last_update_success and data.vehicles is not None:
-            circles = [
-                circle
-                for area in self._areas
-                if (circle := subentry_circle(self._hass, area)) is not None
-            ]
+            circles = [circle for circle in self._circles if circle is not None]
             wanted = vehicles_in_any(circles, data.vehicles, dt_util.utcnow())
         for vehicle_id in [vid for vid in self._events if vid not in wanted]:
             self._async_retire(self._events.pop(vehicle_id))
@@ -197,19 +318,31 @@ class GbfsMapManager:
             )
             self._events[vehicle_id] = event
             new.append(event)
-        if new:
-            self._async_add_entities(new)
+        if not new:
+            return
+        # Named after every leaving event is retired, as the platform, adding
+        # them after that, would: an added event's removal frees its ID.
+        translations = self._platform.platform_data.object_id_platform_translations
+        for event in new:
+            event.entity_id, free = self._entity_ids.async_take(
+                event.object_id_name(translations)
+            )
+            # Called when the event is removed, or isn't added: an event gone
+            # before its add keeps its ID until then, as it's added under it.
+            event.async_on_remove(free)
+        self._async_add_entities(new)
 
     @callback
     def _async_retire(self, event: GbfsVehicleEvent) -> None:
         """Remove an event, or have it remove itself once the platform adds it.
 
-        Removing an entity the platform hasn't added yet would fail.
+        Before its add starts, removing would fail: the event has no ``hass``
+        yet. While the add runs, removing would race it: the add finishes
+        after the removal and writes the state again, which then stays. So an
+        event not added yet is marked gone, and removes itself once added.
         """
         if event.added:
-            self._entry.async_create_task(
-                self._hass, event.async_remove(), f"{DOMAIN} remove {event.entity_id}"
-            )
+            event.async_remove_in_task()
         else:
             event.gone = True
 
@@ -228,4 +361,6 @@ def async_setup_geo_location(
         and subentry.data.get(CONF_SHOW_ON_MAP, False)
     ]
     if areas:
-        GbfsMapManager(hass, entry, areas, async_add_entities).async_start()
+        GbfsMapManager(
+            hass, entry, areas, async_get_current_platform(), async_add_entities
+        ).async_start()
