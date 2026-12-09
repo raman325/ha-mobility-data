@@ -54,7 +54,10 @@ More: [details](docs/details.md#add-a-feed).
 
 **Add bike & scooter station**, on the system's page, follows one docking station.
 
-- Pick the station; those closest to your home are listed first.
+- Pick the station; those closest to your home are listed first, each with
+  its address (when the system publishes one) and its distance and
+  direction from your home.
+- The station is named after its name and address.
 
 | Entity | What it shows |
 | --- | --- |

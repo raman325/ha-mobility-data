@@ -108,7 +108,16 @@ fails, the dialog says why and nothing is added.
 ### Stations
 
 - On the system's page, **Add bike & scooter station** lists its stations,
-  closest to your home first.
+  closest to your home first. Each shows:
+  - its address up to the first comma, when the system publishes one. An
+    address with no letters (a bare post code, say), or one that repeats
+    the station's name, is left out;
+  - its distance from your home and one of eight compass directions (none
+    for a station at your home).
+- The added station is named after its name and address, e.g.
+  `DDOT Pin 158 · 1400 K St NW`, or just its name without a usable
+  address. The name is set when the station is added; rename it as you
+  like.
 - Each station gets sensors for vehicles available, docks available (not
   for virtual stations), and one count per vehicle group the system has:
   classic bikes, e-bikes, cargo bikes, scooters, mopeds, cars and other
