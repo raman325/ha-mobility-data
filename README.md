@@ -74,7 +74,8 @@ free-floating vehicles inside a circle. Choose one of:
 - A spot on the map, a radius and a name.
 
 **Change area** later moves or renames a map area, points a zone area at
-another zone, or gives a tracker area another tracker or radius.
+another zone, gives a tracker area another tracker or radius, or shows or
+hides the area's vehicles on the map.
 
 | Entity | What it shows |
 | --- | --- |
@@ -86,6 +87,30 @@ Vehicles parked at a station aren't counted in areas; the station's sensors
 count them.
 
 More: [details](docs/details.md#areas).
+
+### Vehicles on the map
+
+An area can show its free-floating vehicles on the map: tick **Show the
+area's vehicles on the map** when adding the area, or change the area later.
+Each vehicle appears on a map card that shows the `mobility_data` source:
+
+```yaml
+type: map
+geo_location_sources:
+  - mobility_data
+```
+
+Vehicles come and go with every ride, and Home Assistant records each one.
+To keep them out of the recorder:
+
+```yaml
+recorder:
+  exclude:
+    domains:
+      - geo_location
+```
+
+More: [details](docs/details.md#vehicles-on-the-map).
 
 ## Transit (GTFS)
 

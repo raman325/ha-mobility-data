@@ -28,7 +28,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     EntityStateAttribute,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.mobility_data.const import DOMAIN
@@ -36,6 +36,7 @@ from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
 from custom_components.mobility_data.zones import (
     CircleKind,
     CircleSubentryFlow,
+    async_track_circles,
     circle_kind,
     followed_entity_id,
     location_data,
@@ -481,3 +482,67 @@ async def test_move_starts_from_the_circle_alone(hass: HomeAssistant) -> None:
         CONF_LONGITUDE: -74.01,
         CONF_RADIUS: 250,
     }
+
+
+async def test_track_circles_follows_zones_and_trackers(hass: HomeAssistant) -> None:
+    """Test a zone circle follows its zone, a tracker circle its tracker and every zone."""
+    calls: list[str] = []
+
+    @callback
+    def record(event: Event[EventStateChangedData]) -> None:
+        calls.append(event.data["entity_id"])
+
+    unsub = async_track_circles(hass, [_subentry({CONF_ZONE: "zone.work"})], record)
+    hass.states.async_set("zone.work", "0")
+    hass.states.async_set("zone.other", "0")
+    hass.states.async_set("person.alex", "home")
+    await hass.async_block_till_done()
+    assert calls == ["zone.work"]
+    unsub()
+
+    calls.clear()
+    tracker = _subentry({CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500})
+    unsub = async_track_circles(hass, [tracker], record)
+    hass.states.async_set("zone.other", "1")
+    hass.states.async_set("person.alex", "not_home")
+    hass.states.async_set("person.sam", "home")
+    await hass.async_block_till_done()
+    assert calls == ["zone.other", "person.alex"]
+
+    unsub()
+    hass.states.async_set("person.alex", "home")
+    await hass.async_block_till_done()
+    assert calls == ["zone.other", "person.alex"]
+
+
+async def test_track_circles_without_anything_to_follow(hass: HomeAssistant) -> None:
+    """Test map circles follow nothing, and stopping that does nothing."""
+    calls: list[Event[EventStateChangedData]] = []
+    location = _subentry({CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500})
+    unsub = async_track_circles(hass, [location], calls.append)
+    hass.states.async_set("zone.work", "0")
+    await hass.async_block_till_done()
+    assert calls == []
+    unsub()
+
+
+async def test_track_circles_mixed_list(hass: HomeAssistant) -> None:
+    """Test any tracker circle makes every zone followed, beside a zone circle."""
+    calls: list[str] = []
+
+    @callback
+    def record(event: Event[EventStateChangedData]) -> None:
+        calls.append(event.data["entity_id"])
+
+    circles = [
+        _subentry({CONF_ZONE: "zone.work"}),
+        _subentry({CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}),
+    ]
+    unsub = async_track_circles(hass, circles, record)
+    hass.states.async_set("zone.work", "0")
+    hass.states.async_set("zone.other", "0")
+    hass.states.async_set("person.alex", "home")
+    hass.states.async_set("person.sam", "home")
+    await hass.async_block_till_done()
+    assert calls == ["zone.work", "zone.other", "person.alex"]
+    unsub()

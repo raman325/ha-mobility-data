@@ -12,7 +12,7 @@ from .gtfs.const import CONF_FEED_ID, CONF_STATIC_FEED_ID
 
 # The platforms with entities of each feed type.
 PLATFORMS: dict[FeedType, list[Platform]] = {
-    FeedType.GBFS: [Platform.SENSOR],
+    FeedType.GBFS: [Platform.GEO_LOCATION, Platform.SENSOR],
     FeedType.GTFS: [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR],
 }
 

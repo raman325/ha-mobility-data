@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -29,6 +30,7 @@ from custom_components.mobility_data.zones import (
 )
 
 from .const import (
+    CONF_SHOW_ON_MAP,
     CONF_STATION_ID,
     DEFAULT_AREA_RADIUS,
     SUBENTRY_TYPE_STATION,
@@ -130,6 +132,8 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
     """Handle adding an area whose free-floating vehicles are counted."""
 
     default_radius = DEFAULT_AREA_RADIUS
+    # The area a placement step placed: its title, data and unique ID.
+    _placed: tuple[str, dict[str, Any], str] | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -160,17 +164,48 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
     async def async_circle_placed(
         self, title: str, data: dict[str, Any], unique_id: str
     ) -> SubentryFlowResult:
-        """Add the area, or update the one being reconfigured.
+        """Keep the placed area, then ask whether to show its vehicles on the map.
 
-        Moving onto another area's zone, tracker and radius, or circle, aborts
-        as already_configured.
+        As Home Assistant itself does when saving it, but before the question,
+        this aborts as already_configured when the area takes a new unique ID
+        that another subentry (another area's zone, tracker and radius, or
+        circle) already has. An area keeping its own unique ID isn't checked.
         """
-        if self.source == SOURCE_RECONFIGURE:
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                title=title,
-                data=data,
-                unique_id=unique_id,
-            )
-        return self.async_create_entry(title=title, data=data, unique_id=unique_id)
+        unchanged = (
+            self.source == SOURCE_RECONFIGURE
+            and unique_id == self._get_reconfigure_subentry().unique_id
+        )
+        if not unchanged and any(
+            subentry.unique_id == unique_id
+            for subentry in self._get_entry().subentries.values()
+        ):
+            return self.async_abort(reason="already_configured")
+        self._placed = (title, data, unique_id)
+        return await self.async_step_map()
+
+    async def async_step_map(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask whether to show the area's vehicles on the map, then save the area."""
+        assert self._placed is not None
+        title, data, unique_id = self._placed
+        if user_input is not None:
+            data = {**data, CONF_SHOW_ON_MAP: user_input[CONF_SHOW_ON_MAP]}
+            if self.source == SOURCE_RECONFIGURE:
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    title=title,
+                    data=data,
+                    unique_id=unique_id,
+                )
+            return self.async_create_entry(title=title, data=data, unique_id=unique_id)
+        shown: bool = self.source == SOURCE_RECONFIGURE and bool(
+            self._get_reconfigure_subentry().data.get(CONF_SHOW_ON_MAP, False)
+        )
+        return self.async_show_form(
+            step_id="map",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_SHOW_ON_MAP, default=shown): BooleanSelector()}
+            ),
+        )

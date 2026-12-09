@@ -19,23 +19,16 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import UnitOfLength
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import (
-    CircleKind,
-    circle_kind,
-    followed_entity_id,
-    subentry_circle,
-)
+from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
 from .area import nearest_m, vehicles_in
 from .const import CONF_STATION_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
@@ -311,19 +304,11 @@ class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
         """Compute the area, then follow its zone or tracker when it has one."""
         self._async_recompute()
         await super().async_added_to_hass()
-        if (entity_id := followed_entity_id(self._subentry)) is None:
-            return
-        # A tracker that lists only the zones it's in is placed at one of them,
-        # so a tracker area also follows every zone.
-        domains = (
-            set() if circle_kind(self._subentry) is CircleKind.ZONE else {ZONE_DOMAIN}
+        self.async_on_remove(
+            async_track_circles(
+                self.hass, [self._subentry], self._async_followed_changed
+            )
         )
-        tracked = async_track_state_change_filtered(
-            self.hass,
-            TrackStates(False, {entity_id}, domains),
-            self._async_followed_changed,
-        )
-        self.async_on_remove(tracked.async_remove)
 
     @callback
     def _async_recompute(self) -> None:

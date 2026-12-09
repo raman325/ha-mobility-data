@@ -44,6 +44,7 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.const import (
+    CONF_SHOW_ON_MAP,
     CONF_STATION_ID,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
@@ -842,6 +843,15 @@ async def _start_area_flow(hass: HomeAssistant, entry: MockConfigEntry) -> Any:
     )
 
 
+async def _answer_map(hass: HomeAssistant, result: Any, shown: bool = False) -> Any:
+    """Answer the map step that ends adding or changing an area."""
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "map"
+    return await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_SHOW_ON_MAP: shown}
+    )
+
+
 async def test_add_area_from_zone(
     hass: HomeAssistant, init_dockless: MockConfigEntry
 ) -> None:
@@ -860,9 +870,10 @@ async def test_add_area_from_zone(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ZONE: "zone.work"}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Work"
-    assert result["data"] == {CONF_ZONE: "zone.work"}
+    assert result["data"] == {CONF_ZONE: "zone.work", CONF_SHOW_ON_MAP: False}
     assert result["unique_id"] == "zone.work"
 
 
@@ -899,9 +910,10 @@ async def test_add_area_from_location(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_NAME: "Office", CONF_LOCATION: OFFICE}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Office"
-    assert result["data"] == OFFICE
+    assert result["data"] == {**OFFICE, CONF_SHOW_ON_MAP: False}
     assert result["unique_id"] == "40.71000,-74.01000,250"
 
 
@@ -920,8 +932,9 @@ async def test_add_area_from_location_without_radius(
             CONF_LOCATION: {CONF_LATITUDE: 40.71, CONF_LONGITUDE: -74.01},
         },
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {**OFFICE, CONF_RADIUS: 500}
+    assert result["data"] == {**OFFICE, CONF_RADIUS: 500, CONF_SHOW_ON_MAP: False}
     assert result["unique_id"] == "40.71000,-74.01000,500"
 
 
@@ -948,6 +961,7 @@ async def test_add_area_from_location_with_bad_radius(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_NAME: "Office", CONF_LOCATION: OFFICE}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
@@ -1033,12 +1047,16 @@ async def test_move_location_area(hass: HomeAssistant) -> None:
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_NAME: "New office", CONF_LOCATION: moved}
     )
+    assert result["step_id"] == "map"
+    # An area saved before the map existed counts as not shown.
+    assert result["data_schema"]({}) == {CONF_SHOW_ON_MAP: False}
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     subentry = entry.subentries["area_office"]
     assert subentry.title == "New office"
-    assert dict(subentry.data) == moved
+    assert dict(subentry.data) == {**moved, CONF_SHOW_ON_MAP: False}
     assert subentry.unique_id == "40.72000,-74.00000,300"
     # The update listener reloaded the system.
     assert entry.state is ConfigEntryState.LOADED
@@ -1058,12 +1076,14 @@ async def test_move_location_area_keeps_its_radius(hass: HomeAssistant) -> None:
             CONF_LOCATION: {CONF_LATITUDE: 40.72, CONF_LONGITUDE: -74.0},
         },
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert dict(entry.subentries["area_office"].data) == {
         CONF_LATITUDE: 40.72,
         CONF_LONGITUDE: -74.0,
         CONF_RADIUS: OFFICE[CONF_RADIUS],
+        CONF_SHOW_ON_MAP: False,
     }
     assert entry.subentries["area_office"].unique_id == "40.72000,-74.00000,250"
 
@@ -1120,11 +1140,12 @@ async def test_rename_location_area(hass: HomeAssistant) -> None:
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_NAME: "HQ", CONF_LOCATION: OFFICE}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     subentry = entry.subentries["area_office"]
     assert subentry.title == "HQ"
-    assert dict(subentry.data) == OFFICE
+    assert dict(subentry.data) == {**OFFICE, CONF_SHOW_ON_MAP: False}
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
@@ -1146,11 +1167,12 @@ async def test_change_zone_of_zone_area(hass: HomeAssistant) -> None:
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ZONE: "zone.depot"}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     subentry = entry.subentries["area_work"]
     assert subentry.title == "Depot"
-    assert dict(subentry.data) == {CONF_ZONE: "zone.depot"}
+    assert dict(subentry.data) == {CONF_ZONE: "zone.depot", CONF_SHOW_ON_MAP: False}
     assert subentry.unique_id == "zone.depot"
 
 
@@ -1256,9 +1278,10 @@ async def test_add_area_following_a_tracker(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], ALEX_AREA
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Alex (300 m)"
-    assert result["data"] == ALEX_AREA
+    assert result["data"] == {**ALEX_AREA, CONF_SHOW_ON_MAP: False}
     assert result["unique_id"] == "person.alex,300"
 
 
@@ -1295,6 +1318,7 @@ async def test_add_area_following_a_tracker_with_bad_radius(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], ALEX_AREA
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
@@ -1332,6 +1356,7 @@ async def test_change_tracker_of_tracker_area(hass: HomeAssistant) -> None:
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 800}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     subentry = entry.subentries["area_alex"]
@@ -1339,6 +1364,7 @@ async def test_change_tracker_of_tracker_area(hass: HomeAssistant) -> None:
     assert dict(subentry.data) == {
         CONF_ENTITY_ID: "device_tracker.phone",
         CONF_RADIUS: 800,
+        CONF_SHOW_ON_MAP: False,
     }
     assert subentry.unique_id == "device_tracker.phone,800"
 
@@ -1361,11 +1387,16 @@ async def test_change_radius_of_tracker_area(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: radius}
     )
+    result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     subentry = entry.subentries["area_alex"]
     assert subentry.title == title
-    assert dict(subentry.data) == {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: radius}
+    assert dict(subentry.data) == {
+        CONF_ENTITY_ID: "person.alex",
+        CONF_RADIUS: radius,
+        CONF_SHOW_ON_MAP: False,
+    }
     assert subentry.unique_id == unique_id
 
 
@@ -1422,3 +1453,68 @@ async def test_change_tracker_to_configured_tracker(hass: HomeAssistant) -> None
     assert result["reason"] == "already_configured"
     assert dict(entry.subentries["area_alex"].data) == ALEX_AREA
     assert entry.subentries["area_alex"].unique_id == "person.alex,300"
+
+
+async def test_add_area_shown_on_map(
+    hass: HomeAssistant, init_dockless: MockConfigEntry
+) -> None:
+    """Test the map step, off by default, keeps the choice in the area's data."""
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    result = await _start_area_flow(hass, init_dockless)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "zone"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ZONE: "zone.work"}
+    )
+    assert result["step_id"] == "map"
+    assert result["data_schema"]({}) == {CONF_SHOW_ON_MAP: False}
+
+    result = await _answer_map(hass, result, shown=True)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_ZONE: "zone.work", CONF_SHOW_ON_MAP: True}
+    assert result["unique_id"] == "zone.work"
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.parametrize(
+    ("data", "unique_id", "answer"),
+    [
+        (
+            OFFICE,
+            "40.71000,-74.01000,250",
+            {CONF_NAME: "Office", CONF_LOCATION: OFFICE},
+        ),
+        ({CONF_ZONE: "zone.work"}, "zone.work", {CONF_ZONE: "zone.work"}),
+        (ALEX_AREA, "person.alex,300", ALEX_AREA),
+    ],
+    ids=["map_spot", "zone", "tracker"],
+)
+async def test_change_area_starts_from_its_map_choice(
+    hass: HomeAssistant,
+    data: dict[str, Any],
+    unique_id: str,
+    answer: dict[str, Any],
+) -> None:
+    """Test changing an area shown on the map starts the map step checked."""
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    shown = {**data, CONF_SHOW_ON_MAP: True}
+    entry = await _setup_dockless_with(
+        hass, [_area("area_x", "Area", shown, unique_id)]
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_x")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], answer
+    )
+    assert result["step_id"] == "map"
+    assert result["data_schema"]({}) == {CONF_SHOW_ON_MAP: True}
+
+    result = await _answer_map(hass, result, shown=False)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert dict(entry.subentries["area_x"].data) == {
+        **data,
+        CONF_SHOW_ON_MAP: False,
+    }

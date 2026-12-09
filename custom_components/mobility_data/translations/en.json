@@ -171,6 +171,15 @@
             "name": "Shown as the area's device name."
           }
         },
+        "map": {
+          "data": {
+            "show_on_map": "Show the area's vehicles on the map"
+          },
+          "data_description": {
+            "show_on_map": "Each rentable vehicle in the area appears on map cards that show `geo_location_sources: [mobility_data]`. Home Assistant records them unless you exclude `geo_location` from the recorder."
+          },
+          "title": "Vehicles on the map"
+        },
         "move": {
           "data": {
             "location": "Location",
@@ -508,6 +517,32 @@
     "device_tracker": {
       "next_vehicle": {
         "name": "Next vehicle"
+      }
+    },
+    "geo_location": {
+      "cargo_bike": {
+        "name": "Cargo bike"
+      },
+      "car": {
+        "name": "Car"
+      },
+      "classic_bike": {
+        "name": "Classic bike"
+      },
+      "e_bike": {
+        "name": "E-bike"
+      },
+      "moped": {
+        "name": "Moped"
+      },
+      "other_vehicle": {
+        "name": "Other vehicle"
+      },
+      "scooter": {
+        "name": "Scooter"
+      },
+      "vehicle": {
+        "name": "Vehicle"
       }
     },
     "sensor": {

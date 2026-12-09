@@ -35,6 +35,7 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.area import vehicles_in
 from custom_components.mobility_data.gbfs.const import (
+    CONF_SHOW_ON_MAP,
     CONF_STATION_ID,
     SUBENTRY_TYPE_AREA,
     SUBENTRY_TYPE_STATION,
@@ -623,8 +624,12 @@ async def test_tracker_area_follows_its_new_tracker(hass: HomeAssistant) -> None
     entry = await _setup_alex_area(hass)
     nearest = "sensor.alex_500_m_nearest_vehicle"
     result = await entry.start_subentry_reconfigure_flow(hass, "area_1")
-    await hass.config_entries.subentries.async_configure(
+    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500}
+    )
+    assert result["step_id"] == "map"
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_SHOW_ON_MAP: False}
     )
     await hass.async_block_till_done()
     assert float(hass.states.get(nearest).state) == pytest.approx(111.2, abs=0.1)
