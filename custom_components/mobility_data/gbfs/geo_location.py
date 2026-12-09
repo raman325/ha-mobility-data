@@ -441,12 +441,10 @@ def async_setup_geo_location(
         if subentry.subentry_type == SUBENTRY_TYPE_AREA
         and subentry.data.get(CONF_SHOW_ON_MAP, False)
     ]
-    if areas:
-        GbfsMapManager(
-            hass,
-            entry,
-            areas,
-            async_get_current_platform(),
-            hass.data.setdefault(DATA_ENTITY_IDS, _EntityIds(hass)),
-            async_add_entities,
-        ).async_start()
+    if not areas:
+        return
+    if (entity_ids := hass.data.get(DATA_ENTITY_IDS)) is None:
+        entity_ids = hass.data[DATA_ENTITY_IDS] = _EntityIds(hass)
+    GbfsMapManager(
+        hass, entry, areas, async_get_current_platform(), entity_ids, async_add_entities
+    ).async_start()

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
@@ -449,6 +449,36 @@ async def test_freed_entity_ids_are_reused_lowest_first(
     assert scooters() == {"geo_location.scooter", "geo_location.scooter_2"}
 
 
+async def test_entity_id_freed_while_others_stay_is_reused(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new event takes the entity ID one of several alike freed."""
+    mock_feed(aioclient_mock, "v3_dockless")
+    await _setup(hass, _area("home", HOME_AREA))
+
+    def replace_sc1(document: dict[str, Any]) -> None:
+        vehicles = document["data"]["vehicles"]
+        sc1 = next(v for v in vehicles if v["vehicle_id"] == "sc1")
+        vehicles.remove(sc1)
+        vehicles.append({**sc1, "vehicle_id": "sc8", "lat": 40.7008})
+
+    await serve_edited_feed(
+        hass, aioclient_mock, {"vehicle_status": replace_sc1}, "v3_dockless"
+    )
+    await _poll(hass, freezer)
+    assert {
+        state.entity_id: state.attributes["latitude"]
+        for state in hass.states.async_all("geo_location")
+    } == {
+        "geo_location.scooter": 40.7008,
+        "geo_location.scooter_2": 40.703,
+        "geo_location.e_bike": 40.7,
+    }
+    _assert_ids_held(hass)
+
+
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_update_while_unloading_adds_no_event(hass: HomeAssistant) -> None:
     """Test an update between the events' removal and the unload's end adds none.
@@ -865,3 +895,29 @@ async def test_blank_type_name_is_no_name(
         ("geo_location.scooter", "Scooter"),
         ("geo_location.scooter_2", "Scooter"),
     ]
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+@pytest.mark.parametrize("adding_waits", [False, True])
+async def test_reload_keeps_the_entity_ids(
+    hass: HomeAssistant, adding_waits: bool
+) -> None:
+    """Test reloading a system gives its events the entity IDs they had."""
+    entry = await _setup(hass, _area("home", HOME_AREA))
+    before = {
+        state.entity_id: state.attributes["latitude"]
+        for state in hass.states.async_all("geo_location")
+    }
+    with _adding_waits_once() if adding_waits else nullcontext():
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    assert {
+        state.entity_id: state.attributes["latitude"]
+        for state in hass.states.async_all("geo_location")
+    } == before
+    assert set(before) == {
+        "geo_location.scooter",
+        "geo_location.scooter_2",
+        "geo_location.e_bike",
+    }
+    _assert_ids_held(hass)
