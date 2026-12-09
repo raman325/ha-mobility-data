@@ -1,17 +1,39 @@
 """Tests for the GBFS area helpers."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import Mock, patch
 
+from aiohttp import ClientError
 from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from homeassistant.components.zone import ZoneEntityStateAttribute
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ZONE, EntityStateAttribute
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import async_get_platforms
+
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gbfs.area import (
+    AreaVehicles,
     distances_in,
     nearest_m,
     vehicles_in,
     vehicles_in_any,
+)
+
+from . import (
+    DOCKLESS_TYPES_URL,
+    DOCKLESS_VEHICLES_URL,
+    HOME_AREA,
+    area_subentry,
+    mock_feed,
+    serve_edited_feed,
+    setup_dockless,
 )
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
@@ -129,3 +151,184 @@ def test_distances_in_keeps_feed_order() -> None:
         (vehicle.id, round(distance, 1))
         for vehicle, distance in distances_in(HOME, [far, reserved, near], NOW)
     ] == [("far", 333.6), ("near", 111.2)]
+
+
+WORK_ZONE = {
+    EntityStateAttribute.LATITUDE: 40.7,
+    EntityStateAttribute.LONGITUDE: -74.0,
+    ZoneEntityStateAttribute.RADIUS: 500,
+    ATTR_FRIENDLY_NAME: "Work",
+}
+
+
+def _ranking(area: AreaVehicles) -> list[tuple[str, float]]:
+    return [(vehicle.id, round(distance, 1)) for vehicle, distance in area.ranked]
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_vehicles_rank_nearest_first(hass: HomeAssistant) -> None:
+    """Test an area ranks the vehicles it counts, nearest first."""
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    area = entry.runtime_data.areas["area_1"]
+    assert area.available
+    assert area.circle == Circle(latitude=40.7, longitude=-74.0, radius_m=500)
+    assert _ranking(area) == [("sc1", 111.2), ("sc2", 333.6), ("eb1", 337.2)]
+    assert {
+        type_id: vehicle_type.name
+        for type_id, vehicle_type in area.vehicle_types.items()
+    } == {"scooter": "Scooter", "ebike": "E-bike"}
+
+
+async def test_area_vehicles_ties_keep_feed_order(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test equally near vehicles keep the feed's order, not their IDs'."""
+
+    def tie(document: dict[str, Any]) -> None:
+        for vehicle in document["data"]["vehicles"]:
+            if vehicle["vehicle_id"] == "eb1":
+                vehicle["lat"], vehicle["lon"] = 40.701, -74.0
+
+    await serve_edited_feed(
+        hass, aioclient_mock, {"vehicle_status": tie}, "v3_dockless"
+    )
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    assert _ranking(entry.runtime_data.areas["area_1"]) == [
+        ("sc1", 111.2),
+        ("eb1", 111.2),
+        ("sc2", 333.6),
+    ]
+
+
+@pytest.mark.parametrize("failing_url", [DOCKLESS_TYPES_URL, DOCKLESS_VEHICLES_URL])
+async def test_area_vehicles_unavailable_while_polls_fail(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, failing_url: str
+) -> None:
+    """Test a failed poll, or a failed vehicle fetch, clears the ranking."""
+    mock_feed(aioclient_mock, "v3_dockless")
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    area = entry.runtime_data.areas["area_1"]
+    listener = Mock()
+    area.async_add_listener(listener)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(failing_url, exc=ClientError())
+    mock_feed(aioclient_mock, "v3_dockless")
+    await entry.runtime_data.async_refresh()
+    assert not area.available
+    assert area.ranked == []
+    listener.assert_called_once_with()
+
+    aioclient_mock.clear_requests()
+    mock_feed(aioclient_mock, "v3_dockless")
+    await entry.runtime_data.async_refresh()
+    assert area.available
+    assert len(area.ranked) == 3
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_vehicles_follow_the_circle(hass: HomeAssistant) -> None:
+    """Test an area re-ranks when its circle moves or goes, not on other changes."""
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    entry = await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    area = entry.runtime_data.areas["area_1"]
+    listener = Mock()
+    area.async_add_listener(listener)
+
+    # Someone entering the zone moves nothing.
+    hass.states.async_set("zone.work", "1", WORK_ZONE)
+    await hass.async_block_till_done()
+    listener.assert_not_called()
+
+    hass.states.async_set(
+        "zone.work", "1", {**WORK_ZONE, EntityStateAttribute.LATITUDE: 40.72}
+    )
+    await hass.async_block_till_done()
+    listener.assert_called_once_with()
+    assert _ranking(area) == [("sc5", 0.0)]
+
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+    assert not area.available
+    assert area.circle is None
+    assert area.ranked == []
+    assert listener.call_count == 2
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_vehicles_notify_until_their_listener_is_removed(
+    hass: HomeAssistant,
+) -> None:
+    """Test listeners hear each poll until they stop listening."""
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    area = entry.runtime_data.areas["area_1"]
+    listener = Mock()
+    remove = area.async_add_listener(listener)
+    await entry.runtime_data.async_refresh()
+    listener.assert_called_once_with()
+
+    remove()
+    await entry.runtime_data.async_refresh()
+    listener.assert_called_once_with()
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_vehicles_inert_while_unloading(hass: HomeAssistant) -> None:
+    """Test an update between the entities' removal and the unload's end changes nothing.
+
+    Unloading removes the platforms' entities before it stops the listeners.
+    """
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    coordinator = entry.runtime_data
+    area = coordinator.areas["area_1"]
+    listener = Mock()
+    area.async_add_listener(listener)
+    data = coordinator.data
+    assert data.vehicles is not None
+    extra = replace(data.vehicles[0], id="extra", latitude=40.7001)
+    (sensors,) = (
+        platform
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.domain == "sensor"
+    )
+    reset = sensors.async_reset
+
+    async def reset_then_update() -> None:
+        await reset()
+        coordinator.async_set_updated_data(
+            replace(data, vehicles=(*data.vehicles, extra))
+        )
+
+    with patch.object(sensors, "async_reset", reset_then_update):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    listener.assert_not_called()
+    assert "extra" not in {vehicle.id for vehicle, _distance in area.ranked}
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_area_vehicles_inert_after_a_failed_unload(hass: HomeAssistant) -> None:
+    """Test an update after an unload failed past the entities' removal changes nothing.
+
+    The listeners are only stopped when unloading succeeds.
+    """
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    coordinator = entry.runtime_data
+    area = coordinator.areas["area_1"]
+    listener = Mock()
+    area.async_add_listener(listener)
+    data = coordinator.data
+    assert data.vehicles is not None
+    extra = replace(data.vehicles[0], id="extra", latitude=40.7001)
+    (sensors,) = (
+        platform
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.domain == "sensor"
+    )
+    with patch.object(sensors, "async_reset", side_effect=RuntimeError("stuck")):
+        assert not await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.FAILED_UNLOAD
+
+    coordinator.async_set_updated_data(replace(data, vehicles=(*data.vehicles, extra)))
+    await hass.async_block_till_done()
+    listener.assert_not_called()
+    assert "extra" not in {vehicle.id for vehicle, _distance in area.ranked}

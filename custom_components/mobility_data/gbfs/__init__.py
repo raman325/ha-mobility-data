@@ -9,6 +9,8 @@ from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from custom_components.mobility_data.client import failure_text, url_without_credentials
 from custom_components.mobility_data.const import DOMAIN
 
+from .area import AreaVehicles
+from .const import SUBENTRY_TYPE_AREA
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
 from .system import async_open_system
 
@@ -36,3 +38,8 @@ async def async_setup_gbfs_entry(hass: HomeAssistant, entry: GbfsConfigEntry) ->
     coordinator = GbfsCoordinator(hass, entry, feed, system)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+    # Before the platforms: their area entities read the rankings.
+    for subentry_id, subentry in entry.subentries.items():
+        if subentry.subentry_type == SUBENTRY_TYPE_AREA:
+            area = coordinator.areas[subentry_id] = AreaVehicles(hass, entry, subentry)
+            area.async_start()
