@@ -124,8 +124,8 @@ fails, the dialog says why and nothing is added.
 - To change an area, use **Change area**.
 - A map area can be moved or renamed.
 - A zone area can be pointed at another zone. If the zone is deleted or its
-  entity ID is renamed, the area's sensors are unavailable until a zone
-  with that entity ID exists again or you pick another zone.
+  entity ID is renamed, the area's sensors and trackers are unavailable until
+  a zone with that entity ID exists again or you pick another zone.
 - A tracker area can follow another person or device tracker, or get a new
   radius.
 - Any area can be set to show or hide its vehicles on the map, in the last
@@ -139,9 +139,9 @@ fails, the dialog says why and nothing is added.
 - An older scanner that reports only being home is placed at home.
 - If the tracker reports neither coordinates (finite numbers) nor a zone (a
   person away without GPS), is unknown or unavailable, or is deleted, the
-  area's sensors are unavailable until it can be placed again.
-- If the tracker's entity ID is renamed, the area's sensors are unavailable
-  until a tracker with that entity ID exists again or you pick another
+  area's sensors and trackers are unavailable until it can be placed again.
+- If the tracker's entity ID is renamed, the area's sensors and trackers are
+  unavailable until a tracker with that entity ID exists again or you pick another
   tracker.
 - For how the tracker's position stays in Home Assistant, see
   [Positions](#positions).
@@ -158,9 +158,40 @@ fails, the dialog says why and nothing is added.
   ends between two polls is counted until the next one.
 - Vehicles parked at a station aren't counted in areas. The station's
   sensors count them.
-- There are no per-vehicle sensors: GBFS rotates vehicle IDs after each
-  trip. An area can show each vehicle on the map instead (see
+- There are no lasting per-vehicle entities: GBFS systems give a vehicle a
+  new ID after each trip. The closest-vehicle trackers follow ranks (see
+  [Closest vehicles](#closest-vehicles)), and an area can show each vehicle
+  on the map for as long as it's free (see
   [Vehicles on the map](#vehicles-on-the-map)).
+
+#### Closest vehicles
+
+Each area has three device trackers: its closest, 2nd closest and 3rd
+closest vehicle, out of the vehicles the area counts. Only the closest is
+enabled at first; enable the others from the area's device.
+
+- A tracker follows a rank, not a vehicle. When the closest vehicle is
+  rented, the next one moves up.
+- The tracker's state is the zone the vehicle is in, as for any device
+  tracker.
+- Its attributes: `distance`, from the area's center, is always shown. The
+  others are left out when the system doesn't publish them:
+  - `vehicle_type`: the type's name, as the system publishes it. Also left
+    out when the name is blank.
+  - `vehicle_group`: the kind of vehicle (classic bike, e-bike, cargo bike,
+    scooter, moped, car, other vehicle). Also left out when the vehicle's
+    type is unknown.
+  - `current_range`: how far the vehicle can go on its charge or fuel.
+  - `current_fuel_percent`: the charge or fuel left, on GBFS's scale of 0
+    to 1, as published: 0.65 means 65%.
+  - `rental_uris`: links to rent the vehicle in the operator's apps or
+    website. They aren't recorded.
+- `distance` and `current_range` carry no unit: they are in meters, or in
+  feet when Home Assistant uses US customary units.
+- A tracker without a vehicle at its rank is unavailable, and so are all
+  three while a poll, or only its vehicle fetch, fails.
+- The closest tracker's `distance` always equals the "Nearest vehicle"
+  sensor.
 
 #### Vehicles on the map
 
@@ -418,7 +449,7 @@ come back.
   shorter, so a file that updates less often than every minute is fetched
   less often.
 - Vehicles are fetched only while the system has an area. If the vehicles
-  can't be fetched, only the area sensors become unavailable.
+  can't be fetched, only the area sensors and trackers become unavailable.
 
 ### Transit departures
 

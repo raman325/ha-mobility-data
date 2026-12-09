@@ -82,6 +82,7 @@ hides the area's vehicles on the map.
 | Vehicles available | Free-floating vehicles inside the circle |
 | One count per vehicle group | As for a station |
 | Nearest vehicle | Distance from the circle's center to the closest counted vehicle; unknown when no vehicle is inside |
+| Closest vehicle, 2nd closest vehicle, 3rd closest vehicle (device trackers) | Where each of the three closest counted vehicles is, with its distance, type, range, fuel and rental links; the 2nd and 3rd are disabled at first |
 
 Vehicles parked at a station aren't counted in areas; the station's sensors
 count them.
