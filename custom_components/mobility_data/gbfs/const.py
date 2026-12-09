@@ -19,3 +19,11 @@ STATION_FILE = "station_information"
 VEHICLE_FILES = frozenset({"vehicle_status", "free_bike_status"})
 
 UPDATE_INTERVAL = timedelta(seconds=60)
+
+# The translation keys of an area's closest, second and third closest vehicle
+# trackers, by slot.
+CLOSEST_VEHICLE_KEYS = (
+    "closest_vehicle",
+    "second_closest_vehicle",
+    "third_closest_vehicle",
+)

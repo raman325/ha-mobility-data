@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 import math
-from typing import Any
+from typing import Any, cast
 
 from aiomobilitydatabase import Circle
 import probatio
@@ -83,18 +83,11 @@ UNNAMED_LOCATION_SCHEMA = probatio.Schema(
     }
 )
 
-
-def tracker_selector(excluded: list[str] | None = None) -> EntitySelector:
-    """Return the picker of a person or device tracker, without ``excluded``."""
-    config = EntitySelectorConfig(domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN])
-    if excluded:
-        config["exclude_entities"] = excluded
-    return EntitySelector(config)
-
-
 TRACKER_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_ENTITY_ID): tracker_selector(),
+        probatio.Required(CONF_ENTITY_ID): EntitySelector(
+            EntitySelectorConfig(domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN])
+        ),
         probatio.Required(CONF_RADIUS): NumberSelector(
             NumberSelectorConfig(
                 min=1,
@@ -106,6 +99,30 @@ TRACKER_SCHEMA = probatio.Schema(
         ),
     }
 )
+
+
+def without_trackers(schema: probatio.Schema, excluded: list[str]) -> probatio.Schema:
+    """Return a tracker step's schema with ``excluded`` left out of its picker.
+
+    Everything else stays: the picker's other settings, the fields with their
+    markers in their order, and the schema's own settings. (``extend`` would
+    move the picker last, behind a new marker.)
+    """
+    return probatio.Schema(
+        {
+            key: EntitySelector(
+                cast(
+                    EntitySelectorConfig,
+                    {**value.config, "exclude_entities": excluded},
+                )
+            )
+            if key == CONF_ENTITY_ID
+            else value
+            for key, value in schema.schema.items()
+        },
+        required=schema.required,
+        extra=schema.extra,
+    )
 
 
 class CircleKind(StrEnum):
@@ -479,19 +496,13 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                     data,
                     tracker_unique_id(data),
                 )
-        schema = self.tracker_schema
-        if excluded:
-            # The same fields in the same order, the picker without them.
-            schema = probatio.Schema(
-                {
-                    key: tracker_selector(excluded) if key == CONF_ENTITY_ID else value
-                    for key, value in schema.schema.items()
-                }
-            )
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                schema, user_input or current
+                without_trackers(self.tracker_schema, excluded)
+                if excluded
+                else self.tracker_schema,
+                user_input or current,
             ),
             errors=errors,
         )
