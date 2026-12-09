@@ -87,6 +87,30 @@ count them.
 
 More: [details](docs/details.md#areas).
 
+### Vehicles on the map
+
+An area can show its free vehicles on the map: tick **Show the area's
+vehicles on the map** when adding the area, or change the area later. Each
+vehicle appears on a map card that shows the `mobility_data` source:
+
+```yaml
+type: map
+geo_location_sources:
+  - mobility_data
+```
+
+Vehicles come and go with every ride, and Home Assistant records each one.
+To keep them out of the recorder:
+
+```yaml
+recorder:
+  exclude:
+    domains:
+      - geo_location
+```
+
+More: [details](docs/details.md#vehicles-on-the-map).
+
 ## Transit (GTFS)
 
 ### Stops

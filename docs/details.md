@@ -156,8 +156,31 @@ fails, the dialog says why and nothing is added.
   ends between two polls is counted until the next one.
 - Vehicles parked at a station aren't counted in areas. The station's
   sensors count them.
-- There are no per-vehicle entities: GBFS rotates vehicle IDs after each
-  trip.
+- There are no per-vehicle sensors: GBFS rotates vehicle IDs after each
+  trip. An area can show each vehicle on the map instead (see
+  [Vehicles on the map](#vehicles-on-the-map)).
+
+#### Vehicles on the map
+
+- Only the vehicles the area's sensors count appear: rentable free-floating
+  vehicles inside an area set to show them.
+- A vehicle inside several such areas of a system appears once. Its state is
+  its distance from the nearest of their centers, in meters, or in feet when
+  Home Assistant uses US customary units.
+- An event is named after the vehicle's type: the name the system publishes,
+  else the kind of vehicle ("E-bike", "Scooter"), else "Vehicle".
+- While a poll fails, or only its vehicle fetch does, no vehicles are shown:
+  their positions can't be trusted. They're back at the next poll that
+  works.
+- Events aren't in the entity registry, and their entity IDs aren't stable:
+  a map card finds them by their source, not by ID.
+- To change only the checkbox, change the area and submit its place as it
+  is: the map step comes after it.
+- The positions aren't recorded. The events are, unless you exclude them
+  with `recorder: exclude: domains: [geo_location]`. That leaves out every
+  `geo_location` source: the recorder can't filter by source, and the
+  events' entity IDs are named after vehicle types, not after this
+  integration.
 
 ## Transit (GTFS)
 
