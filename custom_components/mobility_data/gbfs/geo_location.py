@@ -13,7 +13,7 @@ from homeassistant.components.geo_location import (
     GeolocationEntityStateAttribute,
     GeolocationEvent,
 )
-from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import (
     DEVICE_DEFAULT_NAME,
     MAX_LENGTH_STATE_ENTITY_ID,
@@ -34,6 +34,7 @@ from homeassistant.helpers.entity_platform import (
     async_get_current_platform,
 )
 from homeassistant.util import dt as dt_util, slugify
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.unit_conversion import DistanceConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM, UnitSystem
 
@@ -97,7 +98,9 @@ class GbfsVehicleEvent(GeolocationEvent):
         )
         group = None if vehicle_type is None else vehicle_group(vehicle_type)
         key, self._attr_icon = VEHICLE_EVENT if group is None else GROUP_EVENTS[group]
-        self._published_name = None if vehicle_type is None else vehicle_type.name
+        published = None if vehicle_type is None else vehicle_type.name
+        # A blank name is no name.
+        self._published_name = published if published and published.strip() else None
         if self._published_name:
             self._attr_name = self._published_name
         else:
@@ -155,19 +158,29 @@ class GbfsVehicleEvent(GeolocationEvent):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Note the event is shown, or remove it if its vehicle left meanwhile."""
+        """Note the event is shown, or remove it if it shouldn't be anymore.
+
+        That's when its vehicle left meanwhile, or when its system started
+        unloading: unloading removes only the events already added, so one
+        whose add was under way would stay.
+        """
         await super().async_added_to_hass()
         self.added = True
-        if self.gone:
+        if self.gone or not _is_running(self._config_entry):
             # Not at once: the platform writes the state after this returns.
             self.async_remove_in_task(eager_start=False)
+
+    @property
+    def _config_entry(self) -> ConfigEntry:
+        """Return the config entry of the event's platform, once added."""
+        entry = self.platform.config_entry
+        assert entry is not None
+        return entry
 
     @callback
     def async_remove_in_task(self, *, eager_start: bool = True) -> None:
         """Remove the event in a task of its config entry."""
-        entry = self.platform.config_entry
-        assert entry is not None
-        entry.async_create_task(
+        self._config_entry.async_create_task(
             self.hass,
             self.async_remove(),
             f"{DOMAIN} remove {self.entity_id}",
@@ -175,28 +188,47 @@ class GbfsVehicleEvent(GeolocationEvent):
         )
 
 
+def _is_running(entry: ConfigEntry) -> bool:
+    """Return whether a system is set up or setting up, not unloading or unloaded."""
+    return entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
+
+
 class _EntityIds:
-    """Picks the events' entity IDs the way Home Assistant does, without its search.
+    """Picks map events' entity IDs the way Home Assistant does, without its search.
 
     Events share names and have no unique IDs, so for each event Home
     Assistant tries ``<name>``, ``<name>_2``, ``<name>_3``, … until one is
     free: quadratic in the events of one name, all in the event loop. This
     picks by the same rule, the lowest free number first, from the numbers
-    of each name this system holds and those it freed. So the IDs are those
-    Home Assistant gives events added one by one, but for the cut names
-    :meth:`_entity_id` describes. An ID is fixed when handed out, though:
-    should another entity take it before the event is added, the platform
-    doesn't add the event (see ``GbfsMapManager._async_event_ended``).
+    of each name it holds and those it freed. So the IDs are those Home
+    Assistant gives events added one by one, but for the cut names
+    :meth:`_entity_id` describes.
+
+    One serves every system (see :data:`DATA_ENTITY_IDS`): systems often
+    share names, and each would see the other's numbers as taken by some
+    other entity, trying them all at every event, and could hand out the
+    same ID to events not added yet. It holds no system: only Home Assistant
+    and its numbers, which removed events free, so a system reloading frees
+    and takes its numbers like any other. A name's numbers are forgotten
+    once none is held, so nothing stays once every system has unloaded.
+
+    An ID is fixed when handed out, though. Should another entity have a
+    state for it by the time the event is added, the platform doesn't add
+    the event (see ``GbfsMapManager._async_event_ended``); should another
+    entity have registered it, the platform adds the event under an ID of
+    its own picking instead (``scooter_3`` becomes ``scooter_3_2``).
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize with no numbers held."""
         self._hass = hass
         self._registry = er.async_get(hass)
-        # For each preferred entity ID: the lowest number not tried yet, and
-        # the numbers below it not held (freed, or taken by other entities).
+        # For each preferred entity ID: the lowest number not tried yet, the
+        # numbers below it not held (freed, or taken by other entities), and
+        # how many numbers are held.
         self._next: dict[str, int] = {}
         self._free: dict[str, list[int]] = {}
+        self._holders: dict[str, int] = {}
         # The IDs handed out and not freed yet: their events may not have
         # been added, so neither states nor the registry know them yet.
         self._held: set[str] = set()
@@ -247,13 +279,23 @@ class _EntityIds:
             heappush(free, candidate)
         entity_id = self._entity_id(preferred, number)
         self._held.add(entity_id)
+        self._holders[preferred] = self._holders.get(preferred, 0) + 1
 
         @callback
         def async_free() -> None:
             self._held.discard(entity_id)
-            heappush(free, number)
+            if holders := self._holders[preferred] - 1:
+                self._holders[preferred] = holders
+                heappush(free, number)
+                return
+            # None held: trying from 1 again finds the same lowest free one.
+            del self._holders[preferred], self._next[preferred], self._free[preferred]
 
         return entity_id, async_free
+
+
+# The map events' entity IDs, shared by every system.
+DATA_ENTITY_IDS: HassKey[_EntityIds] = HassKey(f"{DOMAIN}_map_entity_ids")
 
 
 class GbfsMapManager:
@@ -265,6 +307,7 @@ class GbfsMapManager:
         entry: GbfsConfigEntry,
         areas: list[ConfigSubentry],
         platform: EntityPlatform,
+        entity_ids: _EntityIds,
         async_add_entities: AddConfigEntryEntitiesCallback,
     ) -> None:
         """Initialize the manager for the areas shown on the map."""
@@ -274,7 +317,7 @@ class GbfsMapManager:
         self._platform = platform
         self._async_add_entities = async_add_entities
         self._events: dict[str, GbfsVehicleEvent] = {}
-        self._entity_ids = _EntityIds(hass)
+        self._entity_ids = entity_ids
         # The areas' circles at the last recompute: None for an area without.
         self._circles: list[Circle | None] = []
 
@@ -319,10 +362,7 @@ class GbfsMapManager:
         removes the events before it stops the listeners, and a failed
         unload may have removed them without stopping the listeners at all.
         """
-        if self._entry.state not in (
-            ConfigEntryState.LOADED,
-            ConfigEntryState.SETUP_IN_PROGRESS,
-        ):
+        if not _is_running(self._entry):
             return
         coordinator = self._entry.runtime_data
         data = coordinator.data
@@ -403,5 +443,10 @@ def async_setup_geo_location(
     ]
     if areas:
         GbfsMapManager(
-            hass, entry, areas, async_get_current_platform(), async_add_entities
+            hass,
+            entry,
+            areas,
+            async_get_current_platform(),
+            hass.data.setdefault(DATA_ENTITY_IDS, _EntityIds(hass)),
+            async_add_entities,
         ).async_start()
