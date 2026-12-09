@@ -3,8 +3,6 @@
 from datetime import timedelta
 
 CONF_STATION_ID = "station_id"
-# Discovery data: the system the feeds step checked.
-CONF_SYSTEM_ID = "system_id"
 
 SUBENTRY_TYPE_STATION = "station"
 SUBENTRY_TYPE_AREA = "area"

@@ -19,17 +19,14 @@ README's.
   catalog ID.
 - A system the catalog gives no bounding box for can't be found this way;
   add it by its URL instead.
-- Each system you pick is checked and then offered under **Discovered** on
-  the integrations page, where you add it.
-- The closing message names any pick that wasn't offered and why: it can't
-  be read, it's already added, it's already waiting under Discovered, or
-  you picked the same system twice.
-- A system you once ignored is offered again when you pick it, and stays
-  ignored unless you add it.
+- The system you pick is read before it's added. If it can't be read, the
+  list stays open and says why, so you can pick another.
+- A system you once ignored is listed, and picking it adds it.
 
 #### Transit feeds in the search
 
-The search lists transit feeds too, under **Transit schedules (GTFS)**.
+The search lists transit feeds too, after the bike and scooter share
+systems.
 
 - These aren't listed:
   - feeds the catalog gives a status other than active (inactive,
@@ -39,10 +36,10 @@ The search lists transit feeds too, under **Transit schedules (GTFS)**.
     can't be fetched (a catalog feed's schedule is downloaded from that
     copy, not from the producer);
   - ones you already added.
-- A feed with no status is listed.
+- A feed with no status is listed, as is one you once ignored; picking
+  that one adds it.
 - A feed whose bounding box is more than 200 km corner to corner is marked
   "(large region)".
-- Transit picks are offered under **Discovered** without a check.
 - When you add one whose realtime feeds need an API key, you're asked for
   it, with a link to the producer's instructions or, when the catalog has
   none, to the feed's catalog page. The key is checked with the producer
@@ -51,7 +48,6 @@ The search lists transit feeds too, under **Transit schedules (GTFS)**.
 ### Enter a GBFS URL
 
 - Enter the system's auto-discovery URL, usually ending in `gbfs.json`.
-- A pending offer doesn't stop you from adding a system this way.
 
 ### Which GBFS systems can be added
 

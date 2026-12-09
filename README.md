@@ -24,11 +24,9 @@ Go to **Settings > Devices & services > Add integration > MobilityData (GTFS &
 GBFS)** and choose one of:
 
 - **Find feeds near a location.** Draw a circle on the map. Bike and
-  scooter share systems, and transit feeds under **Transit schedules
-  (GTFS)**, whose coverage in the
+  scooter share systems, then transit feeds, whose coverage in the
   [Mobility Database](https://mobilitydatabase.org) catalog reaches into the
-  circle are listed, nearest first. Each one you pick is offered under
-  **Discovered** on the integrations page, where you add it.
+  circle are listed, nearest first. Pick one to add it.
 - **Enter a bike or scooter share's GBFS URL**: the system's auto-discovery
   URL, usually ending in `gbfs.json`.
 - **Enter a transit feed's GTFS URLs**: the schedule (a zip file) and,
