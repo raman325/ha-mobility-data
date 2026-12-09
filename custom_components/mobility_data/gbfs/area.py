@@ -1,6 +1,6 @@
 """Free-floating vehicles inside an area subentry's circle."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 from aiomobilitydatabase import Circle
@@ -40,3 +40,26 @@ def nearest_m(circle: Circle, vehicles: Iterable[GbfsVehicle]) -> float | None:
         ),
         default=None,
     )
+
+
+def map_vehicles(
+    circles: Iterable[Circle], vehicles: Sequence[GbfsVehicle], now: datetime
+) -> dict[str, tuple[GbfsVehicle, float]]:
+    """Return the vehicles inside any circle, each with its nearest center's distance.
+
+    The same vehicles :func:`vehicles_in` counts, keyed by vehicle ID: a
+    vehicle inside several circles is listed once, with the distance in
+    meters to the nearest of their centers. Vehicle IDs are unique by the
+    spec; should two vehicles share one, the nearer is kept.
+    """
+    nearest: dict[str, tuple[GbfsVehicle, float]] = {}
+    for circle in circles:
+        for vehicle in vehicles_in(circle, vehicles, now):
+            # vehicles_in keeps only vehicles with a position.
+            assert vehicle.latitude is not None and vehicle.longitude is not None
+            distance = great_circle_m(
+                circle.latitude, circle.longitude, vehicle.latitude, vehicle.longitude
+            )
+            if (kept := nearest.get(vehicle.id)) is None or distance < kept[1]:
+                nearest[vehicle.id] = (vehicle, distance)
+    return nearest

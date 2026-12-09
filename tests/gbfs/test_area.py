@@ -7,9 +7,14 @@ from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
 
-from custom_components.mobility_data.gbfs.area import nearest_m, vehicles_in
+from custom_components.mobility_data.gbfs.area import (
+    map_vehicles,
+    nearest_m,
+    vehicles_in,
+)
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
+WORK = Circle(latitude=40.704, longitude=-74.0, radius_m=500)
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
 
 
@@ -70,3 +75,32 @@ def test_nearest_m() -> None:
     near, far = _vehicle("near"), _vehicle("far", latitude=40.703)
     assert nearest_m(HOME, [far, near]) == pytest.approx(111.2, abs=0.1)
     assert nearest_m(HOME, []) is None
+
+
+def test_map_vehicles_lists_each_vehicle_once_by_its_nearest_center() -> None:
+    """Test a vehicle in two circles is listed once, at the nearer center's distance."""
+    vehicles = (
+        _vehicle("a"),  # 111.2 m from HOME, 333.6 m from WORK
+        _vehicle("b", latitude=40.7035),  # 389.2 m from HOME, 55.6 m from WORK
+        _vehicle("docked", station_id="hub"),
+        _vehicle("far", latitude=40.72),
+    )
+    result = map_vehicles([HOME, WORK], vehicles, NOW)
+    assert list(result) == ["a", "b"]
+    assert result["a"][0] is vehicles[0]
+    assert result["a"][1] == pytest.approx(111.2, abs=0.1)
+    assert result["b"][0] is vehicles[1]
+    assert result["b"][1] == pytest.approx(55.6, abs=0.1)
+
+
+def test_map_vehicles_without_circles() -> None:
+    """Test no circles list no vehicles."""
+    assert map_vehicles([], (_vehicle("a"),), NOW) == {}
+
+
+def test_map_vehicles_keeps_the_nearer_of_a_shared_id() -> None:
+    """Test two vehicles sharing an id, which breaks the spec, keep the nearer."""
+    near, far = _vehicle("same"), _vehicle("same", latitude=40.703)
+    result = map_vehicles([HOME], (far, near), NOW)
+    assert result["same"][0] is near
+    assert result["same"][1] == pytest.approx(111.2, abs=0.1)
