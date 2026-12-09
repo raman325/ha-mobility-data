@@ -119,9 +119,8 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
             else self._area.vehicle_types.get(vehicle.vehicle_type_id)
         )
         if vehicle_type is not None:
-            # A blank name is no name.
-            if vehicle_type.name and (name := vehicle_type.name.strip()):
-                attributes["vehicle_type"] = name
+            if vehicle_type.name is not None:
+                attributes["vehicle_type"] = vehicle_type.name
             if (group := vehicle_group(vehicle_type)) is not None:
                 attributes["vehicle_group"] = VEHICLE_GROUP_KEYS[group]
         attributes["distance"] = self._length(distance_m)

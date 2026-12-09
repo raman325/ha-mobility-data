@@ -103,9 +103,7 @@ class GbfsVehicleEvent(GeolocationEvent):
         )
         group = None if vehicle_type is None else vehicle_group(vehicle_type)
         key, self._attr_icon = VEHICLE_EVENT if group is None else GROUP_EVENTS[group]
-        published = None if vehicle_type is None else vehicle_type.name
-        # A blank name is no name.
-        self._published_name = published if published and published.strip() else None
+        self._published_name = None if vehicle_type is None else vehicle_type.name
         if self._published_name:
             self._attr_name = self._published_name
         else:
