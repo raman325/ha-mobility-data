@@ -71,7 +71,7 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
         self._index = slot - 1
 
     @property
-    def _ranked(self) -> tuple[GbfsVehicle, float] | None:
+    def _slot(self) -> tuple[GbfsVehicle, float] | None:
         """Return the slot's vehicle and its distance in meters, if any."""
         ranked = self._area.ranked
         return ranked[self._index] if self._index < len(ranked) else None
@@ -90,19 +90,19 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
     @override
     def available(self) -> bool:
         """Return if the area has a vehicle at this rank."""
-        return super().available and self._ranked is not None
+        return super().available and self._slot is not None
 
     @property
     @override
     def latitude(self) -> float | None:
         """Return the vehicle's latitude."""
-        return None if (ranked := self._ranked) is None else ranked[0].latitude
+        return None if (slot := self._slot) is None else slot[0].latitude
 
     @property
     @override
     def longitude(self) -> float | None:
         """Return the vehicle's longitude."""
-        return None if (ranked := self._ranked) is None else ranked[0].longitude
+        return None if (slot := self._slot) is None else slot[0].longitude
 
     @property
     @override
@@ -114,9 +114,9 @@ class GbfsClosestVehicleTracker(GbfsAreaEntity, TrackerEntity):
         system's own name for it, so it's left out rather than made up when
         there's none. The group is a fixed key the frontend translates.
         """
-        if (ranked := self._ranked) is None:
+        if (slot := self._slot) is None:
             return None
-        vehicle, distance_m = ranked
+        vehicle, distance_m = slot
         attributes: dict[str, Any] = {}
         vehicle_type = (
             None

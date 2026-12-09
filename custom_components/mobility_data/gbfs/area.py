@@ -150,10 +150,11 @@ class AreaVehicles:
     def async_add_listener(self, update_callback: CALLBACK_TYPE) -> CALLBACK_TYPE:
         """Call ``update_callback`` after each ranking; return what stops it.
 
-        The first listener ranks the area now and starts following the
-        coordinator and the circle, unless the system is unloading.
+        A listener added while not following ranks the area now and starts
+        following the coordinator and the circle, unless the system is
+        unloading.
         """
-        if not self._listeners and entry_is_running(self.entry):
+        if not self._unsubscribers and entry_is_running(self.entry):
             self._async_subscribe()
         token = object()
         self._listeners[token] = update_callback

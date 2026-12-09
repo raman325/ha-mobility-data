@@ -82,7 +82,7 @@ hides the area's vehicles on the map.
 | Vehicles available | Free-floating vehicles inside the circle |
 | One count per vehicle group | As for a station |
 | Nearest vehicle | Distance from the circle's center to the closest counted vehicle; unknown when no vehicle is inside |
-| Closest vehicle, 2nd closest vehicle, 3rd closest vehicle (device trackers) | Position of each of the three closest counted vehicles, with its distance, type, range, fuel and rental links; the 2nd and 3rd are disabled at first |
+| Closest vehicle, 2nd closest vehicle, 3rd closest vehicle (device trackers) | Position of each of the three closest counted vehicles, with its distance, type and group, range, fuel and rental links; the 2nd and 3rd are disabled at first |
 
 Vehicles parked at a station aren't counted in areas; the station's sensors
 count them.
@@ -101,6 +101,11 @@ geo_location_sources:
   - mobility_data
 ```
 
+The checkbox controls only these map events. The closest-vehicle trackers
+are ordinary device trackers: the Map panel, or a map card with `show_all`,
+shows the enabled ones whatever the checkbox, and their positions are
+recorded like any tracker's.
+
 Vehicles come and go with every ride, and Home Assistant records each one.
 To keep them out of the recorder:
 
@@ -110,6 +115,9 @@ recorder:
     domains:
       - geo_location
 ```
+
+To leave out the trackers too, add `device_tracker.*_closest_vehicle`
+under `exclude:` `entity_globs:`.
 
 More: [details](docs/details.md#vehicles-on-the-map).
 

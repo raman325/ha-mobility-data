@@ -437,6 +437,37 @@ async def test_area_vehicles_not_followed_once_unloading(
     assert area.ranked == ()
 
 
+@pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
+async def test_area_vehicles_follow_once_running_despite_earlier_listener(
+    hass: HomeAssistant,
+) -> None:
+    """Test following depends on whether it follows, not on earlier listeners.
+
+    A listener added while the system isn't running follows nothing; one
+    added once it runs again follows, though the first still listens.
+    """
+    entry = await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    coordinator = entry.runtime_data
+    area = coordinator.areas["area_1"]
+    early = Mock()
+    with patch(
+        "custom_components.mobility_data.gbfs.area.entry_is_running",
+        return_value=False,
+    ):
+        area.async_add_listener(early)
+    assert _followers(coordinator) == 0
+    assert area.ranked == ()
+
+    late = Mock()
+    area.async_add_listener(late)
+    assert _followers(coordinator) == 1
+    assert area.available
+    assert area.ranked
+    await coordinator.async_refresh()
+    early.assert_called_once_with()
+    late.assert_called_once_with()
+
+
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_area_vehicles_listener_errors_are_isolated(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture

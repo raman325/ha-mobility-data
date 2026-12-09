@@ -219,6 +219,10 @@ enabled at first; enable the others from the area's device.
   `geo_location` source: the recorder can't filter by source, and the
   events' entity IDs are named after vehicle types, not after this
   integration.
+- The checkbox controls only the map events. The closest-vehicle trackers
+  are ordinary device trackers: the Map panel, or a map card with
+  `show_all`, shows the enabled ones whatever the checkbox, and their
+  positions are recorded like any tracker's.
 
 ## Transit (GTFS)
 

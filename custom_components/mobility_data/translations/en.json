@@ -149,7 +149,7 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors are unavailable.",
+            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
             "radius": "Free-floating vehicles within this distance of it are counted."
           }
         },
@@ -196,7 +196,7 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors are unavailable.",
+            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
             "radius": "Free-floating vehicles within this distance of it are counted."
           }
         },
