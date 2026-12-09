@@ -20,6 +20,8 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
+from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import (
     SOURCE_USER,
@@ -41,6 +43,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.const import (
@@ -53,6 +56,7 @@ from custom_components.mobility_data.gbfs.const import (
 from . import (
     BASE_URL,
     DOCKLESS_URL,
+    HOME_AREA,
     MIRROR_URL,
     V2_DOCKLESS_URL,
     V2_URL,
@@ -1453,6 +1457,92 @@ async def test_change_tracker_to_configured_tracker(hass: HomeAssistant) -> None
     assert result["reason"] == "already_configured"
     assert dict(entry.subentries["area_alex"].data) == ALEX_AREA
     assert entry.subentries["area_alex"].unique_id == "person.alex,300"
+
+
+ALEX_TRACKERS = [
+    "device_tracker.alex_300_m_2nd_closest_vehicle",
+    "device_tracker.alex_300_m_3rd_closest_vehicle",
+    "device_tracker.alex_300_m_closest_vehicle",
+]
+
+
+def _tracker_selector_config(result: Any) -> Any:
+    """Return the config of the tracker step's entity selector."""
+    return next(
+        value.config
+        for key, value in result["data_schema"].schema.items()
+        if key == CONF_ENTITY_ID
+    )
+
+
+async def _start_tracker_step(
+    hass: HomeAssistant, entry: MockConfigEntry, step_id: str
+) -> Any:
+    """Open the add flow's tracker step, or change_tracker of Alex's area."""
+    if step_id == "tracker":
+        result = await _start_area_flow(hass, entry)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "tracker"}
+        )
+    else:
+        result = await entry.start_subentry_reconfigure_flow(hass, "area_alex")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    return result
+
+
+@pytest.mark.parametrize("step_id", ["tracker", "change_tracker"])
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_tracker_step_leaves_out_closest_vehicle_trackers(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, step_id: str
+) -> None:
+    """Test an area isn't offered the closest-vehicle trackers, its own included.
+
+    Even the disabled ones, which could be enabled. Every other person and
+    device tracker is offered.
+    """
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    entity_registry.async_get_or_create(DEVICE_TRACKER_DOMAIN, "other", "phone")
+    entry = await _setup_dockless_with(hass, [_alex_area()])
+    result = await _start_tracker_step(hass, entry, step_id)
+    config = _tracker_selector_config(result)
+    assert config["domain"] == [PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN]
+    assert config["exclude_entities"] == ALEX_TRACKERS
+
+
+@pytest.mark.parametrize("step_id", ["tracker", "change_tracker"])
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_closest_vehicle_tracker_refused(
+    hass: HomeAssistant, step_id: str
+) -> None:
+    """Test an area can't follow a closest-vehicle tracker the picker offered.
+
+    Such as one of an area added while the step was open.
+    """
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    entry = await _setup_dockless_with(hass, [_alex_area()])
+    result = await _start_tracker_step(hass, entry, step_id)
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(HOME_AREA),
+            subentry_type=SUBENTRY_TYPE_AREA,
+            title="Near home",
+            unique_id="near_home",
+        ),
+    )
+    await hass.async_block_till_done()
+    closest = "device_tracker.near_home_closest_vehicle"
+    assert hass.states.get(closest) is not None
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: closest, CONF_RADIUS: 300}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    assert result["errors"] == {CONF_ENTITY_ID: "excluded_tracker"}
+    assert closest in _tracker_selector_config(result)["exclude_entities"]
+    assert dict(entry.subentries["area_alex"].data) == ALEX_AREA
 
 
 async def test_add_area_shown_on_map(

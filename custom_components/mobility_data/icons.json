@@ -9,8 +9,17 @@
       }
     },
     "device_tracker": {
+      "closest_vehicle": {
+        "default": "mdi:map-marker-radius"
+      },
       "next_vehicle": {
         "default": "mdi:bus-marker"
+      },
+      "second_closest_vehicle": {
+        "default": "mdi:map-marker-radius"
+      },
+      "third_closest_vehicle": {
+        "default": "mdi:map-marker-radius"
       }
     },
     "sensor": {

@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
@@ -20,6 +21,7 @@ from custom_components.mobility_data.gtfs.const import (
     CONF_MAX_STATIONS,
     SUBENTRY_TYPE_NEARBY,
 )
+from tests.gbfs import HOME_AREA, area_subentry, mock_feed, setup_dockless
 
 from . import MAIN_ST, add_subentry
 
@@ -73,6 +75,34 @@ async def test_add_nearby(hass: HomeAssistant, init_url_entry: MockConfigEntry) 
         CONF_MAX_STATIONS: 3,
     }
     assert isinstance(subentry.data[CONF_MAX_STATIONS], int)
+
+
+async def test_add_nearby_following_a_closest_vehicle_tracker(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a board is offered a bike & scooter area's closest-vehicle tracker.
+
+    Only areas leave those out: a board places no vehicles, so whatever it
+    follows can't be placed by it in turn.
+    """
+    mock_feed(aioclient_mock, "v3_dockless")
+    await setup_dockless(hass, area_subentry("Near home", HOME_AREA))
+    closest = "device_tracker.near_home_closest_vehicle"
+    assert hass.states.get(closest) is not None
+    result = await _start(hass, init_url_entry)
+    (config,) = (
+        value.config
+        for key, value in result["data_schema"].schema.items()
+        if key == CONF_ENTITY_ID
+    )
+    assert "exclude_entities" not in config
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: closest, CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_add_nearby_without_a_position(

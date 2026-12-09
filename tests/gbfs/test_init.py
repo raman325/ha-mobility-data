@@ -15,9 +15,15 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryDataWithId,
 )
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS, CONF_URL
+from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LONGITUDE,
+    CONF_RADIUS,
+    CONF_URL,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.const import (
@@ -282,12 +288,19 @@ async def test_vehicles_fetched_only_for_areas(
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     init_dockless: MockConfigEntry,
 ) -> None:
     """Test vehicles are fetched while an area subentry exists, not otherwise.
 
-    Removing the area also removes its device and sensors.
+    Adding the area adds its closest-vehicle trackers, the 2nd and 3rd
+    disabled; removing it removes its device, sensors and trackers.
     """
+    trackers = (
+        "device_tracker.near_home_closest_vehicle",
+        "device_tracker.near_home_2nd_closest_vehicle",
+        "device_tracker.near_home_3rd_closest_vehicle",
+    )
     vehicle_url = f"{BASE_URL}/v3_dockless/vehicle_status.json"
 
     def vehicle_calls() -> int:
@@ -312,6 +325,13 @@ async def test_vehicles_fetched_only_for_areas(
     assert vehicle_calls() > 0
     assert init_dockless.runtime_data.data.vehicles
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    closest, second, third = trackers
+    assert (state := hass.states.get(closest)) is not None
+    assert state.state != STATE_UNAVAILABLE
+    for entity_id in (second, third):
+        assert hass.states.get(entity_id) is None
+        assert (entity := entity_registry.async_get(entity_id)) is not None
+        assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
     (subentry_id,) = init_dockless.subentries
     area_device = (DOMAIN, f"example_scooters_area_{subentry_id}")
@@ -322,6 +342,9 @@ async def test_vehicles_fetched_only_for_areas(
     await hass.async_block_till_done()
     assert init_dockless.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.near_home_vehicles_available") is None
+    for entity_id in trackers:
+        assert hass.states.get(entity_id) is None
+        assert entity_registry.async_get(entity_id) is None
     assert (
         device_registry.async_get_device_by_identifier(
             area_device, init_dockless.entry_id
