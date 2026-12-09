@@ -141,8 +141,8 @@ fails, the dialog says why and nothing is added.
   person away without GPS), is unknown or unavailable, or is deleted, the
   area's sensors and trackers are unavailable until it can be placed again.
 - If the tracker's entity ID is renamed, the area's sensors and trackers are
-  unavailable until a tracker with that entity ID exists again or you pick another
-  tracker.
+  unavailable until a tracker with that entity ID exists again or you pick
+  another tracker.
 - For how the tracker's position stays in Home Assistant, see
   [Positions](#positions).
 - A tracker area's title includes its radius, such as "Alex (500 m)". Its
@@ -172,15 +172,16 @@ enabled at first; enable the others from the area's device.
 
 - A tracker follows a rank, not a vehicle. When the closest vehicle is
   rented, the next one moves up.
-- The tracker's state is the zone the vehicle is in, as for any device
-  tracker.
+- The tracker's state is the zone the vehicle is in, or away, as for any
+  device tracker.
 - Its attributes: `distance`, from the area's center, is always shown. The
   others are left out when the system doesn't publish them:
   - `vehicle_type`: the type's name, as the system publishes it. Also left
     out when the name is blank.
-  - `vehicle_group`: the kind of vehicle (classic bike, e-bike, cargo bike,
-    scooter, moped, car, other vehicle). Also left out when the vehicle's
-    type is unknown.
+  - `vehicle_group`: the kind of vehicle: `classic_bike`, `e_bike`,
+    `cargo_bike`, `scooter`, `moped`, `car` or `other_vehicle` (shown
+    translated, as "E-bike" and so on). Also left out when the vehicle's
+    type, or its kind, is unknown.
   - `current_range`: how far the vehicle can go on its charge or fuel.
   - `current_fuel_percent`: the charge or fuel left, on GBFS's scale of 0
     to 1, as published: 0.65 means 65%.
@@ -188,10 +189,14 @@ enabled at first; enable the others from the area's device.
     website. They aren't recorded.
 - `distance` and `current_range` carry no unit: they are in meters, or in
   feet when Home Assistant uses US customary units.
-- A tracker without a vehicle at its rank is unavailable, and so are all
-  three while a poll, or only its vehicle fetch, fails.
-- The closest tracker's `distance` always equals the "Nearest vehicle"
-  sensor.
+- A tracker with no vehicle at its rank is unavailable. All three are
+  unavailable while a poll fails, or only its vehicle fetch does.
+- The closest tracker's `distance` is the same distance as the "Nearest
+  vehicle" sensor. In meters they hold the same value (the sensor's card
+  shows it to the meter); in feet they can differ by up to about 0.2 ft,
+  because the sensor converts its rounded meters while the tracker rounds
+  after converting. If you change the sensor's unit, the tracker doesn't
+  follow it.
 
 #### Vehicles on the map
 
@@ -449,7 +454,8 @@ come back.
   shorter, so a file that updates less often than every minute is fetched
   less often.
 - Vehicles are fetched only while the system has an area. If the vehicles
-  can't be fetched, only the area sensors and trackers become unavailable.
+  can't be fetched, only the areas' sensors and trackers become
+  unavailable, and no vehicles are shown on the map.
 
 ### Transit departures
 
