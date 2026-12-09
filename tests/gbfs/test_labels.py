@@ -81,13 +81,14 @@ def test_display_name(name: str | None, expected: str) -> None:
         (", Washington", "Washington"),
         # Only the first two parts: later ones are city, region, post code.
         ("12, 34, Main St", None),
-        # A first part repeating the name gives way to the second.
-        ("ddot pin 158, 1400 K St NW", "1400 K St NW"),
+        # A first part repeating the name means no address: the name says
+        # where the station is, and the next part isn't tried.
+        ("ddot pin 158, 1400 K St NW", None),
         ("DDOT Pin 158", None),
     ],
 )
 def test_short_address(address: str | None, expected: str | None) -> None:
-    """The first of the first two comma parts that says something new."""
+    """The first part with a letter, of the first two, unless it repeats the name."""
     assert short_address(_station(address=address)) == expected
 
 
@@ -97,8 +98,14 @@ def test_short_address(address: str | None, expected: str | None) -> None:
         pytest.param(
             "Union Station",
             "Union Station, 50 Massachusetts Ave NE, Washington",
-            "Union Station · 50 Massachusetts Ave NE",
+            "Union Station",
             id="address starts with the name",
+        ),
+        pytest.param(
+            "Union Station",
+            "50, Union Station, Washington",
+            "Union Station",
+            id="the part after a house number repeats the name",
         ),
         pytest.param(
             "200 Park Ave, New York",
@@ -121,13 +128,13 @@ def test_short_address(address: str | None, expected: str | None) -> None:
         pytest.param(
             "200 park ave,  Midtown",
             "200 Park Ave, New York, NY",
-            "200 park ave, Midtown · New York",
-            id="one name part repeated, the next part new",
+            "200 park ave, Midtown",
+            id="one of the name's parts repeated",
         ),
     ],
 )
 def test_short_address_against_the_name(name: str, address: str, title: str) -> None:
-    """A part repeating the name, or one of its comma parts, is skipped."""
+    """A street repeating the name, or one of its comma parts, is left out."""
     assert station_title(_station(name=name, address=address)) == title
 
 

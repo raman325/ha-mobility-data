@@ -21,10 +21,10 @@ def display_name(station: GbfsStation) -> str:
 def short_address(station: GbfsStation) -> str | None:
     """Return the street part of the address, on one line.
 
-    The first of the address's first two comma parts that has a letter
-    (not a bare post code or house number) and doesn't repeat the shown
-    name or one of the name's own comma parts. Later parts are the city,
-    region and post code, which don't tell nearby stations apart.
+    The part before the first comma, or the next part when that one has
+    no letter (a house number or bare post code). Left out when it repeats
+    the shown name or one of the name's own comma parts: the name already
+    says where the station is.
     """
     if station.address is None:
         return None
@@ -32,8 +32,8 @@ def short_address(station: GbfsStation) -> str | None:
     repeats = {name, *(part.strip() for part in name.split(","))}
     for part in station.address.split(",")[:2]:
         text = _one_line(part)
-        if any(char.isalpha() for char in text) and text.casefold() not in repeats:
-            return text
+        if any(char.isalpha() for char in text):
+            return None if text.casefold() in repeats else text
     return None
 
 
