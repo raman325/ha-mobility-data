@@ -74,6 +74,8 @@ def test_display_name(name: str | None, expected: str) -> None:
         ("   ", None),
         ("93622", None),
         ("93622, Fresno", None),
+        ("#12", None),
+        ("12-14, Main St", None),
         (", Washington", None),
         ("ddot pin 158, Washington", None),
     ],
@@ -81,6 +83,21 @@ def test_display_name(name: str | None, expected: str) -> None:
 def test_short_address(address: str | None, expected: str | None) -> None:
     """The first comma part on one line, unless it says nothing new."""
     assert short_address(_station(address=address)) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("200 Park Ave, New York", "200 Park Ave, New York"),
+        ("200 park ave,  Midtown", "200 park ave, Midtown"),
+        ("200 PARK AVE", "200 PARK AVE"),
+    ],
+)
+def test_short_address_repeated_in_a_name_with_a_comma(name: str, title: str) -> None:
+    """A name copied from the address repeats it up to the name's own comma."""
+    station = _station(name=name, address="200 Park Ave, New York, NY")
+    assert short_address(station) is None
+    assert station_title(station) == title
 
 
 def test_short_address_compares_with_the_shown_name() -> None:

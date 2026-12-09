@@ -22,14 +22,16 @@ def short_address(station: GbfsStation) -> str | None:
     """Return the address up to its first comma, on one line, when it says something.
 
     Left out when there is none, when that part has no letter (a bare
-    post code), or when it repeats the shown name.
+    post code), or when it repeats the shown name or the name's own part
+    before its first comma (a name copied from the address).
     """
     if station.address is None:
         return None
     first = _one_line(station.address.split(",", 1)[0])
     if not any(char.isalpha() for char in first):
         return None
-    if first.casefold() == display_name(station).casefold():
+    name = display_name(station).casefold()
+    if first.casefold() in (name, name.split(",", 1)[0].strip()):
         return None
     return first
 

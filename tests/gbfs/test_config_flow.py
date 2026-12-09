@@ -730,6 +730,7 @@ def _with_address(station_id: str, address: str) -> Callable[[dict[str, Any]], N
             {
                 "s1": "Main St & 1st Ave (0.0 km)",
                 "s5": "Corner (0.0 km)",
+                "s6": "Kiosk (0.1 km NW)",
                 "s2": "Park Ave & 2nd St · 200 Park Ave (1.4 km NW)",
                 "s3": "River Rd (14.0 km NW)",
                 "s4": "Depot · 9 Yard Rd",
@@ -741,6 +742,7 @@ def _with_address(station_id: str, address: str) -> Callable[[dict[str, Any]], N
             {
                 "s1": "Main St & 1st Ave (0.0 mi)",
                 "s5": "Corner (0.0 mi)",
+                "s6": "Kiosk (0.0 mi)",
                 "s2": "Park Ave & 2nd St · 200 Park Ave (0.9 mi NW)",
                 "s3": "River Rd (8.7 mi NW)",
                 "s4": "Depot · 9 Yard Rd",
@@ -782,6 +784,16 @@ async def test_add_station_labels_and_title(
                 "lon": -74.0002,
             }
         )
+        # About 70 m from home: 0.1 km but 0.0 mi, so a direction in metric
+        # only: the rule reads the distance as shown in the user's units.
+        document["data"]["stations"].append(
+            {
+                "station_id": "s6",
+                "name": [{"text": "Kiosk", "language": "en"}],
+                "lat": 40.7005,
+                "lon": -74.0005,
+            }
+        )
 
     await serve_edited_feed(hass, aioclient_mock, {"station_information": edit})
     entry = MockConfigEntry(
@@ -799,7 +811,14 @@ async def test_add_station_labels_and_title(
     )
     assert result["type"] is FlowResultType.FORM
     options = result["data_schema"].schema[CONF_STATION_ID].config["options"]
-    assert [option["value"] for option in options] == ["s1", "s5", "s2", "s3", "s4"]
+    assert [option["value"] for option in options] == [
+        "s1",
+        "s5",
+        "s6",
+        "s2",
+        "s3",
+        "s4",
+    ]
     assert {option["value"]: option["label"] for option in options} == labels
 
     result = await hass.config_entries.subentries.async_configure(
