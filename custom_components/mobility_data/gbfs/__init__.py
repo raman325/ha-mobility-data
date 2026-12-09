@@ -38,8 +38,8 @@ async def async_setup_gbfs_entry(hass: HomeAssistant, entry: GbfsConfigEntry) ->
     coordinator = GbfsCoordinator(hass, entry, feed, system)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
-    # Before the platforms: their area entities read the rankings.
+    # Before the platforms: their area entities look their area up here when
+    # they're set up.
     for subentry_id, subentry in entry.subentries.items():
         if subentry.subentry_type == SUBENTRY_TYPE_AREA:
-            area = coordinator.areas[subentry_id] = AreaVehicles(hass, entry, subentry)
-            area.async_start()
+            coordinator.areas[subentry_id] = AreaVehicles(hass, entry, subentry)

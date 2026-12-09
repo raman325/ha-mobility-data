@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
+import logging
 from operator import itemgetter
 
 from aiomobilitydatabase import Circle
@@ -25,6 +26,8 @@ from homeassistant.util import dt as dt_util
 from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
 from .coordinator import GbfsConfigEntry, entry_is_running
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def vehicles_in(
@@ -112,15 +115,21 @@ def vehicles_in_any(
 class AreaVehicles:
     """The vehicles one area counts, nearest first, for its entities.
 
-    Ranked once at each poll and whenever the area's circle moves, then
-    each listener is told. Entities listen here, never to the coordinator
-    directly, so none reads a ranking from before the poll.
+    Kept only while something listens: the first listener ranks it and
+    follows the coordinator and the area's circle, and the last one to
+    leave stops that, so with no entity enabled the coordinator stops
+    polling. Without listeners, :attr:`ranked` isn't maintained.
+
+    While followed, it is ranked at each poll and whenever the area's
+    circle moves, then each listener is told. Entities listen here, never
+    to the coordinator directly, so none reads a ranking from before the
+    poll.
     """
 
     def __init__(
         self, hass: HomeAssistant, entry: GbfsConfigEntry, subentry: ConfigSubentry
     ) -> None:
-        """Initialize the area's ranking; :meth:`async_start` fills it."""
+        """Initialize the area's ranking; its first listener fills it."""
         self.hass = hass
         self.entry = entry
         self.subentry = subentry
@@ -129,11 +138,16 @@ class AreaVehicles:
         # The counted vehicles with their distances from the center in
         # meters, nearest first; equally near ones in feed order. Empty
         # while unavailable.
-        self.ranked: list[tuple[GbfsVehicle, float]] = []
+        self.ranked: tuple[tuple[GbfsVehicle, float], ...] = ()
         # Whether the last poll and its vehicle fetch succeeded and the area
         # is placed.
         self.available = False
         self._listeners: dict[object, CALLBACK_TYPE] = {}
+        # What stops following the coordinator and the circle; empty while
+        # not following them.
+        self._unsubscribers: list[CALLBACK_TYPE] = []
+        # Should the system unload while something still listens.
+        entry.async_on_unload(self._async_unsubscribe)
 
     @property
     def vehicle_types(self) -> Mapping[str, GbfsVehicleType]:
@@ -141,29 +155,43 @@ class AreaVehicles:
         return self.entry.runtime_data.data.vehicle_types
 
     @callback
-    def async_start(self) -> None:
-        """Rank now, then at each poll and whenever the circle moves."""
-        self._async_rank()
-        self.entry.async_on_unload(
-            self.entry.runtime_data.async_add_listener(self._async_update)
-        )
-        self.entry.async_on_unload(
-            async_track_circles(
-                self.hass, [self.subentry], self._async_followed_changed
-            )
-        )
-
-    @callback
     def async_add_listener(self, update_callback: CALLBACK_TYPE) -> CALLBACK_TYPE:
-        """Call ``update_callback`` after each ranking; return what stops it."""
+        """Call ``update_callback`` after each ranking; return what stops it.
+
+        The first listener ranks the area now and starts following the
+        coordinator and the circle, unless the system is unloading.
+        """
+        if not self._listeners and entry_is_running(self.entry):
+            self._async_subscribe()
         token = object()
         self._listeners[token] = update_callback
 
         @callback
         def remove_listener() -> None:
             del self._listeners[token]
+            if not self._listeners:
+                self._async_unsubscribe()
 
         return remove_listener
+
+    @callback
+    def _async_subscribe(self) -> None:
+        """Rank now, then at each poll and whenever the circle moves."""
+        self._async_rank()
+        self._unsubscribers = [
+            self.entry.runtime_data.async_add_listener(self._async_update),
+            async_track_circles(
+                self.hass, [self.subentry], self._async_followed_changed
+            ),
+        ]
+
+    @callback
+    def _async_unsubscribe(self) -> None:
+        """Stop following the coordinator and the circle, if following them."""
+        # Cleared first: the coordinator's remover fails if called twice.
+        unsubscribers, self._unsubscribers = self._unsubscribers, []
+        for unsubscribe in unsubscribers:
+            unsubscribe()
 
     @callback
     def _async_rank(self) -> None:
@@ -173,14 +201,14 @@ class AreaVehicles:
         self.circle = circle = subentry_circle(self.hass, self.subentry)
         if circle is None or not coordinator.last_update_success or vehicles is None:
             self.available = False
-            self.ranked = []
+            self.ranked = ()
             return
         self.available = True
         # Rentable as of now: a vehicle whose availability ends between two
         # polls stays ranked until the next one (every minute) re-ranks.
         # sorted is stable: equally near vehicles keep the feed's order.
-        self.ranked = sorted(
-            distances_in(circle, vehicles, dt_util.utcnow()), key=itemgetter(1)
+        self.ranked = tuple(
+            sorted(distances_in(circle, vehicles, dt_util.utcnow()), key=itemgetter(1))
         )
 
     @callback
@@ -188,13 +216,22 @@ class AreaVehicles:
         """Re-rank and tell the listeners, unless the system is unloading.
 
         Unloading removes the entities before it stops this, and a failed
-        unload never stops it.
+        unload never stops it. A listener that fails is logged, and the
+        others are still told.
         """
         if not entry_is_running(self.entry):
             return
         self._async_rank()
         for update_callback in list(self._listeners.values()):
-            update_callback()
+            try:
+                update_callback()
+            except Exception:
+                _LOGGER.exception(
+                    "Unexpected error updating listener %s for area %s of %s",
+                    id(update_callback),
+                    self.subentry.title,
+                    self.entry.title,
+                )
 
     @callback
     def _async_followed_changed(self, _event: Event[EventStateChangedData]) -> None:
