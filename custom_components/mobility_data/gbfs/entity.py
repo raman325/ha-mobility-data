@@ -36,8 +36,9 @@ class GbfsAreaEntity(Entity):
     async def async_added_to_hass(self) -> None:
         """Write the state after each ranking.
 
-        The first entity of the area to listen ranks it, so the state the
-        platform writes next is current.
+        Every entity's first state, written next by the platform, is current:
+        the area's first listener ranks it, and later ones read the ranking
+        kept up to date since.
         """
         await super().async_added_to_hass()
         self.async_on_remove(self._area.async_add_listener(self.async_write_ha_state))
@@ -47,10 +48,7 @@ class GbfsAreaEntity(Entity):
 
         Only used by the generic entity update service.
         """
-        # Ignore manual update requests if the entity is disabled.
-        if not self.enabled:
-            return
-        await self._area.entry.runtime_data.async_request_refresh()
+        await self._area.async_request_refresh()
 
     @property
     @override

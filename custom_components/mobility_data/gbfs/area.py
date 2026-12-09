@@ -29,6 +29,10 @@ from .coordinator import GbfsConfigEntry, entry_is_running
 
 _LOGGER = logging.getLogger(__name__)
 
+# An area's counted vehicles with their distances from the center in meters,
+# nearest first; equally near ones in feed order.
+type Ranking = tuple[tuple[GbfsVehicle, float], ...]
+
 
 def vehicles_in(
     circle: Circle, vehicles: Iterable[GbfsVehicle], now: datetime
@@ -121,10 +125,8 @@ class AreaVehicles:
         self.subentry = subentry
         # The circle at the last ranking: None when the area can't be placed.
         self.circle: Circle | None = None
-        # The counted vehicles with their distances from the center in
-        # meters, nearest first; equally near ones in feed order. Empty
-        # while unavailable.
-        self.ranked: tuple[tuple[GbfsVehicle, float], ...] = ()
+        # Empty while unavailable.
+        self.ranked: Ranking = ()
         # Whether the last poll and its vehicle fetch succeeded and the area
         # is placed.
         self.available = False
@@ -139,6 +141,10 @@ class AreaVehicles:
     def vehicle_types(self) -> Mapping[str, GbfsVehicleType]:
         """Return the system's vehicle types, by ID."""
         return self.entry.runtime_data.data.vehicle_types
+
+    async def async_request_refresh(self) -> None:
+        """Ask the system for a poll now, e.g. for homeassistant.update_entity."""
+        await self.entry.runtime_data.async_request_refresh()
 
     @callback
     def async_add_listener(self, update_callback: CALLBACK_TYPE) -> CALLBACK_TYPE:

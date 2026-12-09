@@ -1,6 +1,6 @@
 """Sensors of GBFS stations and areas."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import override
 
@@ -8,7 +8,6 @@ from aiomobilitydatabase.feeds import (
     GbfsFormFactor,
     GbfsPropulsionType,
     GbfsStation,
-    GbfsVehicle,
     GbfsVehicleType,
 )
 
@@ -27,6 +26,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.mobility_data.const import DOMAIN
 
+from .area import Ranking
 from .const import CONF_STATION_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
 from .entity import GbfsAreaEntity
@@ -113,11 +113,6 @@ def _group_description(group: str) -> GbfsSensorEntityDescription:
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=value,
     )
-
-
-# The area's counted vehicles with their distances in meters, nearest first
-# (see AreaVehicles).
-type Ranking = Sequence[tuple[GbfsVehicle, float]]
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -29,11 +29,9 @@ from homeassistant.const import (
     CONF_ZONE,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
-    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.setup import async_setup_component
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
@@ -765,35 +763,3 @@ async def test_area_sensor_update_polls_the_system(
     ) == 1
     assert hass.states.get(count).state == "2"
     assert float(hass.states.get(nearest).state) == pytest.approx(333.6, abs=0.1)
-
-
-async def test_disabled_area_sensor_update_does_not_poll(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    mock_dockless_feed: AiohttpClientMocker,
-) -> None:
-    """Test updating a disabled area sensor leaves the system unpolled."""
-    await _setup(
-        hass,
-        DOCKLESS_URL,
-        "example_scooters",
-        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
-    )
-    count = "sensor.near_home_vehicles_available"
-    (platform,) = (
-        platform
-        for platform in async_get_platforms(hass, DOMAIN)
-        if platform.domain == Platform.SENSOR
-    )
-    sensor = platform.entities[count]
-    entity_registry.async_update_entity(
-        count, disabled_by=er.RegistryEntryDisabler.USER
-    )
-    await hass.async_block_till_done()
-    assert not sensor.enabled
-    calls = len(mock_dockless_feed.mock_calls)
-
-    await sensor.async_update()
-    await hass.async_block_till_done()
-
-    assert len(mock_dockless_feed.mock_calls) == calls
