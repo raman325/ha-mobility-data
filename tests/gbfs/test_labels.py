@@ -99,6 +99,18 @@ def test_short_address(address: str | None, expected: str | None) -> None:
     assert short_address(_station(address=address)) == expected
 
 
+def test_the_post_code_is_dropped_before_the_name_is_compared() -> None:
+    """A station named after its post code keeps the street after it.
+
+    The post code is dropped first, so the next part is the street, and it
+    doesn't repeat the name.
+    """
+    station = _station(
+        name="SW1A 1AA", address="SW1A 1AA, London", post_code="SW1A 1AA"
+    )
+    assert station_title(station) == "SW1A 1AA · London"
+
+
 @pytest.mark.parametrize(
     ("address", "post_code", "expected"),
     [
