@@ -41,39 +41,46 @@ from .const import (
     VEHICLE_FILES,
 )
 from .coordinator import GbfsConfigEntry
+from .labels import bearing, compass_point, station_label, station_title
 
 
 def _station_options(
     hass: HomeAssistant, stations: Iterable[GbfsStation]
 ) -> list[SelectOptionDict]:
-    """List stations closest to home first, labelled with their distance."""
-    located: list[tuple[float | None, GbfsStation]] = []
+    """List stations closest to home first, labelled so codes can be told apart.
+
+    Each label has the station's short address and its distance and
+    compass direction from home; a station at home has no direction.
+    """
+    home = (hass.config.latitude, hass.config.longitude)
+    located: list[tuple[float | None, float | None, GbfsStation]] = []
     for station in stations:
-        meters = (
-            None
-            if station.latitude is None or station.longitude is None
-            else distance(
-                hass.config.latitude,
-                hass.config.longitude,
-                station.latitude,
-                station.longitude,
+        if station.latitude is None or station.longitude is None:
+            located.append((None, None, station))
+            continue
+        located.append(
+            (
+                distance(*home, station.latitude, station.longitude),
+                bearing(*home, station.latitude, station.longitude),
+                station,
             )
         )
-        located.append((meters, station))
     located.sort(key=lambda item: (item[0] is None, item[0] or 0.0))
-    unit = hass.config.units.length_unit
-    return [
-        SelectOptionDict(
-            value=station.id,
-            label=(
-                f"{station.name or station.id} "
-                f"({hass.config.units.length(meters, UnitOfLength.METERS):.1f} {unit})"
-                if meters is not None
-                else station.name or station.id
-            ),
-        )
-        for meters, station in located
-    ]
+    units = hass.config.units
+    options: list[SelectOptionDict] = []
+    for meters, degrees, station in located:
+        if meters is None or degrees is None:
+            label = station_label(station, None, None)
+        else:
+            shown = f"{units.length(meters, UnitOfLength.METERS):.1f}"
+            label = station_label(
+                station,
+                f"{shown} {units.length_unit}",
+                # At home the bearing means nothing (it would read N).
+                None if shown == "0.0" else compass_point(degrees),
+            )
+        options.append(SelectOptionDict(value=station.id, label=label))
+    return options
 
 
 @callback
@@ -112,7 +119,7 @@ class StationSubentryFlowHandler(ConfigSubentryFlow):
                 errors["base"] = "station_not_found"
             else:
                 return self.async_create_entry(
-                    title=station.name or station.id,
+                    title=station_title(station),
                     data={CONF_STATION_ID: station.id},
                     unique_id=station.id,
                 )
