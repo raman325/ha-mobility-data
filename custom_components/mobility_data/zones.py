@@ -190,6 +190,8 @@ def async_track_circles(
     it's in is placed at one of them, so with any tracker circle every zone is
     followed too. Changes that don't move a circle (who is in a zone, a
     tracker's battery) are passed on as well: callers compare circles.
+    ``action`` must be a callback: it runs in the event loop, where a plain
+    function or lambda would run in an executor thread.
     Returns the callback that stops following, which does nothing when no
     circle follows anything.
     """
