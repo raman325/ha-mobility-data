@@ -1,6 +1,6 @@
 """Circles a subentry covers: a zone or tracker it follows, or a spot on the map."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 import math
 from typing import Any
@@ -37,7 +37,15 @@ from homeassistant.const import (
     EntityStateAttribute,
     UnitOfLength,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -168,6 +176,45 @@ def followed_entity_id(subentry: ConfigSubentry) -> str | None:
             return entity_id
         case CircleKind.LOCATION:
             return None
+
+
+@callback
+def async_track_circles(
+    hass: HomeAssistant,
+    subentries: Iterable[ConfigSubentry],
+    action: Callable[[Event[EventStateChangedData]], None],
+) -> CALLBACK_TYPE:
+    """Call ``action`` on state changes of the entities that move the circles.
+
+    That is each circle's zone or tracker. A tracker that lists only the zones
+    it's in is placed at one of them, so with any tracker circle every zone is
+    followed too. Changes that don't move a circle (who is in a zone, a
+    tracker's battery) are passed on as well: callers compare circles.
+    Returns the callback that stops following, which does nothing when no
+    circle follows anything.
+    """
+    followers = list(subentries)
+    followed = {
+        entity_id
+        for follower in followers
+        if (entity_id := followed_entity_id(follower)) is not None
+    }
+    if not followed:
+        return _follow_nothing
+    domains = (
+        {ZONE_DOMAIN}
+        if any(circle_kind(follower) is CircleKind.TRACKER for follower in followers)
+        else set()
+    )
+    tracked = async_track_state_change_filtered(
+        hass, TrackStates(False, followed, domains), action
+    )
+    return tracked.async_remove
+
+
+@callback
+def _follow_nothing() -> None:
+    """Stop following, when nothing was followed."""
 
 
 def _position(state: State) -> tuple[float, float] | None:

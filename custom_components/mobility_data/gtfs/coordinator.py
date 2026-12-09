@@ -38,7 +38,6 @@ from aiomobilitydatabase.feeds import (
     takes_api_key,
 )
 
-from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import (
@@ -51,7 +50,6 @@ from homeassistant.core import (
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.update_coordinator import (
     REQUEST_REFRESH_DEFAULT_COOLDOWN,
     REQUEST_REFRESH_DEFAULT_IMMEDIATE,
@@ -62,12 +60,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.client import async_create_client, failure_text
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import (
-    CircleKind,
-    circle_kind,
-    followed_entity_id,
-    subentry_circle,
-)
+from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
 from .const import (
     CONF_DESTINATION_STOP_IDS,
@@ -529,34 +522,16 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     def _async_follow_circles(self) -> None:
         """Follow the zones and trackers that move circles.
 
-        On-demand service's circles, and nearby boards' trackers. A tracker
-        that lists only the zones it's in is placed at one of them, so a
-        tracker circle also follows every zone.
+        On-demand service's circles, and nearby boards' trackers (see
+        :func:`async_track_circles`).
         """
         followers = [
             *subentries_of_type(self.config_entry, SUBENTRY_TYPE_ON_DEMAND),
             *subentries_of_type(self.config_entry, SUBENTRY_TYPE_NEARBY),
         ]
-        followed = {
-            entity_id
-            for follower in followers
-            if (entity_id := followed_entity_id(follower)) is not None
-        }
-        if not followed:
-            return
-        domains = (
-            {ZONE_DOMAIN}
-            if any(
-                circle_kind(follower) is CircleKind.TRACKER for follower in followers
-            )
-            else set()
+        self.config_entry.async_on_unload(
+            async_track_circles(self.hass, followers, self._async_followed_changed)
         )
-        tracked = async_track_state_change_filtered(
-            self.hass,
-            TrackStates(False, followed, domains),
-            self._async_followed_changed,
-        )
-        self.config_entry.async_on_unload(tracked.async_remove)
 
     @callback
     def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
