@@ -8,9 +8,9 @@ from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
 
 from custom_components.mobility_data.gbfs.area import (
-    map_vehicles,
     nearest_m,
     vehicles_in,
+    vehicles_in_any,
 )
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
@@ -77,7 +77,7 @@ def test_nearest_m() -> None:
     assert nearest_m(HOME, []) is None
 
 
-def test_map_vehicles_lists_each_vehicle_once_by_its_nearest_center() -> None:
+def test_vehicles_in_any_lists_each_vehicle_once_by_its_nearest_center() -> None:
     """Test a vehicle in two circles is listed once, at the nearer center's distance."""
     vehicles = (
         _vehicle("a"),  # 111.2 m from HOME, 333.6 m from WORK
@@ -85,7 +85,7 @@ def test_map_vehicles_lists_each_vehicle_once_by_its_nearest_center() -> None:
         _vehicle("docked", station_id="hub"),
         _vehicle("far", latitude=40.72),
     )
-    result = map_vehicles([HOME, WORK], vehicles, NOW)
+    result = vehicles_in_any([HOME, WORK], vehicles, NOW)
     assert list(result) == ["a", "b"]
     assert result["a"][0] is vehicles[0]
     assert result["a"][1] == pytest.approx(111.2, abs=0.1)
@@ -93,14 +93,14 @@ def test_map_vehicles_lists_each_vehicle_once_by_its_nearest_center() -> None:
     assert result["b"][1] == pytest.approx(55.6, abs=0.1)
 
 
-def test_map_vehicles_without_circles() -> None:
+def test_vehicles_in_any_without_circles() -> None:
     """Test no circles list no vehicles."""
-    assert map_vehicles([], (_vehicle("a"),), NOW) == {}
+    assert vehicles_in_any([], (_vehicle("a"),), NOW) == {}
 
 
-def test_map_vehicles_keeps_the_nearer_of_a_shared_id() -> None:
+def test_vehicles_in_any_keeps_the_nearer_of_a_shared_id() -> None:
     """Test two vehicles sharing an id, which breaks the spec, keep the nearer."""
     near, far = _vehicle("same"), _vehicle("same", latitude=40.703)
-    result = map_vehicles([HOME], (far, near), NOW)
+    result = vehicles_in_any([HOME], (far, near), NOW)
     assert result["same"][0] is near
     assert result["same"][1] == pytest.approx(111.2, abs=0.1)

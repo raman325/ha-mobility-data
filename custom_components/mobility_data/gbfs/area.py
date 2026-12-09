@@ -1,4 +1,4 @@
-"""Free-floating vehicles inside an area subentry's circle."""
+"""Free-floating vehicles inside area subentries' circles."""
 
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -42,7 +42,7 @@ def nearest_m(circle: Circle, vehicles: Iterable[GbfsVehicle]) -> float | None:
     )
 
 
-def map_vehicles(
+def vehicles_in_any(
     circles: Iterable[Circle], vehicles: Sequence[GbfsVehicle], now: datetime
 ) -> dict[str, tuple[GbfsVehicle, float]]:
     """Return the vehicles inside any circle, each with its nearest center's distance.
@@ -50,7 +50,11 @@ def map_vehicles(
     The same vehicles :func:`vehicles_in` counts, keyed by vehicle ID: a
     vehicle inside several circles is listed once, with the distance in
     meters to the nearest of their centers. Vehicle IDs are unique by the
-    spec; should two vehicles share one, the nearer is kept.
+    spec; should two vehicles share one, the nearer is kept, or the first
+    listed when equally near.
+
+    Listed in the order the circles first take them in: the first circle's
+    vehicles in feed order, then each later circle's others.
     """
     nearest: dict[str, tuple[GbfsVehicle, float]] = {}
     for circle in circles:
