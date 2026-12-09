@@ -1,6 +1,7 @@
 """Map events of a GBFS system: the free vehicles of areas shown on the map."""
 
 from collections.abc import Mapping
+from functools import partial
 from heapq import heappop, heappush
 from typing import override
 
@@ -87,6 +88,7 @@ class GbfsVehicleEvent(GeolocationEvent):
         units: UnitSystem,
     ) -> None:
         """Name the event after the vehicle's type, and place it."""
+        self.vehicle_id = vehicle.id
         self.vehicle_type_id = vehicle.vehicle_type_id
         vehicle_type = (
             None
@@ -174,13 +176,17 @@ class GbfsVehicleEvent(GeolocationEvent):
 
 
 class _EntityIds:
-    """Picks the events' entity IDs as Home Assistant would, without its search.
+    """Picks the events' entity IDs the way Home Assistant does, without its search.
 
     Events share names and have no unique IDs, so for each event Home
     Assistant tries ``<name>``, ``<name>_2``, ``<name>_3``, … until one is
     free: quadratic in the events of one name, all in the event loop. This
-    hands out the same IDs, the lowest free number first, from the numbers
-    of each name this system holds and those it freed.
+    picks by the same rule, the lowest free number first, from the numbers
+    of each name this system holds and those it freed. So the IDs are those
+    Home Assistant gives events added one by one, but for the cut names
+    :meth:`_entity_id` describes. An ID is fixed when handed out, though:
+    should another entity take it before the event is added, the platform
+    doesn't add the event (see ``GbfsMapManager._async_event_ended``).
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -191,20 +197,30 @@ class _EntityIds:
         # the numbers below it not held (freed, or taken by other entities).
         self._next: dict[str, int] = {}
         self._free: dict[str, list[int]] = {}
+        # The IDs handed out and not freed yet: their events may not have
+        # been added, so neither states nor the registry know them yet.
+        self._held: set[str] = set()
 
     @staticmethod
     def _entity_id(preferred: str, number: int) -> str:
-        """Return the entity ID with a number, as the entity registry makes it."""
+        """Return the entity ID with a number, as the entity registry makes it.
+
+        Except that a cut leaving ``_`` before the number's suffix drops it:
+        the registry's ``…__2`` is no valid entity ID to set on an entity.
+        """
         if number == 1:
             return preferred[:MAX_LENGTH_STATE_ENTITY_ID].rstrip("_")
         suffix = f"_{number}"
-        return f"{preferred[: MAX_LENGTH_STATE_ENTITY_ID - len(suffix)]}{suffix}"
+        cut = preferred[: MAX_LENGTH_STATE_ENTITY_ID - len(suffix)].rstrip("_")
+        return f"{cut}{suffix}"
 
     def _available(self, entity_id: str) -> bool:
-        """Return whether no other entity has the ID, by state or registration."""
-        return not self._registry.async_is_registered(
-            entity_id
-        ) and self._hass.states.async_available(entity_id)
+        """Return whether no entity has the ID, by state or registration, or soon."""
+        return (
+            entity_id not in self._held
+            and not self._registry.async_is_registered(entity_id)
+            and self._hass.states.async_available(entity_id)
+        )
 
     @callback
     def async_take(self, name: str) -> tuple[str, CALLBACK_TYPE]:
@@ -229,8 +245,15 @@ class _EntityIds:
         # Taken by other entities for now: tried again for later events.
         for candidate in taken:
             heappush(free, candidate)
-        held = number
-        return self._entity_id(preferred, held), lambda: heappush(free, held)
+        entity_id = self._entity_id(preferred, number)
+        self._held.add(entity_id)
+
+        @callback
+        def async_free() -> None:
+            self._held.discard(entity_id)
+            heappush(free, number)
+
+        return entity_id, async_free
 
 
 class GbfsMapManager:
@@ -275,34 +298,39 @@ class GbfsMapManager:
         that move no circle (who is in a zone, a tracker's battery) rescan
         nothing.
         """
-        if self._area_circles() == self._circles:
+        if (circles := self._area_circles()) == self._circles:
             return
-        self.async_recompute()
+        self.async_recompute(circles)
 
     def _area_circles(self) -> list[Circle | None]:
         """Return each area's circle now, or None for an area without one."""
         return [subentry_circle(self._hass, area) for area in self._areas]
 
     @callback
-    def async_recompute(self) -> None:
+    def async_recompute(self, circles: list[Circle | None] | None = None) -> None:
         """Add, move and remove events to match the vehicles in the areas now.
 
-        Without vehicles that can be trusted (the last poll failed, or its
-        vehicle fetch did), no vehicle is shown: a stale pin may be long gone.
-        An area that has no circle now adds no vehicles.
+        ``circles`` are the areas' circles now, if just taken. Without
+        vehicles that can be trusted (the last poll failed, or its vehicle
+        fetch did), no vehicle is shown: a stale pin may be long gone. An
+        area that has no circle now adds no vehicles.
 
-        Nothing changes while the system unloads: its platform has removed
-        the events, and the listeners are stopped only after that.
+        Nothing changes unless the system is set up or setting up: unloading
+        removes the events before it stops the listeners, and a failed
+        unload may have removed them without stopping the listeners at all.
         """
-        if self._entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+        if self._entry.state not in (
+            ConfigEntryState.LOADED,
+            ConfigEntryState.SETUP_IN_PROGRESS,
+        ):
             return
         coordinator = self._entry.runtime_data
         data = coordinator.data
-        self._circles = self._area_circles()
+        self._circles = self._area_circles() if circles is None else circles
         wanted: dict[str, tuple[GbfsVehicle, float]] = {}
         if coordinator.last_update_success and data.vehicles is not None:
-            circles = [circle for circle in self._circles if circle is not None]
-            wanted = vehicles_in_any(circles, data.vehicles, dt_util.utcnow())
+            placed = [circle for circle in self._circles if circle is not None]
+            wanted = vehicles_in_any(placed, data.vehicles, dt_util.utcnow())
         for vehicle_id in [vid for vid in self._events if vid not in wanted]:
             self._async_retire(self._events.pop(vehicle_id))
         new: list[GbfsVehicleEvent] = []
@@ -312,7 +340,8 @@ class GbfsMapManager:
                 event.update_from(vehicle, distance_m)
                 continue
             if event is not None:
-                self._async_retire(event)
+                # Forgotten first: retiring an added event removes it at once.
+                self._async_retire(self._events.pop(vehicle_id))
             event = GbfsVehicleEvent(
                 vehicle, distance_m, data.vehicle_types, self._hass.config.units
             )
@@ -329,8 +358,20 @@ class GbfsMapManager:
             )
             # Called when the event is removed, or isn't added: an event gone
             # before its add keeps its ID until then, as it's added under it.
-            event.async_on_remove(free)
+            event.async_on_remove(partial(self._async_event_ended, event, free))
         self._async_add_entities(new)
+
+    @callback
+    def _async_event_ended(self, event: GbfsVehicleEvent, free: CALLBACK_TYPE) -> None:
+        """Free an event's entity ID; forget the event if it's still current.
+
+        Only an event the platform removed on its own, or didn't add (its
+        entity ID taken meanwhile, say), is still current: the next update
+        makes its vehicle a new one. An event retired is forgotten already.
+        """
+        free()
+        if self._events.get(event.vehicle_id) is event:
+            del self._events[event.vehicle_id]
 
     @callback
     def _async_retire(self, event: GbfsVehicleEvent) -> None:
