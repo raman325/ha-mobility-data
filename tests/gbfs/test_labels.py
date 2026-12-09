@@ -1,0 +1,194 @@
+"""Tests for the GBFS station labels."""
+
+from aiomobilitydatabase.feeds import GbfsStation
+import pytest
+
+from custom_components.mobility_data.gbfs.labels import (
+    bearing,
+    compass_point,
+    display_name,
+    short_address,
+    station_label,
+    station_title,
+)
+
+
+def _station(
+    *,
+    name: str | None = "DDOT Pin 158",
+    address: str | None = None,
+    station_id: str = "pin-158",
+) -> GbfsStation:
+    """Return a station with only the fields labels read."""
+    return GbfsStation(
+        id=station_id,
+        name=name,
+        latitude=None,
+        longitude=None,
+        short_name=None,
+        capacity=None,
+        bikes_available=None,
+        docks_available=None,
+        bikes_disabled=None,
+        docks_disabled=None,
+        is_installed=None,
+        is_renting=None,
+        is_returning=None,
+        is_virtual_station=None,
+        last_reported=None,
+        address=address,
+        cross_street=None,
+        post_code=None,
+        region_id=None,
+        vehicle_types_available=None,
+        rental_uris=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("DDOT Pin 158", "DDOT Pin 158"),
+        (" Dock A ", " Dock A "),
+        (None, "pin-158"),
+        ("", "pin-158"),
+        ("   ", "pin-158"),
+    ],
+)
+def test_display_name(name: str | None, expected: str) -> None:
+    """A blank or missing name falls back to the station id."""
+    assert display_name(_station(name=name)) == expected
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("1400 K St NW, Washington, DC 20005", "1400 K St NW"),
+        ("  1400 K St NW  ", "1400 K St NW"),
+        ("Rue de Rivoli", "Rue de Rivoli"),
+        ("東京都千代田区", "東京都千代田区"),
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("93622", None),
+        ("93622, Fresno", None),
+        (", Washington", None),
+        ("ddot pin 158, Washington", None),
+    ],
+)
+def test_short_address(address: str | None, expected: str | None) -> None:
+    """The first comma part, unless it has no letters or repeats the name."""
+    assert short_address(_station(address=address)) == expected
+
+
+def test_short_address_compares_with_the_shown_name() -> None:
+    """A nameless station shows its id, so an address equal to it adds nothing."""
+    assert short_address(_station(name=None, address="PIN-158")) is None
+
+
+@pytest.mark.parametrize(
+    ("degrees", "point"),
+    [
+        (0, "N"),
+        (22.49, "N"),
+        (22.5, "NE"),
+        (45, "NE"),
+        (67.5, "E"),
+        (90, "E"),
+        (135, "SE"),
+        (180, "S"),
+        (225, "SW"),
+        (270, "W"),
+        (315, "NW"),
+        (337.49, "NW"),
+        (337.5, "N"),
+        (359.99, "N"),
+        (360, "N"),
+        (-45, "NW"),
+        (405, "NE"),
+    ],
+)
+def test_compass_point(degrees: float, point: str) -> None:
+    """Eight points; a boundary belongs to the next point clockwise."""
+    assert compass_point(degrees) == point
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude", "expected"),
+    [
+        (41.0, -74.0, 0.0),
+        (40.0, -74.0, 180.0),
+        (40.7, -73.0, 89.67),
+        (40.7, -75.0, 270.33),
+        (40.71, -74.01, 322.84),
+    ],
+)
+def test_bearing(latitude: float, longitude: float, expected: float) -> None:
+    """The initial great-circle bearing from the first point, in [0, 360)."""
+    result = bearing(40.7, -74.0, latitude, longitude)
+    assert result == pytest.approx(expected, abs=0.01)
+    assert 0 <= result < 360
+
+
+@pytest.mark.parametrize(
+    ("name", "address", "distance_text", "direction", "title", "label"),
+    [
+        pytest.param(
+            "DDOT Pin 158",
+            "1400 K St NW, Washington, DC 20005",
+            "0.3 mi",
+            "NE",
+            "DDOT Pin 158 · 1400 K St NW",
+            "DDOT Pin 158 · 1400 K St NW (0.3 mi NE)",
+            id="address and position",
+        ),
+        pytest.param(
+            "Dupont Circle",
+            None,
+            "0.2 mi",
+            "W",
+            "Dupont Circle",
+            "Dupont Circle (0.2 mi W)",
+            id="position only",
+        ),
+        pytest.param(
+            "DDOT Pin 158",
+            "1400 K St NW",
+            None,
+            None,
+            "DDOT Pin 158 · 1400 K St NW",
+            "DDOT Pin 158 · 1400 K St NW",
+            id="address only",
+        ),
+        pytest.param(
+            "DDOT Pin 158",
+            None,
+            None,
+            None,
+            "DDOT Pin 158",
+            "DDOT Pin 158",
+            id="neither",
+        ),
+        pytest.param(
+            "Home Dock",
+            None,
+            "0.0 km",
+            None,
+            "Home Dock",
+            "Home Dock (0.0 km)",
+            id="at home",
+        ),
+    ],
+)
+def test_title_and_label(
+    name: str,
+    address: str | None,
+    distance_text: str | None,
+    direction: str | None,
+    title: str,
+    label: str,
+) -> None:
+    """The title is name and address; the label adds distance and direction."""
+    station = _station(name=name, address=address)
+    assert station_title(station) == title
+    assert station_label(station, distance_text, direction) == label
