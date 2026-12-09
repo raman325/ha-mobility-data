@@ -105,10 +105,11 @@ def vehicles_in_any(
 class AreaVehicles:
     """The vehicles one area counts, nearest first, for its entities.
 
-    Kept only while something listens: the first listener ranks it and
-    follows the coordinator and the area's circle, and the last one to
-    leave stops that, so with no entity enabled the coordinator stops
-    polling. Without listeners, :attr:`ranked` isn't maintained.
+    Kept only while something listens: a listener added while the system
+    runs and nothing is followed ranks it and follows the coordinator and
+    the area's circle, and the last one to leave stops that, so with no
+    entity enabled the coordinator stops polling. Without listeners,
+    :attr:`ranked` isn't maintained.
 
     While followed, it is ranked at each poll and whenever the area's
     circle moves, then each listener is told. Entities listen here, never

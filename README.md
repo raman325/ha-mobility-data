@@ -116,8 +116,16 @@ recorder:
       - geo_location
 ```
 
-To leave out the trackers too, add `device_tracker.*_closest_vehicle`
-under `exclude:` `entity_globs:`.
+To leave out the closest-vehicle trackers too:
+
+```yaml
+recorder:
+  exclude:
+    domains:
+      - geo_location
+    entity_globs:
+      - device_tracker.*_closest_vehicle
+```
 
 More: [details](docs/details.md#vehicles-on-the-map).
 
