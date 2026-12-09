@@ -76,20 +76,6 @@ def distances_in(
     return distances
 
 
-def nearest_m(circle: Circle, vehicles: Iterable[GbfsVehicle]) -> float | None:
-    """Return the distance in meters from the circle's center to the closest vehicle."""
-    return min(
-        (
-            great_circle_m(
-                circle.latitude, circle.longitude, vehicle.latitude, vehicle.longitude
-            )
-            for vehicle in vehicles
-            if vehicle.latitude is not None and vehicle.longitude is not None
-        ),
-        default=None,
-    )
-
-
 def vehicles_in_any(
     circles: Iterable[Circle], vehicles: Sequence[GbfsVehicle], now: datetime
 ) -> dict[str, tuple[GbfsVehicle, float]]:

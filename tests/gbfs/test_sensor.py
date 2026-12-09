@@ -19,6 +19,7 @@ from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttr
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     CONF_ENTITY_ID,
     CONF_LATITUDE,
@@ -28,9 +29,12 @@ from homeassistant.const import (
     CONF_ZONE,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import async_get_platforms
+from homeassistant.setup import async_setup_component
 
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.area import vehicles_in
@@ -488,7 +492,7 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
     )
     count = "sensor.work_vehicles_available"
     with patch(
-        "custom_components.mobility_data.gbfs.sensor.vehicles_in", wraps=vehicles_in
+        "custom_components.mobility_data.gbfs.area.vehicles_in", wraps=vehicles_in
     ) as scan:
         occupied = {
             **attributes,
@@ -504,9 +508,8 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
             "zone.work", "1", {**occupied, ZoneEntityStateAttribute.RADIUS: 150}
         )
         await hass.async_block_till_done()
-        assert scan.call_count == len(
-            [e for e in er.async_get(hass).entities.values() if e.platform == DOMAIN]
-        )
+        # One scan for the area, shared by its sensors.
+        assert scan.call_count == 1
         assert hass.states.get(count).state == "1"
 
 
@@ -696,7 +699,7 @@ async def test_tracker_area_follows_the_zone_it_is_placed_in(
     reported = hass.states.get(nearest).last_reported
     freezer.tick(timedelta(seconds=1))
     with patch(
-        "custom_components.mobility_data.gbfs.sensor.vehicles_in", wraps=vehicles_in
+        "custom_components.mobility_data.gbfs.area.vehicles_in", wraps=vehicles_in
     ) as scan:
         _set_zone(hass, "zone.school", 41.1)
         hass.states.async_set(
@@ -724,3 +727,73 @@ async def test_tracker_area_follows_the_zone_it_is_placed_in(
     hass.states.async_remove("zone.work")
     await hass.async_block_till_done()
     assert hass.states.get(nearest).state == STATE_UNAVAILABLE
+
+
+def _without_sc1(document: dict[str, Any]) -> None:
+    document["data"]["vehicles"] = [
+        vehicle
+        for vehicle in document["data"]["vehicles"]
+        if vehicle["vehicle_id"] != "sc1"
+    ]
+
+
+async def test_area_sensor_update_polls_the_system(
+    hass: HomeAssistant, mock_dockless_feed: AiohttpClientMocker
+) -> None:
+    """Test updating an area sensor fetches the vehicles again and re-counts."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+    )
+    count = "sensor.near_home_vehicles_available"
+    nearest = "sensor.near_home_nearest_vehicle"
+    assert hass.states.get(count).state == "3"
+    await serve_edited_feed(
+        hass, mock_dockless_feed, {"vehicle_status": _without_sc1}, "v3_dockless"
+    )
+
+    await hass.services.async_call(
+        "homeassistant", "update_entity", {ATTR_ENTITY_ID: count}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert [str(call[1]) for call in mock_dockless_feed.mock_calls].count(
+        DOCKLESS_VEHICLES_URL
+    ) == 1
+    assert hass.states.get(count).state == "2"
+    assert float(hass.states.get(nearest).state) == pytest.approx(333.6, abs=0.1)
+
+
+async def test_disabled_area_sensor_update_does_not_poll(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_dockless_feed: AiohttpClientMocker,
+) -> None:
+    """Test updating a disabled area sensor leaves the system unpolled."""
+    await _setup(
+        hass,
+        DOCKLESS_URL,
+        "example_scooters",
+        [_area("Near home", HOME_AREA, "40.70000,-74.00000,500")],
+    )
+    count = "sensor.near_home_vehicles_available"
+    (platform,) = (
+        platform
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.domain == Platform.SENSOR
+    )
+    sensor = platform.entities[count]
+    entity_registry.async_update_entity(
+        count, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert not sensor.enabled
+    calls = len(mock_dockless_feed.mock_calls)
+
+    await sensor.async_update()
+    await hass.async_block_till_done()
+
+    assert len(mock_dockless_feed.mock_calls) == calls

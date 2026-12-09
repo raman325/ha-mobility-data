@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import override
 
-from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import (
     GbfsFormFactor,
     GbfsPropulsionType,
@@ -21,18 +20,16 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import UnitOfLength
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
-from .area import nearest_m, vehicles_in
 from .const import CONF_STATION_ID, SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
 from .coordinator import GbfsConfigEntry, GbfsCoordinator
+from .entity import GbfsAreaEntity
 
 GROUPS = (
     "classic_bikes",
@@ -118,34 +115,34 @@ def _group_description(group: str) -> GbfsSensorEntityDescription:
     )
 
 
+# The area's counted vehicles with their distances in meters, nearest first
+# (see AreaVehicles).
+type Ranking = Sequence[tuple[GbfsVehicle, float]]
+
+
 @dataclass(frozen=True, kw_only=True)
 class GbfsAreaSensorEntityDescription(SensorEntityDescription):
     """Describes a GBFS area sensor."""
 
-    value_fn: Callable[
-        [Circle, Sequence[GbfsVehicle], Mapping[str, GbfsVehicleType]], float | None
-    ]
+    value_fn: Callable[[Ranking, Mapping[str, GbfsVehicleType]], float | None]
 
 
 AREA_VEHICLES_AVAILABLE = GbfsAreaSensorEntityDescription(
     key="vehicles_available",
     translation_key="vehicles_available",
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda _circle, inside, _types: len(inside),
+    value_fn=lambda ranked, _types: len(ranked),
 )
 
 
 def _nearest_vehicle(
-    circle: Circle,
-    inside: Sequence[GbfsVehicle],
-    _vehicle_types: Mapping[str, GbfsVehicleType],
+    ranked: Ranking, _vehicle_types: Mapping[str, GbfsVehicleType]
 ) -> float | None:
     """Return the distance to the closest vehicle, to the decimeter.
 
     Vehicle positions are accurate to meters at best, so further digits are noise.
     """
-    distance = nearest_m(circle, inside)
-    return None if distance is None else round(distance, 1)
+    return round(ranked[0][1], 1) if ranked else None
 
 
 NEAREST_VEHICLE = GbfsAreaSensorEntityDescription(
@@ -162,14 +159,10 @@ NEAREST_VEHICLE = GbfsAreaSensorEntityDescription(
 def _area_group_description(group: str) -> GbfsAreaSensorEntityDescription:
     """Describe the sensor counting one group's free vehicles in an area."""
 
-    def value(
-        _circle: Circle,
-        inside: Sequence[GbfsVehicle],
-        vehicle_types: Mapping[str, GbfsVehicleType],
-    ) -> int:
+    def value(ranked: Ranking, vehicle_types: Mapping[str, GbfsVehicleType]) -> int:
         return sum(
             1
-            for vehicle in inside
+            for vehicle, _distance in ranked
             if vehicle.vehicle_type_id is not None
             and (vehicle_type := vehicle_types.get(vehicle.vehicle_type_id)) is not None
             and vehicle_group(vehicle_type) == group
@@ -206,7 +199,7 @@ async def async_setup_sensors(
         if subentry.subentry_type == SUBENTRY_TYPE_AREA:
             async_add_entities(
                 (
-                    GbfsAreaSensor(coordinator, subentry, description)
+                    GbfsAreaSensor(coordinator.areas[subentry_id], description)
                     for description in area_descriptions
                 ),
                 config_subentry_id=subentry_id,
@@ -271,84 +264,15 @@ class GbfsStationSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
         )
 
 
-class GbfsAreaSensor(CoordinatorEntity[GbfsCoordinator], SensorEntity):
+class GbfsAreaSensor(GbfsAreaEntity, SensorEntity):
     """A count, or a distance, of the free-floating vehicles in one area."""
 
-    _attr_has_entity_name = True
     entity_description: GbfsAreaSensorEntityDescription
-
-    def __init__(
-        self,
-        coordinator: GbfsCoordinator,
-        subentry: ConfigSubentry,
-        description: GbfsAreaSensorEntityDescription,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._subentry = subentry
-        self._circle: Circle | None = None
-        system = coordinator.system
-        # The subentry ID, not its unique ID: moving an area changes the latter.
-        area_id = f"{coordinator.config_entry.unique_id}_area_{subentry.subentry_id}"
-        self._attr_unique_id = f"{area_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, area_id)},
-            name=subentry.title,
-            manufacturer=system.operator or system.name,
-            entry_type=DeviceEntryType.SERVICE,
-        )
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Compute the area, then follow its zone or tracker when it has one."""
-        self._async_recompute()
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_track_circles(
-                self.hass, [self._subentry], self._async_followed_changed
-            )
-        )
-
-    @callback
-    def _async_recompute(self) -> None:
-        """Scan the area's vehicles once, for the state written next."""
-        data = self.coordinator.data
-        circle = subentry_circle(self.hass, self._subentry)
-        if circle is None or data.vehicles is None:
-            self._circle = None
-            self._attr_available = False
-            self._attr_native_value = None
-            return
-        self._circle = circle
-        self._attr_available = True
-        # Rentable as of now: counts are taken here only, at each poll and
-        # when the area moves. A vehicle whose availability ends between two
-        # polls stays counted until the next one (every minute) recounts.
-        inside = vehicles_in(circle, data.vehicles, dt_util.utcnow())
-        self._attr_native_value = self.entity_description.value_fn(
-            circle, inside, data.vehicle_types
-        )
-
-    @callback
-    def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
-        """Re-count when the zone or tracker appears, goes away, moves or resizes."""
-        # Other changes (who is in a zone, a tracker's battery, a zone the
-        # tracker isn't placed in) don't move the area.
-        if subentry_circle(self.hass, self._subentry) == self._circle:
-            return
-        self._async_recompute()
-        self.async_write_ha_state()
-
-    @callback
-    @override
-    def _handle_coordinator_update(self) -> None:
-        """Re-count with the new vehicles."""
-        self._async_recompute()
-        super()._handle_coordinator_update()
 
     @property
     @override
-    def available(self) -> bool:
-        """Return if vehicles were fetched and the area has a circle."""
-        return super().available and self._attr_available
+    def native_value(self) -> float | None:
+        """Return the count or distance from the area's latest ranking."""
+        return self.entity_description.value_fn(
+            self._area.ranked, self._area.vehicle_types
+        )

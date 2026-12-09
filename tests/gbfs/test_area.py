@@ -23,7 +23,6 @@ from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gbfs.area import (
     AreaVehicles,
     distances_in,
-    nearest_m,
     vehicles_in,
     vehicles_in_any,
 )
@@ -94,13 +93,6 @@ def test_vehicles_in_leaves_out_vehicles_no_longer_available() -> None:
     assert [vehicle.id for vehicle in vehicles_in(HOME, vehicles, NOW)] == [
         "until_later"
     ]
-
-
-def test_nearest_m() -> None:
-    """Test the distance to the closest vehicle, and none without vehicles."""
-    near, far = _vehicle("near"), _vehicle("far", latitude=40.703)
-    assert nearest_m(HOME, [far, near]) == pytest.approx(111.2, abs=0.1)
-    assert nearest_m(HOME, []) is None
 
 
 def test_vehicles_in_any_lists_each_vehicle_once_by_its_nearest_center() -> None:
