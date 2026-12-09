@@ -54,7 +54,7 @@ def vehicles_in_any(
     listed when equally near.
 
     Listed in the order the circles first take them in: the first circle's
-    vehicles in feed order, then each later circle's others.
+    vehicles in feed order, then each later circle's vehicles not listed yet.
     """
     nearest: dict[str, tuple[GbfsVehicle, float]] = {}
     for circle in circles:
