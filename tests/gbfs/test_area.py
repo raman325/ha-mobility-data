@@ -8,6 +8,7 @@ from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
 
 from custom_components.mobility_data.gbfs.area import (
+    distances_in,
     nearest_m,
     vehicles_in,
     vehicles_in_any,
@@ -117,3 +118,14 @@ def test_vehicles_in_any_keeps_the_first_listed_of_equally_near_shared_ids() -> 
     result = vehicles_in_any([HOME], (first, second), NOW)
     assert result["same"][0] is first
     assert result["same"][1] == pytest.approx(111.2, abs=0.1)
+
+
+def test_distances_in_keeps_feed_order() -> None:
+    """Test each counted vehicle comes with its distance from the center, in feed order."""
+    far = _vehicle("far", latitude=40.703)
+    near = _vehicle("near", latitude=40.701)
+    reserved = _vehicle("reserved", latitude=40.7005, is_reserved=True)
+    assert [
+        (vehicle.id, round(distance, 1))
+        for vehicle, distance in distances_in(HOME, [far, reserved, near], NOW)
+    ] == [("far", 333.6), ("near", 111.2)]

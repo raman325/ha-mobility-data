@@ -28,6 +28,31 @@ def vehicles_in(
     ]
 
 
+def distances_in(
+    circle: Circle, vehicles: Iterable[GbfsVehicle], now: datetime
+) -> list[tuple[GbfsVehicle, float]]:
+    """Return the vehicles :func:`vehicles_in` counts, each with its distance.
+
+    The distance is from the circle's center, in meters. Listed in feed order.
+    """
+    distances = []
+    for vehicle in vehicles_in(circle, vehicles, now):
+        # vehicles_in keeps only vehicles with a position.
+        assert vehicle.latitude is not None and vehicle.longitude is not None
+        distances.append(
+            (
+                vehicle,
+                great_circle_m(
+                    circle.latitude,
+                    circle.longitude,
+                    vehicle.latitude,
+                    vehicle.longitude,
+                ),
+            )
+        )
+    return distances
+
+
 def nearest_m(circle: Circle, vehicles: Iterable[GbfsVehicle]) -> float | None:
     """Return the distance in meters from the circle's center to the closest vehicle."""
     return min(
@@ -58,12 +83,7 @@ def vehicles_in_any(
     """
     nearest: dict[str, tuple[GbfsVehicle, float]] = {}
     for circle in circles:
-        for vehicle in vehicles_in(circle, vehicles, now):
-            # vehicles_in keeps only vehicles with a position.
-            assert vehicle.latitude is not None and vehicle.longitude is not None
-            distance = great_circle_m(
-                circle.latitude, circle.longitude, vehicle.latitude, vehicle.longitude
-            )
+        for vehicle, distance in distances_in(circle, vehicles, now):
             if (kept := nearest.get(vehicle.id)) is None or distance < kept[1]:
                 nearest[vehicle.id] = (vehicle, distance)
     return nearest

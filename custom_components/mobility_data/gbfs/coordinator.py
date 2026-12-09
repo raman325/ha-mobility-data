@@ -13,7 +13,7 @@ from aiomobilitydatabase.feeds import (
     MobilityFeedsError,
 )
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -24,6 +24,16 @@ from .const import SUBENTRY_TYPE_AREA, UPDATE_INTERVAL
 _LOGGER = logging.getLogger(__name__)
 
 type GbfsConfigEntry = ConfigEntry[GbfsCoordinator]
+
+
+def entry_is_running(entry: ConfigEntry) -> bool:
+    """Return whether a system is set up or setting up, not unloading or unloaded.
+
+    Unloading removes the platforms' entities before it stops the entry's
+    listeners, and a failed unload never stops them: listeners check this
+    before they act.
+    """
+    return entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
 
 
 @dataclass(frozen=True, kw_only=True)
