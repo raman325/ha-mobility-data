@@ -213,6 +213,31 @@ async def test_placed_in_its_zone(
     assert _kept(_read(entry)) == [("S2", ("S2",), 0)]
 
 
+async def test_following_a_zone(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a board following a zone keeps the stations near its center.
+
+    The radius is the board's, not the zone's. The board moves with the
+    zone, and has no position while the zone is gone.
+    """
+    set_zone(hass, "zone.depot", DEPOT, 10)
+    entry = await _setup(
+        hass, aioclient_mock, nearby_board("depot", "zone.depot", 500, 5)
+    )
+    assert _kept(_read(entry, "depot")) == [("S2", ("S2",), 0)]
+
+    set_zone(hass, "zone.depot", PLATFORM_2, 10)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [kept.station.id for kept in _read(entry, "depot").stations] == ["CENTRAL"]
+
+    hass.states.async_remove("zone.depot")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    read = _read(entry, "depot")
+    assert read.circle is None
+    assert read.stations == ()
+
+
 async def test_legacy_scanner_at_home(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

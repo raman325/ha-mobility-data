@@ -23,7 +23,6 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_RADIUS,
-    CONF_ZONE,
     STATE_NOT_HOME,
     STATE_OFF,
     STATE_ON,
@@ -66,7 +65,9 @@ DOWNTOWN = on_demand(
     {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1], CONF_RADIUS: 1000},
     "41.00000,-87.00000,1000",
 )
-TOWN = on_demand("town", "town", {CONF_ZONE: "zone.town"}, "zone.town")
+TOWN = on_demand(
+    "town", "town", {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500}, "zone.town,500"
+)
 ALEX = on_demand(
     "alex",
     "alex (500 m)",
@@ -234,16 +235,17 @@ async def test_following_a_zone(
 ) -> None:
     """Test service follows its zone when it moves, unavailable once it's gone.
 
-    Moves are read at most every 10 seconds.
+    Its circle is the radius picked around the zone's center: the zone's own
+    radius plays no part. Moves are read at most every 10 seconds.
     """
     serve_schedule(aioclient_mock, STATIC_URL)
-    set_zone(hass, "zone.town", MAIN_ST, 500)
+    set_zone(hass, "zone.town", MAIN_ST, 10)
     await setup_feed(hass, url_feed(TOWN))
     assert hass.states.get("sensor.town_next_window").state == (
         "2026-12-07T14:05:00+00:00"
     )
 
-    set_zone(hass, "zone.town", (40.7, -74.0), 500)
+    set_zone(hass, "zone.town", (40.7, -74.0), 10)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("sensor.town_next_window").state == STATE_UNKNOWN
     assert hass.states.get("binary_sensor.town_available_now").state == STATE_OFF

@@ -32,14 +32,13 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from custom_components.mobility_data.zones import (
+from custom_components.mobility_data.circles import (
     TRACKER_SCHEMA,
-    CircleKind,
     CircleRejected,
     CircleSubentryFlow,
-    circle_unique_id,
+    circle_moves,
     data_circle,
-    data_circle_kind,
+    on_demand_unique_id,
 )
 
 from .const import (
@@ -247,6 +246,12 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         self._feed()
         return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
 
+    async def async_step_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the zone the station is in."""
+        return await self._async_step_zone("zone", user_input)
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -407,7 +412,7 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Pick the zone the origin is in."""
-        return await self._async_step_zone("origin_zone", user_input, None)
+        return await self._async_step_zone("origin_zone", user_input)
 
     async def async_step_origin_location(
         self, user_input: dict[str, Any] | None = None
@@ -430,7 +435,7 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Pick the zone the destination is in."""
-        return await self._async_step_zone("destination_zone", user_input, None)
+        return await self._async_step_zone("destination_zone", user_input)
 
     async def async_step_destination_location(
         self, user_input: dict[str, Any] | None = None
@@ -507,17 +512,17 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         """Ask how to place the circle."""
         self._feed()
         return self.async_show_menu(
-            step_id="user", menu_options=["zone", "tracker", "location"]
+            step_id="user", menu_options=["tracker", "location"]
         )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Narrow the service to other routes: those picking up near the circle now, or kept.
+        """Narrow the service to other routes: those picking up where the circle is now, or kept.
 
-        The routes stored stay offered, so a tracker away from service or
-        without a position, or a zone moved or deleted, keeps them; with
-        neither, there's nothing to pick.
+        The routes stored stay offered, so a tracker or zone away from
+        service, gone or without a position keeps them; with neither,
+        there's nothing to pick.
         """
         data = self._get_reconfigure_subentry().data
         self._circle = {
@@ -544,23 +549,26 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """List the routes of the on-demand service in the circle.
 
-        A tracker is taken without them, away from service or without a
-        position: it moves, and service may be where it goes.
+        A person or device tracker is taken without them, away from service
+        or without a position: it moves, and service may be where it goes.
+        A zone or map circle stays put (see :func:`circle_moves`): one
+        with no service in the schedule picking up in it is asked for again.
         """
         self._title = title
         self._circle = data
         self._routes = await self._async_route_options()
         if self._routes:
             return await self.async_step_routes()
-        if data_circle_kind(data) is CircleKind.TRACKER:
+        if circle_moves(data):
             return self._async_finish([])
         raise CircleRejected("no_on_demand_in_zone")
 
     async def _async_route_options(self) -> list[SelectOptionDict]:
-        """Return the routes of the on-demand service picking up in the circle now.
+        """Return the routes of the on-demand service picking up in the circle.
 
-        Service that only drops off there is no service there, as the
-        windows shown count only those picking up.
+        The circle is placed where it is now; the whole schedule counts, not
+        only service running now. Service that only drops off there is no
+        service there, as the windows shown count only those picking up.
         """
         with self._reading() as handle:
             if (circle := data_circle(self.hass, self._circle)) is None:
@@ -586,9 +594,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     def _async_finish(self, route_ids: list[str]) -> SubentryFlowResult:
         """Add the service, or update the one being reconfigured."""
         data = {**self._circle, CONF_ROUTE_IDS: route_ids}
-        unique_id = json.dumps(
-            [circle_unique_id(self._circle), sorted(route_ids)], separators=(",", ":")
-        )
+        unique_id = on_demand_unique_id(self._circle, route_ids)
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_and_abort(
                 self._get_entry(),
@@ -604,9 +610,10 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
 class NearbySubentryFlowHandler(GtfsCircleFlow):
     """Handle adding a nearby board: departures at the stations near a tracker.
 
-    One step: the tracker, a radius and how many of the nearest stations to
-    keep. The stations are found wherever the tracker is whenever it moves,
-    so none are picked or stored here.
+    One step: the person, device tracker or zone, a radius and how many of
+    the nearest stations to keep. The stations are found wherever it is
+    whenever it moves (a zone when it's moved), so none are picked or
+    stored here.
     """
 
     default_radius = DEFAULT_NEARBY_RADIUS
@@ -624,14 +631,14 @@ class NearbySubentryFlowHandler(GtfsCircleFlow):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask for the tracker, once the feed is open."""
+        """Ask for the person, device tracker or zone, once the feed is open."""
         self._feed()
         return await self.async_step_tracker()
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Follow another tracker, or change the radius or how many stations."""
+        """Follow another tracker or zone, or change the radius or station cap."""
         return await self.async_step_change_tracker()
 
     def _new_tracker(self) -> dict[str, Any]:
@@ -654,9 +661,15 @@ class NearbySubentryFlowHandler(GtfsCircleFlow):
         """Add the board, or update the one being reconfigured.
 
         Its cap is a whole number (see :meth:`_tracker_errors`). Its unique
-        ID is the tracker's and rounded radius's, plus the cap; moving onto
-        another board's aborts as already_configured.
+        ID is the tracker's or zone's and the rounded radius's, plus the
+        cap; moving onto another board's aborts as already_configured. A
+        zone stays put (see :func:`circle_moves`), and stations don't move:
+        one without a station within the radius is asked for again, as the
+        board would show nothing. A person or device tracker is taken
+        anywhere: it moves.
         """
+        if not circle_moves(data):
+            stations_in(self.hass, self._feed(), data)
         cap = int(data[CONF_MAX_STATIONS])
         data = {**data, CONF_MAX_STATIONS: cap}
         unique_id = f"{unique_id},{cap}"

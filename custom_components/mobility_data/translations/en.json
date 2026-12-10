@@ -134,10 +134,10 @@
       },
       "entry_type": "Bike & scooter area",
       "error": {
-        "entity_not_found": "That person or device tracker doesn't exist.",
+        "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "excluded_tracker": "An area can't follow a closest-vehicle tracker: it could end up placed by its own vehicles and stay unavailable.",
         "invalid_radius": "The radius must be greater than 0.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change area",
@@ -146,20 +146,12 @@
       "step": {
         "change_tracker": {
           "data": {
-            "entity_id": "Person or device tracker",
+            "entity_id": "Person, device tracker or zone",
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
-            "radius": "Free-floating vehicles within this distance of it are counted."
-          }
-        },
-        "change_zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "The area follows this zone's position and size."
+            "entity_id": "The area moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
+            "radius": "Free-floating vehicles within this distance of it are counted. A zone's own size plays no part."
           }
         },
         "location": {
@@ -193,29 +185,20 @@
         },
         "tracker": {
           "data": {
-            "entity_id": "Person or device tracker",
+            "entity_id": "Person, device tracker or zone",
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
-            "radius": "Free-floating vehicles within this distance of it are counted."
+            "entity_id": "The area moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
+            "radius": "Free-floating vehicles within this distance of it are counted. A zone's own size plays no part."
           }
         },
         "user": {
           "menu_options": {
             "location": "A spot on the map",
-            "tracker": "A person or device tracker",
-            "zone": "A zone"
+            "tracker": "A person, device tracker or zone"
           },
           "title": "Where should vehicles be counted?"
-        },
-        "zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "The area follows the zone when you move or resize it."
-          }
         }
       }
     },
@@ -226,9 +209,11 @@
       },
       "entry_type": "Nearby departures",
       "error": {
-        "entity_not_found": "That person or device tracker doesn't exist.",
+        "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
-        "invalid_station_cap": "The number of stations must be a whole number."
+        "invalid_station_cap": "The number of stations must be a whole number.",
+        "no_stops_in_zone": "There are no stations within this radius of the zone. Try a larger radius or another zone.",
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change tracker, radius or stations",
@@ -237,26 +222,26 @@
       "step": {
         "change_tracker": {
           "data": {
-            "entity_id": "Person or device tracker",
+            "entity_id": "Person, device tracker or zone",
             "radius": "Radius",
             "max_stations": "Stations"
           },
           "data_description": {
-            "entity_id": "The board shows departures near it, wherever it goes. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
-            "radius": "Stations with a stop within this distance of it are shown.",
+            "entity_id": "A zone must have a station within the radius; a person or device tracker is taken anywhere. The board shows departures near it, wherever it goes; for a zone, near its center. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
+            "radius": "Stations with a stop within this distance of it are shown. A zone's own size plays no part.",
             "max_stations": "Show departures from at most this many of the nearest stations."
           }
         },
         "tracker": {
-          "title": "Whose nearby departures should be shown?",
+          "title": "Near whom or where should departures be shown?",
           "data": {
-            "entity_id": "Person or device tracker",
+            "entity_id": "Person, device tracker or zone",
             "radius": "Radius",
             "max_stations": "Stations"
           },
           "data_description": {
-            "entity_id": "The board shows departures near it, wherever it goes. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
-            "radius": "Stations with a stop within this distance of it are shown.",
+            "entity_id": "A zone must have a station within the radius; a person or device tracker is taken anywhere. The board shows departures near it, wherever it goes; for a zone, near its center. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
+            "radius": "Stations with a stop within this distance of it are shown. A zone's own size plays no part.",
             "max_stations": "Show departures from at most this many of the nearest stations."
           }
         }
@@ -265,16 +250,16 @@
     "on_demand": {
       "abort": {
         "already_configured": "This on-demand service is already added.",
-        "circle_unavailable": "The zone or tracker can't be placed right now: the zone is gone, or the tracker reports no position. Try again once it can be placed.",
-        "no_on_demand_in_zone": "There's no on-demand service picking up here right now, so there are no routes to pick.",
+        "circle_unavailable": "The tracker or zone can't be placed right now: it's gone or reports no position. Try again once it can be placed.",
+        "no_on_demand_in_zone": "No on-demand service in the schedule picks up within the radius of where the tracker or zone is now, so there are no routes to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
       "entry_type": "On-demand service",
       "error": {
-        "entity_not_found": "That person or device tracker doesn't exist.",
+        "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
         "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change routes",
@@ -302,29 +287,20 @@
         },
         "tracker": {
           "data": {
-            "entity_id": "Person or device tracker",
+            "entity_id": "Person, device tracker or zone",
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The service shown moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
-            "radius": "On-demand service picking up within this distance of it is shown."
+            "entity_id": "A zone must have on-demand service in its schedule picking up within the radius; a person or device tracker is taken anywhere. The service shown moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
+            "radius": "On-demand service picking up within this distance of it is shown. A zone's own size plays no part."
           }
         },
         "user": {
           "menu_options": {
             "location": "A spot on the map",
-            "tracker": "A person or device tracker",
-            "zone": "A zone"
+            "tracker": "A person, device tracker or zone"
           },
           "title": "Where should on-demand service be shown?"
-        },
-        "zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "The service shown follows the zone when you move or resize it."
-          }
         }
       }
     },
@@ -363,7 +339,8 @@
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "zone_not_found": "That zone doesn't exist. Pick another one.",
+        "zone_unplaceable": "That zone has no position or radius to search in. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change routes and headsigns",
@@ -432,7 +409,8 @@
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
         "same_station": "The only station here is the one the trip starts from. Pick another place, or a larger radius.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "zone_not_found": "That zone doesn't exist. Pick another one.",
+        "zone_unplaceable": "That zone has no position or radius to search in. Pick another one."
       },
       "initiate_flow": {
         "user": "Add transit trip"

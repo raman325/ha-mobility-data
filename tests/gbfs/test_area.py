@@ -15,7 +15,12 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ZONE, EntityStateAttribute
+from homeassistant.const import (
+    ATTR_FRIENDLY_NAME,
+    CONF_ENTITY_ID,
+    CONF_RADIUS,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import async_get_platforms
 
@@ -228,7 +233,9 @@ async def test_area_vehicles_unavailable_while_polls_fail(
 async def test_area_vehicles_follow_the_circle(hass: HomeAssistant) -> None:
     """Test an area re-ranks when its circle moves or goes, not on other changes."""
     hass.states.async_set("zone.work", "0", WORK_ZONE)
-    entry = await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    entry = await setup_dockless(
+        hass, area_subentry("Work", {CONF_ENTITY_ID: "zone.work", CONF_RADIUS: 500})
+    )
     area = entry.runtime_data.areas["area_1"]
     listener = Mock()
     area.async_add_listener(listener)
@@ -492,7 +499,9 @@ async def test_area_vehicles_listener_errors_are_isolated(
 async def test_area_vehicles_follow_the_circle_again(hass: HomeAssistant) -> None:
     """Test a new first listener follows the circle again."""
     hass.states.async_set("zone.work", "0", WORK_ZONE)
-    entry = await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    entry = await setup_dockless(
+        hass, area_subentry("Work", {CONF_ENTITY_ID: "zone.work", CONF_RADIUS: 500})
+    )
     area = entry.runtime_data.areas["area_1"]
     area.async_add_listener(Mock())()
     listener = Mock()

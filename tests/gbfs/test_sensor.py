@@ -26,7 +26,6 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_URL,
-    CONF_ZONE,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
     Platform,
@@ -283,6 +282,7 @@ async def test_empty_vehicle_breakdown_counts_zero(
 
 
 HOME_AREA = {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500}
+WORK_AREA = {CONF_ENTITY_ID: "zone.work", CONF_RADIUS: 500}
 
 
 def _area(title: str, data: dict[str, Any], unique_id: str) -> ConfigSubentryDataWithId:
@@ -354,7 +354,10 @@ async def test_area_sensors_from_free_bike_status(
 
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
-    """Test a zone area re-counts when the zone moves, shrinks or goes away."""
+    """Test an area following a zone re-counts when the zone moves or goes away.
+
+    The area keeps the radius picked when the zone is resized.
+    """
     work = {
         EntityStateAttribute.LATITUDE: 40.7,
         EntityStateAttribute.LONGITUDE: -74.0,
@@ -367,7 +370,7 @@ async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
         hass,
         DOCKLESS_URL,
         "example_scooters",
-        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+        [_area("Work", WORK_AREA, "zone.work,500")],
     )
     count = "sensor.work_vehicles_available"
     nearest = "sensor.work_nearest_vehicle"
@@ -377,7 +380,7 @@ async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
         "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 150}
     )
     await hass.async_block_till_done()
-    assert hass.states.get(count).state == "1"
+    assert hass.states.get(count).state == "3"
 
     moved = {
         **work,
@@ -480,7 +483,10 @@ async def test_area_counts_vehicles_while_available(
 
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
-    """Test a zone's occupant count doesn't re-scan, but its attributes do."""
+    """Test a zone's occupants and size don't re-scan an area following it.
+
+    Moving the zone does.
+    """
     attributes = {
         EntityStateAttribute.LATITUDE: 40.7,
         EntityStateAttribute.LONGITUDE: -74.0,
@@ -491,7 +497,7 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
         hass,
         DOCKLESS_URL,
         "example_scooters",
-        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+        [_area("Work", WORK_AREA, "zone.work,500")],
     )
     count = "sensor.work_vehicles_available"
     with patch(
@@ -507,13 +513,17 @@ async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
         assert scan.call_count == 0
         assert hass.states.get(count).state == "3"
 
+        resized = {**occupied, ZoneEntityStateAttribute.RADIUS: 150}
+        hass.states.async_set("zone.work", "1", resized)
+        await hass.async_block_till_done()
+        assert scan.call_count == 0
+
         hass.states.async_set(
-            "zone.work", "1", {**occupied, ZoneEntityStateAttribute.RADIUS: 150}
+            "zone.work", "1", {**resized, EntityStateAttribute.LATITUDE: 40.72}
         )
         await hass.async_block_till_done()
         # One scan for the area, shared by its sensors.
         assert scan.call_count == 1
-        assert hass.states.get(count).state == "1"
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
@@ -788,7 +798,7 @@ async def test_nearest_vehicle_matches_the_closest_tracker(
         hass,
         DOCKLESS_URL,
         "example_scooters",
-        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
+        [_area("Work", WORK_AREA, "zone.work,500")],
     )
 
     def nearest_and_closest() -> tuple[float, float]:

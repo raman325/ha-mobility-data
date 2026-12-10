@@ -38,8 +38,8 @@ from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.unit_conversion import DistanceConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM, UnitSystem
 
+from custom_components.mobility_data.circles import async_track_circles, subentry_circle
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
 from .area import vehicles_in_any
 from .const import CONF_SHOW_ON_MAP, SUBENTRY_TYPE_AREA
@@ -332,7 +332,7 @@ class GbfsMapManager:
 
     @callback
     def _async_area_changed(self, _event: Event[EventStateChangedData]) -> None:
-        """Show the vehicles again when a zone or tracker an area follows changes.
+        """Show the vehicles again when a tracker or zone an area follows changes.
 
         A callback, so it runs in the event loop: a plain function (or lambda)
         given to the state tracker would run in an executor thread. Changes
