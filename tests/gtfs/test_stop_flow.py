@@ -271,6 +271,27 @@ async def test_no_stations_with_a_position(
     assert result["reason"] == "no_stations"
 
 
+async def test_one_station_is_enough(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed with one station with a position lists it for a board.
+
+    Unlike a trip, a board needs only the station it watches.
+    """
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
+        result = await _start(hass, init_url_entry)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "location"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+        )
+    assert result["step_id"] == "stop"
+    assert _options(result, CONF_STATION_ID) == [("S1", "Main St (0.0 km)")]
+
+
 @pytest.mark.parametrize(
     ("step", "user_input"),
     [

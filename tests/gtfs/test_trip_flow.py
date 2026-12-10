@@ -155,7 +155,7 @@ async def test_one_station_aborts_before_a_pick(
 async def test_one_station_left_at_the_origin_spot(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a feed refreshed to one station after the menu aborts at the spot.
+    """Test a feed refreshed to one station after the menu; aborts at the spot.
 
     Origins aren't listed: the only one could only fail as the trip's
     origin, with nowhere to go.

@@ -305,8 +305,9 @@ class GtfsStationFlow(GtfsFlow):
     def _require_stations(self) -> None:
         """Abort without the stations a listing needs, before asking where from.
 
-        The listing itself, from home: however far the stations are, the
-        same ones are found from anywhere.
+        The listing itself, from home. Without a radius, how many stations
+        are found, and whether one besides the station not to list is among
+        them, is the same from any point; home is just where to search from.
         """
         self._nearest(
             self._feed(), self.hass.config.latitude, self.hass.config.longitude
@@ -621,7 +622,8 @@ class TripSubentryFlowHandler(GtfsStationFlow):
     ) -> SubentryFlowResult:
         """Ask where to list the stations nearest the destination from.
 
-        Aborts when a refresh left no station besides the origin.
+        Aborts when a refresh left no station with a position besides the
+        origin.
         """
         self._require_stations()
         return self.async_show_menu(
