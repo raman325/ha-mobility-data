@@ -10,6 +10,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import (
     SOURCE_USER,
     ConfigSubentry,
@@ -167,7 +168,7 @@ async def test_add_on_demand_following_a_tracker(
 async def test_tracker_away_from_service_is_accepted(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a tracker with no position, or none near service, follows every route.
+    """Test a person with no position, or none near service, follows every route.
 
     It moves: service may be where it goes.
     """
@@ -203,6 +204,40 @@ async def test_no_on_demand_in_zone(
     )
     assert result["step_id"] == "location"
     assert result["errors"] == {"base": "no_on_demand_in_zone"}
+
+
+async def test_zone_without_on_demand_asks_again(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone without service picking up within the radius asks again.
+
+    A zone stays put, unlike a person or device tracker, which is taken
+    away from service.
+    """
+    set_zone(hass, "zone.home", (40.7, -74.0), 100)
+    result = await _start(hass, init_url_entry, "tracker")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.home", CONF_RADIUS: 500}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "tracker"
+    assert result["errors"] == {"base": "no_on_demand_in_zone"}
+    assert not init_url_entry.subentries
+
+
+async def test_zone_without_a_position_asks_again(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone without a position now asks again: it won't get one by moving."""
+    hass.states.async_set("zone.nowhere", "0", {ZoneEntityStateAttribute.RADIUS: 100})
+    result = await _start(hass, init_url_entry, "tracker")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.nowhere", CONF_RADIUS: 500}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "tracker"
+    assert result["errors"] == {"base": "zone_unplaceable"}
+    assert not init_url_entry.subentries
 
 
 async def test_no_pickup_in_zone(

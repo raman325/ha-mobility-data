@@ -538,10 +538,10 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
         """Read again when on-demand service's circle or a board's stations moved.
 
         Other changes (who is in a zone, a tracker's battery, a zone
-        resized, a zone the tracker isn't placed in) don't move a circle. A nearby board whose
-        tracker moved keeps the stations near it now; it asks for a poll
-        only when it keeps some, other than before, and one poll serves
-        every board. Without a poll that worked, any change is a reason to
+        resized, a zone the tracker isn't placed in) don't move a circle. A
+        nearby board whose tracker moved keeps the stations near it now; it
+        asks for a poll only when it keeps some, other than before, and one
+        poll serves every board. Without a poll that worked, any change is a reason to
         try again. While the last poll's key was refused (until a poll ends
         otherwise, or reauthentication reloads the entry), nothing asks for
         a poll: Home Assistant stops polling then too.

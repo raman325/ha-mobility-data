@@ -1,6 +1,7 @@
 """Tests for migrating zone areas to areas following the zone with a radius."""
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -17,6 +18,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
+from custom_components.mobility_data import _async_migrate_zone_circles
 from custom_components.mobility_data.const import CONF_FEED_TYPE, DOMAIN, FeedType
 from custom_components.mobility_data.gbfs.const import (
     CONF_SHOW_ON_MAP,
@@ -145,8 +147,7 @@ async def test_zone_gone_leaves_the_area_unavailable_until_it_returns(
 ) -> None:
     """Test a zone area whose zone is gone is unavailable, as for any tracker.
 
-    It is placed again once the zone is back. Migration runs once: a reload
-    changes nothing.
+    It is placed again once the zone is back.
     """
     entry = _entry(_zone_area())
     await _setup(hass, entry)
@@ -158,9 +159,23 @@ async def test_zone_gone_leaves_the_area_unavailable_until_it_returns(
     await hass.async_block_till_done()
     assert hass.states.get(COUNT).state == "3"
 
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.subentries["area_work"].data[CONF_RADIUS] == DEFAULT_AREA_RADIUS
+
+async def test_migration_runs_once(hass: HomeAssistant) -> None:
+    """Test zone circles are migrated at the first setup, not after a reload."""
+    hass.states.async_set("zone.work", "0", WORK)
+    entry = _entry(_zone_area())
+    with patch(
+        "custom_components.mobility_data._async_migrate_zone_circles",
+        wraps=_async_migrate_zone_circles,
+    ) as migrate:
+        await _setup(hass, entry)
+        migrate.assert_called_once()
+        migrate.reset_mock()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        migrate.assert_not_called()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
 
 
 async def test_migrated_unique_id_taken_keeps_the_old_one(

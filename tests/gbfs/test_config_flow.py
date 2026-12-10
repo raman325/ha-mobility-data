@@ -1294,6 +1294,41 @@ async def test_change_zone_area(hass: HomeAssistant) -> None:
     assert subentry.unique_id == "zone.depot,900"
 
 
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_change_zone_area_to_missing_zone(hass: HomeAssistant) -> None:
+    """Test an area following a zone can't follow a zone that doesn't exist."""
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    entry = await _setup_dockless_with(hass, [_work_area()])
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_work")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.gone", CONF_RADIUS: 500}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "change_tracker"
+    assert result["errors"] == {CONF_ENTITY_ID: "entity_not_found"}
+    assert dict(entry.subentries["area_work"].data) == WORK_AREA
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_change_zone_area_to_zone_of_another_area(hass: HomeAssistant) -> None:
+    """Test an area can't take the zone and radius another area follows."""
+    hass.states.async_set("zone.work", "0", WORK_ZONE)
+    hass.states.async_set("zone.depot", "0", {**WORK_ZONE, ATTR_FRIENDLY_NAME: "Depot"})
+    depot = {CONF_ENTITY_ID: "zone.depot", CONF_RADIUS: 500}
+    entry = await _setup_dockless_with(
+        hass,
+        [_work_area(), _area("area_depot", "Depot (500 m)", depot, "zone.depot,500")],
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "area_work")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], depot
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert dict(entry.subentries["area_work"].data) == WORK_AREA
+    assert entry.subentries["area_work"].unique_id == "zone.work,500"
+
+
 @pytest.mark.usefixtures("init_integration")
 async def test_add_station_not_hidden_by_area(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry

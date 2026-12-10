@@ -156,13 +156,14 @@ async def test_zone_without_a_radius(
     if attributes is not None:
         hass.states.async_set("zone.work", "0", attributes)
     assert zone_radius(hass, "zone.work") is None
-    assert zone_location_data(hass, "zone.work") is None
+    if (state := hass.states.get("zone.work")) is not None:
+        assert zone_location_data(state) is None
 
 
 async def test_zone_location_data(hass: HomeAssistant) -> None:
     """Test a zone gives a map circle at its center and radius now."""
     hass.states.async_set("zone.work", "0", WORK_ZONE)
-    assert zone_location_data(hass, "zone.work") == {
+    assert zone_location_data(hass.states.get("zone.work")) == {
         CONF_LATITUDE: 40.7,
         CONF_LONGITUDE: -74.0,
         CONF_RADIUS: 100,
@@ -172,7 +173,7 @@ async def test_zone_location_data(hass: HomeAssistant) -> None:
 async def test_zone_location_data_without_a_position(hass: HomeAssistant) -> None:
     """Test a zone without a position gives no map circle."""
     hass.states.async_set("zone.work", "0", {ZoneEntityStateAttribute.RADIUS: 100})
-    assert zone_location_data(hass, "zone.work") is None
+    assert zone_location_data(hass.states.get("zone.work")) is None
 
 
 def test_location_data_defaults_the_radius() -> None:

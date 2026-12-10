@@ -45,6 +45,7 @@ from homeassistant.core import (
     HomeAssistant,
     State,
     callback,
+    split_entity_id,
 )
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.selector import (
@@ -163,6 +164,14 @@ def circle_kind(subentry: ConfigSubentry) -> CircleKind:
     return data_circle_kind(subentry.data)
 
 
+def follows_a_zone(data: Mapping[str, Any]) -> bool:
+    """Return whether circle data follows a zone: a fixed place, unlike a tracker."""
+    return (
+        data_circle_kind(data) is CircleKind.TRACKER
+        and split_entity_id(data[CONF_ENTITY_ID])[0] == ZONE_DOMAIN
+    )
+
+
 def subentry_circle(hass: HomeAssistant, subentry: ConfigSubentry) -> Circle | None:
     """Return the subentry's circle now (see :func:`data_circle`)."""
     return data_circle(hass, subentry.data)
@@ -253,6 +262,11 @@ def zone_radius(hass: HomeAssistant, zone_id: str) -> float | None:
     """Return a zone's radius now, or None when it's gone or has none above 0."""
     if (state := hass.states.get(zone_id)) is None:
         return None
+    return _zone_radius(state)
+
+
+def _zone_radius(state: State) -> float | None:
+    """Return a zone state's radius, or None without one above 0."""
     try:
         radius = float(state.attributes[ZoneEntityStateAttribute.RADIUS])
     except KeyError, TypeError, ValueError:
@@ -260,16 +274,12 @@ def zone_radius(hass: HomeAssistant, zone_id: str) -> float | None:
     return radius if radius_is_valid(radius) else None
 
 
-def zone_location_data(hass: HomeAssistant, zone_id: str) -> dict[str, float] | None:
+def zone_location_data(zone: State) -> dict[str, float] | None:
     """Return the data of a map circle at a zone's center and radius now.
 
-    None when the zone is gone, or has no position or radius above 0.
+    None when the zone has no position or radius above 0.
     """
-    if (
-        (state := hass.states.get(zone_id)) is None
-        or (position := _position(state)) is None
-        or (radius := zone_radius(hass, zone_id)) is None
-    ):
+    if (position := _position(zone)) is None or (radius := _zone_radius(zone)) is None:
         return None
     return {
         CONF_LATITUDE: position[0],
@@ -376,7 +386,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     reconfigures a circle with change_tracker or move. Each step ends in
     :meth:`async_circle_placed` with the circle's title, data and unique
     ID, where the handler adds or updates the subentry, or goes on to its
-    next step. A handler that can't use a map circle raises
+    next step. A handler that can't use the circle raises
     :class:`CircleRejected` there, and the step asks again; one adding
     fields to the tracker step checks them in ``_tracker_errors``. A
     handler with steps of its own ids calls ``_async_step_location`` with
@@ -416,7 +426,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             # The selector checks the id's form, not that the zone exists.
             if (state := self.hass.states.get(zone_id)) is None:
                 errors[CONF_ZONE] = "zone_not_found"
-            elif (data := zone_location_data(self.hass, zone_id)) is None:
+            elif (data := zone_location_data(state)) is None:
                 errors[CONF_ZONE] = "zone_unplaceable"
             else:
                 try:
@@ -493,13 +503,19 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             elif not errors:
                 # The tracker, its radius and the handler's own fields.
                 data = {**user_input, CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
-                # A tracker circle is never rejected: it moves. Its fields
-                # were checked above, each refused with its own error.
-                return await self.async_circle_placed(
-                    self.tracker_title.format(name=state.name, radius=round(radius)),
-                    data,
-                    tracker_unique_id(data),
-                )
+                # Its fields were checked above, each refused with its own
+                # error. A handler may still refuse the circle, such as one
+                # following a zone, which doesn't move.
+                try:
+                    return await self.async_circle_placed(
+                        self.tracker_title.format(
+                            name=state.name, radius=round(radius)
+                        ),
+                        data,
+                        tracker_unique_id(data),
+                    )
+                except CircleRejected as err:
+                    errors["base"] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(

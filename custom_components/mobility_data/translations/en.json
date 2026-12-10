@@ -255,7 +255,8 @@
       "error": {
         "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
-        "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all."
+        "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all.",
+        "zone_unplaceable": "That zone has no position right now, so there's no service to find around it. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change routes",

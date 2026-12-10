@@ -39,6 +39,7 @@ from custom_components.mobility_data.circles import (
     CircleSubentryFlow,
     data_circle,
     data_circle_kind,
+    follows_a_zone,
     on_demand_unique_id,
 )
 
@@ -550,15 +551,21 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """List the routes of the on-demand service in the circle.
 
-        A tracker is taken without them, away from service or without a
-        position: it moves, and service may be where it goes.
+        A person or device tracker is taken without them, away from service
+        or without a position: it moves, and service may be where it goes.
+        A zone is a fixed place, as a map circle is: one without service
+        picking up in its circle now, or without a position, is asked for
+        again.
         """
+        zone = follows_a_zone(data)
+        if zone and data_circle(self.hass, data) is None:
+            raise CircleRejected("zone_unplaceable")
         self._title = title
         self._circle = data
         self._routes = await self._async_route_options()
         if self._routes:
             return await self.async_step_routes()
-        if data_circle_kind(data) is CircleKind.TRACKER:
+        if data_circle_kind(data) is CircleKind.TRACKER and not zone:
             return self._async_finish([])
         raise CircleRejected("no_on_demand_in_zone")
 
@@ -608,9 +615,10 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
 class NearbySubentryFlowHandler(GtfsCircleFlow):
     """Handle adding a nearby board: departures at the stations near a tracker.
 
-    One step: the tracker, a radius and how many of the nearest stations to
-    keep. The stations are found wherever the tracker is whenever it moves,
-    so none are picked or stored here.
+    One step: the person, device tracker or zone, a radius and how many of
+    the nearest stations to keep. The stations are found wherever it is
+    whenever it moves (a zone when it's moved), so none are picked or
+    stored here.
     """
 
     default_radius = DEFAULT_NEARBY_RADIUS
@@ -628,14 +636,14 @@ class NearbySubentryFlowHandler(GtfsCircleFlow):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask for the tracker, once the feed is open."""
+        """Ask for the person, device tracker or zone, once the feed is open."""
         self._feed()
         return await self.async_step_tracker()
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Follow another tracker, or change the radius or how many stations."""
+        """Follow another tracker or zone, or change the radius or station cap."""
         return await self.async_step_change_tracker()
 
     def _new_tracker(self) -> dict[str, Any]:
@@ -658,8 +666,8 @@ class NearbySubentryFlowHandler(GtfsCircleFlow):
         """Add the board, or update the one being reconfigured.
 
         Its cap is a whole number (see :meth:`_tracker_errors`). Its unique
-        ID is the tracker's and rounded radius's, plus the cap; moving onto
-        another board's aborts as already_configured.
+        ID is the tracker's or zone's and the rounded radius's, plus the
+        cap; moving onto another board's aborts as already_configured.
         """
         cap = int(data[CONF_MAX_STATIONS])
         data = {**data, CONF_MAX_STATIONS: cap}

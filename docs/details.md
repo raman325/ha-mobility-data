@@ -147,9 +147,6 @@ fails, the dialog says why and nothing is added.
 - An area can follow a zone as it follows a tracker: it is centered on the
   zone and moves when the zone is moved. Its size is the radius picked, not
   the zone's; resizing the zone changes nothing.
-- An area that followed a zone before zones could be given a radius
-  follows it with the zone's radius at that time, or the default 500 m if
-  the zone was gone or had none.
 - A tracker that reports only the zone it's in, such as a router-based
   tracker or a person it is the source of, is placed at that zone's center
   and follows the zone when it moves.
@@ -338,15 +335,14 @@ night, over a weekend or past a holiday.
 #### Picking the circle and routes
 
 - Service that only drops off in the circle isn't shown.
-- A tracker is accepted even when no service is near it now, since it may
-  move where service is.
+- A person or device tracker is accepted even when no service is near it
+  now, or it has no position, since it may move where service is. A zone
+  isn't: it stays put, so like a spot on the map it must have service
+  picking up within the radius, and a position, when it's picked.
 - **Change routes** offers the routes picking up there now and the ones
   already picked, so a tracker or zone away from service, gone or without
   a position keeps its choice. With no routes picked, it can't be used
   while the tracker or zone can't be placed.
-- Service that followed a zone before zones could be given a radius follows
-  it with the zone's radius at that time, or the default 1000 m if the zone
-  was gone or had none.
 
 #### Next window
 
@@ -405,8 +401,8 @@ can't be placed.
 
 - The board follows the tracker as an area does (see
   [Following a tracker](#following-a-tracker); a zone, or a tracker
-  reporting only the zone it's in, is placed at that zone's center). When it moves, the
-  distances update at once.
+  reporting only the zone it's in, is placed at that zone's center). When
+  it moves, the distances update at once.
 - Its departures and service alerts are read with every
   [regular poll](#transit-departures), and between polls only when it
   keeps other stations than before. Until that read lands, departures of a

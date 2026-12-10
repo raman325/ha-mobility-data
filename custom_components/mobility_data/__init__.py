@@ -102,8 +102,8 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
     That is a subentry added, removed or reconfigured (an area moved or given
     another tracker or zone), a GBFS system's URL reconfigured and a GTFS
-    feed's API key replaced. The reload also starts or stops vehicle polling, which only
-    areas need.
+    feed's API key replaced. The reload also starts or stops vehicle
+    polling, which only areas need.
     """
     await hass.config_entries.async_reload(entry.entry_id)
 
