@@ -142,7 +142,7 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for a mobility feed."""
 
     VERSION = 1
-    # 1.2: zone circles became map circles (see async_migrate_entry).
+    # Minor version 2: zone circles became map circles (see async_migrate_entry).
     MINOR_VERSION = 2
 
     def __init__(self) -> None:

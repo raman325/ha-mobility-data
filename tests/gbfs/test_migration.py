@@ -53,7 +53,7 @@ def _area(
 
 
 def _entry(*areas: ConfigSubentryDataWithId, version: int = 1) -> MockConfigEntry:
-    """Return the dockless system as 1.1 saved it: zone areas were possible."""
+    """Return the dockless system as saved before minor version 2: with zone areas."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Example Scooters",

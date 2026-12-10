@@ -223,13 +223,7 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
         if user_input is not None:
             data = {**data, CONF_SHOW_ON_MAP: user_input[CONF_SHOW_ON_MAP]}
             if self.source == SOURCE_RECONFIGURE:
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    title=title,
-                    data=data,
-                    unique_id=unique_id,
-                )
+                return self._async_update_placed(title, data, unique_id)
             return self.async_create_entry(title=title, data=data, unique_id=unique_id)
         shown: bool = self.source == SOURCE_RECONFIGURE and bool(
             self._get_reconfigure_subentry().data.get(CONF_SHOW_ON_MAP, False)

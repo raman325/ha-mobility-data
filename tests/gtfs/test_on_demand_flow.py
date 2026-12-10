@@ -2,6 +2,7 @@
 
 import json
 from types import MappingProxyType
+from unittest.mock import patch
 
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -408,7 +409,8 @@ async def test_reconfigure_unplaceable_keeps_the_stored_routes(
     assert subentry.data[CONF_ROUTE_IDS] == ["DEV"]
 
 
-# Service that followed a zone, gone when zone circles became map circles.
+# Service that followed a zone, gone when zone circles became map circles,
+# narrowed to Dial-a-Ride.
 UNPLACED = {CONF_ZONE: "zone.gone", CONF_ROUTE_IDS: ["ZONE"]}
 
 
@@ -427,7 +429,7 @@ async def _replace(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> di
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "replace"
     assert result["menu_options"] == ["tracker", "location"]
-    assert result["description_placeholders"] == {"name": "Gone"}
+    assert result["description_placeholders"] == {"name": "Gone", "zone": "zone.gone"}
     return await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -438,11 +440,12 @@ async def test_place_unplaced_on_the_map(
     init_url_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test unplaced service is placed on the map, then its routes picked anew.
+    """Test unplaced service is placed on the map, keeping its routes.
 
-    It takes the new circle's title and unique ID, without the zone, and
-    its issue goes away with the reload. A circle without service asks
-    again.
+    A circle without service asks again, stored routes or not. In town, the
+    stored route (only dropping off there) is offered beside those picking
+    up, and picked. The service takes the new circle's title and unique
+    ID, without the zone, and its issue goes away.
     """
     result = await _replace(hass, init_url_entry, "location")
     issue_id = f"zone_circle_{init_url_entry.entry_id}_gone"
@@ -458,28 +461,31 @@ async def test_place_unplaced_on_the_map(
         result["flow_id"], {CONF_NAME: "Town", CONF_LOCATION: TOWN}
     )
     assert result["step_id"] == "routes"
-    assert _options(result) == TOWN_ROUTES
-    # Nothing stored is picked: the routes are picked anew.
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_ROUTE_IDS) == []
-    )
+    assert _options(result) == HOSPITAL_ROUTES
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_ROUTE_IDS) == [
+        "ZONE"
+    ]
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ROUTE_IDS: ["DEV"]}
+        result["flow_id"], {CONF_ROUTE_IDS: ["ZONE"]}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done(wait_background_tasks=True)
     subentry = init_url_entry.subentries["gone"]
     assert subentry.title == "Town"
-    assert subentry.data == {**TOWN, CONF_ROUTE_IDS: ["DEV"]}
-    assert subentry.unique_id == f'["{TOWN_ID}",["DEV"]]'
+    assert subentry.data == {**TOWN, CONF_ROUTE_IDS: ["ZONE"]}
+    assert subentry.unique_id == f'["{TOWN_ID}",["ZONE"]]'
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
-async def test_place_unplaced_by_a_tracker(
+async def test_place_unplaced_by_a_tracker_away_from_service(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test unplaced service placed by a tracker away from service takes every route."""
+    """Test unplaced service placed by a tracker away from service keeps its routes.
+
+    There's nothing to offer but what's stored, so it's kept without asking:
+    never widened to every route.
+    """
     hass.states.async_set("person.alex", STATE_UNKNOWN)
     result = await _replace(hass, init_url_entry, "tracker")
     assert result["step_id"] == "tracker"
@@ -493,15 +499,67 @@ async def test_place_unplaced_by_a_tracker(
     assert subentry.data == {
         CONF_ENTITY_ID: "person.alex",
         CONF_RADIUS: 500,
-        CONF_ROUTE_IDS: [],
+        CONF_ROUTE_IDS: ["ZONE"],
     }
-    assert subentry.unique_id == '["person.alex,500",[]]'
+    assert subentry.unique_id == '["person.alex,500",["ZONE"]]'
+
+
+async def test_place_unplaced_by_a_tracker_near_service(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a tracker near service offers its routes and the stored ones, picked."""
+    hass.states.async_set(
+        "person.alex",
+        STATE_NOT_HOME,
+        {
+            EntityStateAttribute.LATITUDE: MAIN_ST[0],
+            EntityStateAttribute.LONGITUDE: MAIN_ST[1],
+        },
+    )
+    result = await _replace(hass, init_url_entry, "tracker")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}
+    )
+    assert result["step_id"] == "routes"
+    assert _options(result) == HOSPITAL_ROUTES
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_ROUTE_IDS) == [
+        "ZONE"
+    ]
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ROUTE_IDS: ["ZONE"]}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert init_url_entry.subentries["gone"].data[CONF_ROUTE_IDS] == ["ZONE"]
+
+
+async def test_placing_unplaced_deletes_its_issue_at_once(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test saving re-placed service deletes its issue, without the reload."""
+    hass.states.async_set("person.alex", STATE_UNKNOWN)
+    result = await _replace(hass, init_url_entry, "tracker")
+    issue_id = f"zone_circle_{init_url_entry.entry_id}_gone"
+    with patch.object(hass.config_entries, "async_reload") as reload:
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    reload.assert_called_once_with(init_url_entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_place_unplaced_onto_another(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test unplaced service can't be placed as other service already is."""
+    """Test unplaced service can't be placed as other service already is.
+
+    It stays unplaced, with its issue.
+    """
     await add_subentry(
         hass,
         init_url_entry,
@@ -521,6 +579,8 @@ async def test_place_unplaced_onto_another(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert init_url_entry.subentries["gone"].data == UNPLACED
+    issue_id = f"zone_circle_{init_url_entry.entry_id}_gone"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
 
 async def test_feed_closed_during_the_flow(

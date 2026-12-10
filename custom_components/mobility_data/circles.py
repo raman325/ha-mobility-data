@@ -1,13 +1,15 @@
 """Circles a subentry covers: a tracker it follows, or a spot on the map.
 
-Subentries could once follow a zone. A zone is usually small (home is about
-100 m), so a circle placed with one rarely held anything. Migration turned
-each zone circle into a map circle at the zone's center and size; one whose
-zone was gone then is left unplaced until it's reconfigured.
+Areas and on-demand service could once follow a zone. A zone is usually
+small (home is about 100 m), so a circle placed with one rarely held
+anything. Migration to config entry minor version 2 turned each zone circle
+into a map circle at the zone's center and size; one whose zone was gone,
+or couldn't be placed, then is left unplaced until it's reconfigured.
 """
 
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
+import json
 import math
 from typing import Any, cast
 
@@ -130,8 +132,9 @@ def without_trackers(schema: probatio.Schema, excluded: list[str]) -> probatio.S
 class CircleKind(StrEnum):
     """How a subentry places its circle.
 
-    UNPLACED: it followed a zone, which was gone when migration turned zone
-    circles into map circles, so nothing places it until it's reconfigured.
+    UNPLACED: it followed a zone, which was gone or couldn't be placed when
+    migration turned zone circles into map circles, so nothing places it
+    until it's reconfigured.
     """
 
     UNPLACED = "unplaced"
@@ -156,7 +159,8 @@ def data_circle_kind(data: Mapping[str, Any]) -> CircleKind:
 
     A tracker circle stores the tracker and its radius, and a map circle its
     center and radius. Data still storing a zone is unplaced: migration
-    leaves it so when the zone is gone (see :func:`zone_location_data`).
+    leaves it so when the zone is gone or can't be placed (see
+    :func:`zone_location_data`).
     """
     if CONF_ZONE in data:
         return CircleKind.UNPLACED
@@ -199,9 +203,8 @@ def data_circle(hass: HomeAssistant, data: Mapping[str, Any]) -> Circle | None:
 def followed_entity_id(subentry: ConfigSubentry) -> str | None:
     """Return the tracker whose state moves the subentry's circle.
 
-    None for a map circle, which doesn't move, and for an unplaced one: the
-    zone it stores is gone, and a zone of that id made later is another
-    place.
+    None for a map circle, which doesn't move, and for an unplaced one:
+    zones are no longer followed, even one of the id it stores.
     """
     match circle_kind(subentry):
         case CircleKind.TRACKER:
@@ -367,6 +370,17 @@ def circle_unique_id(data: Mapping[str, Any]) -> str:
             return location_unique_id(data)
 
 
+def on_demand_unique_id(circle: Mapping[str, Any], route_ids: Iterable[str]) -> str:
+    """Identify on-demand service by its circle and its sorted routes.
+
+    Beside :func:`circle_unique_id`, so migration can give a map circle the
+    same unique ID the on-demand flow would.
+    """
+    return json.dumps(
+        [circle_unique_id(circle), sorted(route_ids)], separators=(",", ":")
+    )
+
+
 def radius_is_valid(radius: float) -> bool:
     """Return whether a radius is a finite number above 0."""
     return math.isfinite(radius) and radius > 0
@@ -447,14 +461,36 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Ask how to place an unplaced circle again: by a tracker or on the map.
 
-        Its zone was gone when zone circles became map circles. Either step
-        saves fresh circle data, without the zone.
+        Its zone was gone, or couldn't be placed, when zone circles became
+        map circles. Either step saves fresh circle data, without the zone
+        (see :meth:`_async_update_placed`).
         """
         return self.async_show_menu(
             step_id="replace",
             menu_options=["tracker", "location"],
-            description_placeholders={"name": self._get_reconfigure_subentry().title},
+            description_placeholders={
+                "name": self._get_reconfigure_subentry().title,
+                "zone": self._get_reconfigure_subentry().data[CONF_ZONE],
+            },
         )
+
+    def _async_update_placed(
+        self, title: str, data: Mapping[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """Save the subentry being reconfigured with its placed circle, and abort.
+
+        Its issue that it's unplaced goes at once: the reload that would
+        delete it doesn't happen while the entry can't be set up. Saving
+        onto another subentry's unique ID aborts as already_configured
+        first, leaving the subentry and its issue as they were.
+        """
+        entry = self._get_entry()
+        subentry = self._get_reconfigure_subentry()
+        result = self.async_update_and_abort(
+            entry, subentry, title=title, data=data, unique_id=unique_id
+        )
+        ir.async_delete_issue(self.hass, DOMAIN, unplaced_issue_id(entry, subentry))
+        return result
 
     async def async_step_tracker(
         self, user_input: dict[str, Any] | None = None

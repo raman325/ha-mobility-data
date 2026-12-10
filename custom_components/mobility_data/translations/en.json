@@ -183,7 +183,7 @@
           }
         },
         "replace": {
-          "description": "{name} followed a zone that no longer exists. Place it again.",
+          "description": "{name} followed the zone {zone}, which was gone or couldn't be placed when areas stopped following zones. Place it again.",
           "menu_options": {
             "location": "A spot on the map",
             "tracker": "A person or device tracker"
@@ -281,7 +281,7 @@
           }
         },
         "replace": {
-          "description": "{name} followed a zone that no longer exists. Place it again, then pick its routes.",
+          "description": "{name} followed the zone {zone}, which was gone or couldn't be placed when on-demand service stopped following zones. Place it again; the routes it was narrowed to stay picked.",
           "menu_options": {
             "location": "A spot on the map",
             "tracker": "A person or device tracker"
@@ -666,8 +666,8 @@
       "description": "The schedule of {feed} no longer has the stops of {name}, so its entities are unavailable. They come back if the stops return in a later schedule.\n\nIf the agency renamed or replaced the stops, delete {name} and add it again."
     },
     "zone_circle": {
-      "title": "{name} followed a zone that no longer exists",
-      "description": "{name} followed the zone {zone}, which no longer exists, so its entities are unavailable. Subentries no longer follow zones: a zone is usually too small to hold anything.\n\nReconfigure {name} to follow a person or device tracker, or a spot on the map."
+      "title": "{name} needs to be placed again",
+      "description": "{name} followed the zone {zone}, which was gone or couldn't be placed when areas and on-demand service stopped following zones, so its entities are unavailable.\n\nReconfigure {name} to follow a person or device tracker, or a spot on the map. This issue doesn't go away by itself."
     }
   }
 }

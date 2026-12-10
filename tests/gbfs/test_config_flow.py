@@ -1236,7 +1236,7 @@ async def _start_replacing(hass: HomeAssistant, entry: MockConfigEntry) -> Any:
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "replace"
     assert result["menu_options"] == ["tracker", "location"]
-    assert result["description_placeholders"] == {"name": "Work"}
+    assert result["description_placeholders"] == {"name": "Work", "zone": "zone.gone"}
     return result
 
 
@@ -1274,6 +1274,47 @@ async def test_place_unplaced_area_on_the_map(
     assert subentry.title == "Office"
     assert dict(subentry.data) == {**OFFICE, CONF_SHOW_ON_MAP: True}
     assert subentry.unique_id == "40.71000,-74.01000,250"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_place_unplaced_area_of_a_system_that_fails(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test re-placing an area deletes its issue while its system can't be set up.
+
+    No reload follows the change then, which would otherwise delete it.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Example Scooters",
+        # The URL serves example_scooters: setup fails for good.
+        unique_id="another_system",
+        data={CONF_FEED_TYPE: FeedType.GBFS, CONF_URL: DOCKLESS_URL},
+        subentries_data=[_area("area_work", "Work", UNPLACED_AREA, "zone.gone")],
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    issue_id = f"zone_circle_{entry.entry_id}_area_work"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    result = await _start_replacing(hass, entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_NAME: "Office", CONF_LOCATION: OFFICE}
+    )
+    result = await _answer_map(hass, result, shown=True)
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert dict(entry.subentries["area_work"].data) == {
+        **OFFICE,
+        CONF_SHOW_ON_MAP: True,
+    }
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
@@ -1321,6 +1362,8 @@ async def test_place_unplaced_area_onto_another(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert dict(entry.subentries["area_work"].data) == UNPLACED_AREA
+    issue_id = f"zone_circle_{entry.entry_id}_area_work"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
 
 
 @pytest.mark.usefixtures("init_integration")

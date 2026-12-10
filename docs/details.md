@@ -139,6 +139,9 @@ fails, the dialog says why and nothing is added.
 - A map area can be moved or renamed.
 - A tracker area can follow another person or device tracker, or get a new
   radius.
+- An unplaced area (see [An area or on-demand service is
+  unplaced](#an-area-or-on-demand-service-is-unplaced)) is placed again
+  first: by a person or device tracker, or on the map.
 - Any area can be set to show or hide its vehicles on the map, in the last
   step (see [Vehicles on the map](#vehicles-on-the-map)).
 
@@ -338,6 +341,12 @@ night, over a weekend or past a holiday.
   already picked, so a tracker away from service or without a position
   keeps its choice. With no routes picked, it can't be used while the
   tracker can't be placed.
+- For unplaced service (see [An area or on-demand service is
+  unplaced](#an-area-or-on-demand-service-is-unplaced)), **Change routes**
+  places the circle again first, by a tracker or on the map, and the
+  service takes the new circle's name. The routes already picked stay
+  offered and picked; a tracker away from service or without a position
+  keeps them without asking.
 
 #### Next window
 
@@ -460,6 +469,17 @@ come back.
   - or the schedule can't be read until the producer publishes a new one.
 - A feed already open keeps its schedule meanwhile.
 - The issue goes once the schedule opens or updates again.
+
+### An area or on-demand service is unplaced
+
+- Areas and on-demand service no longer follow a zone. One that followed a
+  zone was turned into a spot on the map at the zone's center and size;
+  one whose zone was gone or couldn't be placed then is unplaced.
+- An unplaced bike and scooter area or on-demand service is unavailable,
+  and a repair issue names it and its zone.
+- The issue doesn't go away by itself: **Change area** or **Change routes**
+  places it again, by a person or device tracker or on the map. Removing it
+  removes the issue too.
 
 ## Data and privacy
 

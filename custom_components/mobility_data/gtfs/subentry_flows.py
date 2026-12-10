@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import json
 from typing import Any
 
+from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import (
     FeedClosedError,
     OnDemandService,
@@ -38,9 +39,9 @@ from custom_components.mobility_data.circles import (
     CircleRejected,
     CircleSubentryFlow,
     circle_kind,
-    circle_unique_id,
     data_circle,
     data_circle_kind,
+    on_demand_unique_id,
 )
 
 from .const import (
@@ -64,13 +65,6 @@ from .coordinator import GtfsConfigEntry
 def unique_id_of(*parts: Iterable[str]) -> str:
     """Identify a subentry by sorted lists of ids, unambiguously."""
     return json.dumps([sorted(part) for part in parts], separators=(",", ":"))
-
-
-def on_demand_unique_id(circle: Mapping[str, Any], route_ids: Iterable[str]) -> str:
-    """Identify on-demand service by its circle and its sorted routes."""
-    return json.dumps(
-        [circle_unique_id(circle), sorted(route_ids)], separators=(",", ":")
-    )
 
 
 def headsign_choices(
@@ -500,12 +494,14 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """Narrow the service to other routes: those picking up near the circle now, or kept.
 
-        The routes stored stay offered, so a tracker away from service or
-        without a position keeps them; with neither, there's nothing to
-        pick. An unplaced circle is placed again first, as when adding the
-        service: its title and routes are picked anew.
+        The routes stored stay offered (see :meth:`_async_offer_routes`), so
+        a tracker away from service or without a position keeps them; with
+        neither, there's nothing to pick. An unplaced circle is placed again
+        first, as when adding the service, and takes the new circle's
+        title; its stored routes stay offered and picked there too.
         """
         subentry = self._get_reconfigure_subentry()
+        self._route_ids = list(subentry.data[CONF_ROUTE_IDS])
         if circle_kind(subentry) is CircleKind.UNPLACED:
             self._feed()
             return await self.async_step_replace()
@@ -513,7 +509,42 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         self._circle = {
             key: value for key, value in subentry.data.items() if key != CONF_ROUTE_IDS
         }
-        self._route_ids = list(subentry.data[CONF_ROUTE_IDS])
+        circle, _serving = await self._async_offer_routes()
+        if circle is None and not self._route_ids:
+            return self.async_abort(reason="circle_unavailable")
+        if not self._routes:
+            return self.async_abort(reason="no_on_demand_in_zone")
+        return await self.async_step_routes()
+
+    async def async_circle_placed(
+        self, title: str, data: dict[str, Any], unique_id: str
+    ) -> SubentryFlowResult:
+        """Offer the routes picking up in the circle, and any stored.
+
+        A map circle without service picking up in it now is asked for
+        again. A tracker is taken away from service or without a position,
+        keeping the stored routes (none when adding, which is every route):
+        it moves, and service may be where it goes.
+        """
+        self._title = title
+        self._circle = data
+        _circle, serving = await self._async_offer_routes()
+        if serving:
+            return await self.async_step_routes()
+        if data_circle_kind(data) is CircleKind.TRACKER:
+            return self._async_finish(self._route_ids)
+        raise CircleRejected("no_on_demand_in_zone")
+
+    async def _async_offer_routes(self) -> tuple[Circle | None, bool]:
+        """Offer the stored routes and those picking up in the circle now.
+
+        The routes step offers both, picking the stored ones (none when
+        adding): a route stored stays offered, by id when gone from the
+        feed, so a filter is never widened by dropping it. Service that
+        only drops off in the circle is no service there, as the windows
+        shown count only those picking up. Returns the circle now (None
+        while it can't be placed) and whether service picks up in it.
+        """
         with self._reading() as handle:
             circle = data_circle(self.hass, self._circle)
             services = (
@@ -522,41 +553,8 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
                 else ()
             )
             stored = stored_route_labels(handle, self._route_ids)
-        if circle is None and not stored:
-            return self.async_abort(reason="circle_unavailable")
         self._routes = labelled_options({**stored, **service_route_labels(services)})
-        if not self._routes:
-            return self.async_abort(reason="no_on_demand_in_zone")
-        return await self.async_step_routes()
-
-    async def async_circle_placed(
-        self, title: str, data: dict[str, Any], unique_id: str
-    ) -> SubentryFlowResult:
-        """List the routes of the on-demand service in the circle.
-
-        A tracker is taken without them, away from service or without a
-        position: it moves, and service may be where it goes.
-        """
-        self._title = title
-        self._circle = data
-        self._routes = await self._async_route_options()
-        if self._routes:
-            return await self.async_step_routes()
-        if data_circle_kind(data) is CircleKind.TRACKER:
-            return self._async_finish([])
-        raise CircleRejected("no_on_demand_in_zone")
-
-    async def _async_route_options(self) -> list[SelectOptionDict]:
-        """Return the routes of the on-demand service picking up in the circle now.
-
-        Service that only drops off there is no service there, as the
-        windows shown count only those picking up.
-        """
-        with self._reading() as handle:
-            if (circle := data_circle(self.hass, self._circle)) is None:
-                return []
-            services = await handle.get_on_demand_services(circle, pickup=True)
-        return labelled_options(service_route_labels(services))
+        return circle, bool(services)
 
     async def async_step_routes(
         self, user_input: dict[str, Any] | None = None
@@ -582,13 +580,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         data = {**self._circle, CONF_ROUTE_IDS: route_ids}
         unique_id = on_demand_unique_id(self._circle, route_ids)
         if self.source == SOURCE_RECONFIGURE:
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                title=self._title,
-                data=data,
-                unique_id=unique_id,
-            )
+            return self._async_update_placed(self._title, data, unique_id)
         return self.async_create_entry(
             title=self._title, data=data, unique_id=unique_id
         )

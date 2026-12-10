@@ -9,6 +9,7 @@ from .circles import (
     async_set_unplaced_issues,
     circle_kind,
     location_unique_id,
+    on_demand_unique_id,
     zone_location_data,
 )
 from .client import async_create_client
@@ -21,7 +22,6 @@ from .gtfs.const import (
     CONF_STATIC_FEED_ID,
     SUBENTRY_TYPE_ON_DEMAND,
 )
-from .gtfs.subentry_flows import on_demand_unique_id
 
 # The platforms with entities of each feed type.
 PLATFORMS: dict[FeedType, list[Platform]] = {
@@ -33,8 +33,8 @@ PLATFORMS: dict[FeedType, list[Platform]] = {
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Migrate an entry saved by an older version of the integration.
 
-    1.2 turns zone circles into map circles. Home Assistant itself refuses
-    an entry saved by a newer major version.
+    Config entry minor version 2 turns zone circles into map circles. Home
+    Assistant itself refuses an entry saved by a newer major version.
     """
     if entry.minor_version < 2:
         _async_migrate_zone_circles(hass, entry)
@@ -47,7 +47,7 @@ def _async_migrate_zone_circles(hass: HomeAssistant, entry: ConfigEntry) -> None
     """Turn each zone circle into a map circle at the zone's center and size now.
 
     A zone is usually too small to hold anything, and its size can't be
-    picked, so subentries no longer follow one. The title and the
+    picked, so areas and on-demand service no longer follow one. The title and the
     subentry's other data stay. The unique ID becomes the one a map circle
     of that data gets, unless another subentry already has it: Home
     Assistant refuses a second, and an old unique ID only weakens duplicate

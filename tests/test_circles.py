@@ -619,7 +619,10 @@ async def test_replace_offers_a_tracker_or_the_map(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "replace"
     assert result["menu_options"] == ["tracker", "location"]
-    assert result["description_placeholders"] == {"name": "Board"}
+    assert result["description_placeholders"] == {
+        "name": "Board",
+        "zone": "zone.gone",
+    }
 
 
 async def test_track_circles_follows_trackers_and_zones(hass: HomeAssistant) -> None:
