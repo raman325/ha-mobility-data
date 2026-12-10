@@ -500,18 +500,22 @@ class CircleSubentryFlow(ConfigSubentryFlow):
                 errors[CONF_RADIUS] = "invalid_radius"
             errors.update(self._tracker_errors(user_input))
             entity_id: str = user_input[CONF_ENTITY_ID]
+            # The tracker, its radius and the handler's own fields.
+            data = {**user_input, CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
             # The selector checks the id's form, not that the entity exists. A
-            # tracker without a position now is accepted: it may get one
-            # later. A zone without one isn't: it won't get one by moving.
+            # tracker that can't be placed now is accepted: it may move where
+            # it can be. A zone that can't be isn't: it stays put. Placed
+            # without the radius, which is checked on its own above.
             if entity_id in excluded:
                 errors[CONF_ENTITY_ID] = "excluded_tracker"
             elif (state := self.hass.states.get(entity_id)) is None:
                 errors[CONF_ENTITY_ID] = "entity_not_found"
-            elif state.domain == ZONE_DOMAIN and _position(state) is None:
+            elif (
+                not circle_moves(data)
+                and _tracker_circle(self.hass, entity_id, radius) is None
+            ):
                 errors[CONF_ENTITY_ID] = "zone_unplaceable"
             elif not errors:
-                # The tracker, its radius and the handler's own fields.
-                data = {**user_input, CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
                 # Its fields were checked above, each refused with its own
                 # error. A handler may still refuse a circle that doesn't
                 # move (see circle_moves) with nothing it needs inside.

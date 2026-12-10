@@ -251,7 +251,7 @@
       "abort": {
         "already_configured": "This on-demand service is already added.",
         "circle_unavailable": "The tracker or zone can't be placed right now: it's gone or reports no position. Try again once it can be placed.",
-        "no_on_demand_in_zone": "There's no on-demand service picking up here right now, so there are no routes to pick.",
+        "no_on_demand_in_zone": "No on-demand service in the schedule picks up within the radius of where the tracker or zone is now, so there are no routes to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
       "entry_type": "On-demand service",
@@ -291,7 +291,7 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "A zone must have on-demand service picking up within the radius now; a person or device tracker is taken anywhere. The service shown moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
+            "entity_id": "A zone must have on-demand service in its schedule picking up within the radius; a person or device tracker is taken anywhere. The service shown moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
             "radius": "On-demand service picking up within this distance of it is shown. A zone's own size plays no part."
           }
         },

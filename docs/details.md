@@ -338,12 +338,13 @@ night, over a weekend or past a holiday.
 
 - Service that only drops off in the circle isn't shown.
 - A person or device tracker is accepted without a position, or with no
-  service picking up near it now, since it may move where service is. A
-  zone stays put, as a spot on the map does: it needs a position and
-  service picking up within the radius when it's picked.
-- **Change routes** offers the routes picking up there now and the ones
-  already picked, so a tracker or zone away from service, gone or without
-  a position keeps its choice. With no routes picked, it can't be used
+  service in the schedule picking up near where it is now, since it may
+  move where service is. A zone stays put, as a spot on the map does: it
+  needs a position and service in the schedule picking up within the
+  radius when it's picked.
+- **Change routes** offers the routes picking up where it is now and the
+  ones already picked, so a tracker or zone away from service, gone or
+  without a position keeps its choice. With no routes picked, it can't be used
   while the tracker or zone can't be placed.
 
 #### Next window

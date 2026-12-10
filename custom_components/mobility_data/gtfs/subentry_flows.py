@@ -518,7 +518,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Narrow the service to other routes: those picking up near the circle now, or kept.
+        """Narrow the service to other routes: those picking up where the circle is now, or kept.
 
         The routes stored stay offered, so a tracker or zone away from
         service, gone or without a position keeps them; with neither,
@@ -552,7 +552,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         A person or device tracker is taken without them, away from service
         or without a position: it moves, and service may be where it goes.
         A zone or map circle stays put (see :func:`circle_moves`): one
-        without service picking up in it now is asked for again.
+        with no service in the schedule picking up in it is asked for again.
         """
         self._title = title
         self._circle = data
@@ -564,10 +564,11 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         raise CircleRejected("no_on_demand_in_zone")
 
     async def _async_route_options(self) -> list[SelectOptionDict]:
-        """Return the routes of the on-demand service picking up in the circle now.
+        """Return the routes of the on-demand service picking up in the circle.
 
-        Service that only drops off there is no service there, as the
-        windows shown count only those picking up.
+        The circle is placed where it is now; the whole schedule counts, not
+        only service running now. Service that only drops off there is no
+        service there, as the windows shown count only those picking up.
         """
         with self._reading() as handle:
             if (circle := data_circle(self.hass, self._circle)) is None:

@@ -63,6 +63,8 @@ def _async_migrate_zone_circles(hass: HomeAssistant, entry: ConfigEntry) -> None
         else:
             continue
         zone_id: str = subentry.data[CONF_ZONE]
+        # Kept even outside the radius field's range: clamping it would
+        # change what the circle covers.
         radius = zone_radius(hass, zone_id)
         circle = {
             CONF_ENTITY_ID: zone_id,

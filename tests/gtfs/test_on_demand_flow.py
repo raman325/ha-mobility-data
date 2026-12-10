@@ -225,6 +225,41 @@ async def test_zone_without_on_demand_asks_again(
     assert not init_url_entry.subentries
 
 
+async def test_small_zone_with_service_within_the_radius(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a small zone is taken with service within the radius picked.
+
+    The town is 300 m from the zone's center: outside the zone, inside the
+    radius.
+    """
+    set_zone(hass, "zone.farm", (40.9873, -87.0), 10)
+    result = await _start(hass, init_url_entry, "tracker")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.farm", CONF_RADIUS: 500}
+    )
+    assert result["step_id"] == "routes"
+    assert _options(result) == TOWN_ROUTES
+
+
+async def test_large_zone_without_service_within_the_radius(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a large zone is refused without service within the radius picked.
+
+    The town, 1.1 km from the zone's center, is inside the zone but not the
+    radius.
+    """
+    set_zone(hass, "zone.county", (40.98, -87.0), 5000)
+    result = await _start(hass, init_url_entry, "tracker")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.county", CONF_RADIUS: 100}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "no_on_demand_in_zone"}
+    assert not init_url_entry.subentries
+
+
 async def test_zone_without_a_position_asks_again(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:

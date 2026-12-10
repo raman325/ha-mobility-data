@@ -12,6 +12,7 @@ from homeassistant.const import (
     CONF_ENTITY_ID,
     CONF_RADIUS,
     STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
 )
@@ -128,6 +129,70 @@ async def test_add_nearby_zone_without_a_station(
         {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_add_nearby_small_zone_with_a_station_within_the_radius(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a small zone is taken with a station within the radius picked.
+
+    Main St is 300 m from the zone's center: outside the zone, inside the
+    radius.
+    """
+    set_zone(hass, "zone.corner", (40.9973, -87.0), 10)
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.corner", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert init_url_entry.subentries
+
+
+async def test_add_nearby_large_zone_without_a_station_within_the_radius(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a large zone is refused without a station within the radius picked.
+
+    Main St, 2.2 km from the zone's center, is inside the zone but not the
+    radius.
+    """
+    set_zone(hass, "zone.county", (40.98, -87.0), 5000)
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.county", CONF_RADIUS: 100, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "no_stops_in_zone"}
+    assert not init_url_entry.subentries
+
+
+@pytest.mark.parametrize("state", [STATE_UNKNOWN, STATE_UNAVAILABLE])
+async def test_add_nearby_zone_unknown_or_unavailable(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry, state: str
+) -> None:
+    """Test a zone that is unknown or unavailable can't be placed, position or not.
+
+    As a tracker in either state places nothing, neither does a zone.
+    """
+    hass.states.async_set(
+        "zone.town",
+        state,
+        {
+            EntityStateAttribute.LATITUDE: MAIN_ST[0],
+            EntityStateAttribute.LONGITUDE: MAIN_ST[1],
+            ZoneEntityStateAttribute.RADIUS: 100,
+        },
+    )
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_ENTITY_ID: "zone_unplaceable"}
+    assert not init_url_entry.subentries
 
 
 async def test_add_nearby_zone_without_a_position(
