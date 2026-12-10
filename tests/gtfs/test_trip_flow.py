@@ -174,6 +174,29 @@ async def test_no_destination_besides_the_origin(
     assert result["reason"] == "same_station"
 
 
+async def test_origin_without_a_position_at_the_destination(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed refreshed to only the origin, without a position, aborts as none.
+
+    The origin is still in the schedule, but with no station with a
+    position left, not even the origin, there is none to pick.
+    """
+    result = await _pick_origin(hass, init_url_entry, "S1")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "destination_location"}
+    )
+    with refreshed(
+        init_url_entry, removed=("CENTRAL", "S2", "H1", "H2"), unlocated=("S1",)
+    ):
+        assert "S1" in init_url_entry.runtime_data.static.data.stations_by_id
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], DEPOT_SPOT
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"
+
+
 async def test_destination_lists_25_besides_the_origin(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
@@ -360,6 +383,22 @@ async def test_origin_gone_when_the_destination_is_picked(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     [subentry] = init_url_entry.subentries.values()
     assert subentry.title == "Main St → Depot"
+
+
+async def test_origin_gone_with_one_station_left(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test an origin gone with one station left aborts before origins are listed.
+
+    A trip from the one station left would have nowhere to go.
+    """
+    result = await _pick_origin_central(hass, init_url_entry)
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "one_station"
 
 
 async def test_origins_listed_again_leave_none_out(

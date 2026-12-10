@@ -473,14 +473,17 @@ def refreshed(
     *,
     removed: Iterable[str] = (),
     regrouped: Mapping[str, tuple[str, ...]] | None = None,
+    unlocated: Iterable[str] = (),
 ) -> Iterator[None]:
     """Refresh the entry's feed, as far as station pickers read it.
 
     The ``removed`` stations go, with their stops; a ``regrouped`` station
     gets the stops given. Every stop stays in one station, and a stop no
-    station has any more goes. Nearest stations are measured from the
-    result as the library measures them: each station with its stops with
-    a position, its nearest one, and that one's distance.
+    station has any more goes. The ``unlocated`` stops lose their
+    coordinates, and stay in their station: the library groups stops by
+    parent station only. Nearest stations are measured from the result as
+    the library measures them: each station with its stops with a
+    position, its nearest one, and that one's distance.
     """
     handle = entry.runtime_data.static.data_or_none
     stations = {
@@ -505,6 +508,11 @@ def refreshed(
         for stop_id, stop in handle.stops_by_id.items()
         if stop_id not in grouped - set(kept)
     }
+    for stop_id in unlocated:
+        assert stop_id in kept, "only a stop a station still has loses its position"
+        stops[stop_id] = dataclasses.replace(
+            stops[stop_id], latitude=None, longitude=None
+        )
 
     def stations_nearest(
         _handle: TransitFeedHandle,

@@ -137,23 +137,6 @@ def require_stations_in(
         raise CircleRejected("no_stops_in_zone")
 
 
-def nearest_stations(
-    handle: TransitFeedHandle,
-    latitude: float,
-    longitude: float,
-    excluded: str | None = None,
-) -> list[NearbyStation]:
-    """Return up to 25 stations nearest a point, nearest first, however far.
-
-    The ``excluded`` station is left out, and the next one listed in its
-    place. Empty only when the feed has no station with a position,
-    besides the excluded.
-    """
-    limit = NEAREST_STATIONS if excluded is None else NEAREST_STATIONS + 1
-    near = handle.stations_nearest(latitude, longitude, limit=limit)
-    return [item for item in near if item.station.id != excluded][:NEAREST_STATIONS]
-
-
 def station_options(
     hass: HomeAssistant,
     handle: TransitFeedHandle,
@@ -331,15 +314,20 @@ class GtfsStationFlow(GtfsFlow):
     ) -> list[NearbyStation]:
         """Return the stations to list nearest a point, or abort without any.
 
+        At most NEAREST_STATIONS, nearest first, however far. The station
+        not to list is left out, and the next one listed in its place.
+
         The feed can lose them while the flow is open, when it refreshes:
-        all of them, or all but the one not to list, while it is still there.
+        all of them, or all but the one not to list. Which it is comes from
+        the same query: if only the one not to list is left, it still has a
+        position, so the abort says it is the only one.
         """
         excluded = self._excluded_station()
-        if not (near := nearest_stations(handle, latitude, longitude, excluded)):
-            if excluded is not None and excluded in handle.stations_by_id:
-                raise AbortFlow("same_station")
-            raise AbortFlow("no_stations")
-        return near
+        limit = NEAREST_STATIONS if excluded is None else NEAREST_STATIONS + 1
+        found = handle.stations_nearest(latitude, longitude, limit=limit)
+        if near := [item for item in found if item.station.id != excluded]:
+            return near[:NEAREST_STATIONS]
+        raise AbortFlow("same_station" if found else "no_stations")
 
     def _picked_station(self, station_id: str) -> StationGroup | None:
         """Return the station picked as the feed has it now, or None when gone.
@@ -687,9 +675,10 @@ class TripSubentryFlowHandler(GtfsStationFlow):
         """Pick the station the trip goes to, and add the trip.
 
         Both ends are read now, from one ``stations_by_id``. With the origin
-        gone, the origins are listed again from where they were; it isn't
-        aborted, so the trip can still be added from another origin
-        nearby. A destination gone lists the destinations again.
+        gone, the origins are listed again from where they were, so the
+        trip can still be added from another origin nearby; it is aborted
+        only if fewer than two stations with a position are left. A
+        destination gone lists the destinations again.
         """
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -698,8 +687,11 @@ class TripSubentryFlowHandler(GtfsStationFlow):
             assert self._origin_id is not None
             if (origin := stations.get(self._origin_id)) is None:
                 # Origins again: none is left out, not even this one, should
-                # a later refresh bring it back.
+                # a later refresh bring it back. With fewer than two stations
+                # with a position left, a trip has nowhere to go: abort now,
+                # before another origin is picked.
                 self._origin_id = None
+                self._require_stations(2)
                 self._point = self._origin_point
                 self._list_again(handle)
                 return self._async_show_origins({"base": "origin_gone"})
