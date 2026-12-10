@@ -55,3 +55,10 @@ DEFAULT_RADIUS = 1000
 DEFAULT_NEARBY_RADIUS = 500
 DEFAULT_MAX_STATIONS = 5
 MAX_STATIONS = 20
+
+# How many stations the stop and trip pickers list: the nearest to the zone
+# or spot picked. They search FIRST_SEARCH_RADIUS (meters) first, then a
+# circle beyond half the earth's circumference, which holds every point.
+NEAREST_STATIONS = 25
+FIRST_SEARCH_RADIUS = 50_000
+WHOLE_EARTH_RADIUS = 20_038_000

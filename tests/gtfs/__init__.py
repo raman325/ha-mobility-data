@@ -91,6 +91,12 @@ PLATFORM_1 = (41.0051, -87.0051)
 PLATFORM_2 = (41.0049, -87.0049)
 DEPOT = (41.02, -87.02)
 HOSPITAL = (41.01, -87.035)
+# The fixture's stops and 25 more, 160 m apart, north of Main St: N01 to
+# N25, 0.1 to 2.5 mi away. More than the 25 a station picker lists.
+MANY_STOPS = get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text() + "".join(
+    f"N{i:02},North {i},{MAIN_ST[0] + i * 160 / 111_195:.6f},{MAIN_ST[1]:.6f},,\n"
+    for i in range(1, 26)
+)
 
 
 def gtfs_zip(replace: Mapping[str, str] | None = None) -> bytes:

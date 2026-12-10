@@ -4,8 +4,6 @@ from aiomobilitydatabase.feeds import GbfsStation
 import pytest
 
 from custom_components.mobility_data.gbfs.labels import (
-    bearing,
-    compass_point,
     display_name,
     short_address,
     station_label,
@@ -186,74 +184,6 @@ def test_short_address_against_the_name(name: str, address: str, title: str) -> 
 def test_short_address_compares_with_the_shown_name() -> None:
     """A nameless station shows its id, so an address equal to it adds nothing."""
     assert short_address(_station(name=None, address="PIN-158")) is None
-
-
-@pytest.mark.parametrize(
-    ("degrees", "point"),
-    [
-        (0, "N"),
-        (22.49, "N"),
-        (22.5, "NE"),
-        (45, "NE"),
-        (67.5, "E"),
-        (90, "E"),
-        (112.5, "SE"),
-        (135, "SE"),
-        (157.5, "S"),
-        (180, "S"),
-        (202.5, "SW"),
-        (225, "SW"),
-        (247.5, "W"),
-        (270, "W"),
-        (292.5, "NW"),
-        (315, "NW"),
-        (337.49, "NW"),
-        (337.5, "N"),
-        (359.99, "N"),
-        (360, "N"),
-        (-45, "NW"),
-        (405, "NE"),
-    ],
-)
-def test_compass_point(degrees: float, point: str) -> None:
-    """Eight points; a boundary belongs to the next point clockwise."""
-    assert compass_point(degrees) == point
-
-
-@pytest.mark.parametrize(
-    ("latitude", "longitude", "expected"),
-    [
-        (41.0, -74.0, 0.0),
-        (40.0, -74.0, 180.0),
-        (40.7, -73.0, 89.67),
-        (40.7, -75.0, 270.33),
-        (40.71, -74.01, 322.84),
-    ],
-)
-def test_bearing(latitude: float, longitude: float, expected: float) -> None:
-    """The initial great-circle bearing from the first point, in [0, 360)."""
-    result = bearing(40.7, -74.0, latitude, longitude)
-    assert result == pytest.approx(expected, abs=0.01)
-    assert 0 <= result < 360
-
-
-@pytest.mark.parametrize(
-    ("start", "end", "expected"),
-    [
-        ((10.0, 179.9), (10.0, -179.9), 89.98),
-        ((10.0, -179.9), (10.0, 179.9), 270.02),
-    ],
-)
-def test_bearing_across_the_antimeridian(
-    start: tuple[float, float], end: tuple[float, float], expected: float
-) -> None:
-    """The short way round: east across 180 degrees is east, not west."""
-    assert bearing(*start, *end) == pytest.approx(expected, abs=0.01)
-
-
-def test_bearing_never_reaches_360() -> None:
-    """A hair west of due north is 0, not 360: -1e-17 % 360 is 360.0."""
-    assert bearing(0.0, 0.0, 1.0, -1e-17) == 0.0
 
 
 @pytest.mark.parametrize(

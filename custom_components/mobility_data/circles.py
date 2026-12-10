@@ -31,7 +31,6 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_NAME,
     CONF_RADIUS,
-    CONF_ZONE,
     STATE_HOME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -59,26 +58,9 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-ZONE_SCHEMA = probatio.Schema(
-    {
-        probatio.Required(CONF_ZONE): EntitySelector(
-            EntitySelectorConfig(domain=ZONE_DOMAIN)
-        )
-    }
-)
-
 LOCATION_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_NAME): TextSelector(),
-        probatio.Required(CONF_LOCATION): LocationSelector(
-            LocationSelectorConfig(radius=True)
-        ),
-    }
-)
-
-# A map circle that only picks something inside it, so needs no name.
-UNNAMED_LOCATION_SCHEMA = probatio.Schema(
-    {
         probatio.Required(CONF_LOCATION): LocationSelector(
             LocationSelectorConfig(radius=True)
         ),
@@ -280,18 +262,39 @@ def _zone_radius(state: State) -> float | None:
     return radius if radius_is_valid(radius) else None
 
 
-def zone_location_data(zone: State) -> dict[str, float] | None:
-    """Return the data of a map circle at a zone's center and radius now.
+def tracker_position(hass: HomeAssistant, entity_id: str) -> tuple[float, float] | None:
+    """Return where a tracker or zone is now, or None when it can't be placed.
 
-    None when the zone has no position or radius above 0.
+    A zone is placed at its center. A tracker without coordinates, such as
+    a router or Bluetooth scanner, or a person whose source is one, still
+    lists the zones it is in. It is placed at the center of the first of
+    them that exists and has coordinates: Home Assistant lists a scanner's
+    own zone first, and otherwise the smallest zone first. A legacy scanner
+    at home lists no zones and counts as in the home zone, as it does for
+    Home Assistant's person entity. Unknown or unavailable, it is nowhere.
     """
-    if (position := _position(zone)) is None or (radius := _zone_radius(zone)) is None:
+    if (state := hass.states.get(entity_id)) is None or state.state in (
+        STATE_UNKNOWN,
+        STATE_UNAVAILABLE,
+    ):
         return None
-    return {
-        CONF_LATITUDE: position[0],
-        CONF_LONGITUDE: position[1],
-        CONF_RADIUS: radius,
-    }
+    if (position := _position(state)) is not None:
+        return position
+    zone_ids = state.attributes.get(DeviceTrackerEntityStateAttribute.IN_ZONES)
+    if zone_ids is None and state.state == STATE_HOME:
+        zone_ids = [ENTITY_ID_HOME]
+    if not isinstance(zone_ids, list):
+        return None
+    return next(
+        (
+            zone_position
+            for zone_id in zone_ids
+            if isinstance(zone_id, str)
+            and (zone := hass.states.get(zone_id)) is not None
+            and (zone_position := _position(zone)) is not None
+        ),
+        None,
+    )
 
 
 def _tracker_circle(
@@ -299,37 +302,11 @@ def _tracker_circle(
 ) -> Circle | None:
     """Return the radius around a tracker or zone, or None when it can't be placed.
 
-    A zone is placed at its center; its own radius plays no part. A tracker
-    without coordinates, such as a router or Bluetooth scanner, or a person
-    whose source is one, still lists the zones it is in. It is placed at the
-    center of the first of them that exists and has coordinates: Home
-    Assistant lists a scanner's own zone first, and otherwise the smallest
-    zone first. A legacy scanner at home lists no zones and counts as in the
-    home zone, as it does for Home Assistant's person entity.
+    Placed as :func:`tracker_position` says; a zone's own radius plays no
+    part.
     """
-    if (state := hass.states.get(entity_id)) is None or state.state in (
-        STATE_UNKNOWN,
-        STATE_UNAVAILABLE,
-    ):
+    if (position := tracker_position(hass, entity_id)) is None:
         return None
-    if (position := _position(state)) is None:
-        zone_ids = state.attributes.get(DeviceTrackerEntityStateAttribute.IN_ZONES)
-        if zone_ids is None and state.state == STATE_HOME:
-            zone_ids = [ENTITY_ID_HOME]
-        if not isinstance(zone_ids, list):
-            return None
-        position = next(
-            (
-                zone_position
-                for zone_id in zone_ids
-                if isinstance(zone_id, str)
-                and (zone := hass.states.get(zone_id)) is not None
-                and (zone_position := _position(zone)) is not None
-            ),
-            None,
-        )
-        if position is None:
-            return None
     return Circle(latitude=position[0], longitude=position[1], radius_m=radius)
 
 
@@ -394,18 +371,14 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ID, where the handler adds or updates the subentry, or goes on to its
     next step. A handler that can't use the circle raises
     :class:`CircleRejected` there, and the step asks again; one adding
-    fields to the tracker step checks them in ``_tracker_errors``. A
-    handler with steps of its own ids calls ``_async_step_location`` with
-    them, or ``_async_step_zone`` to search a zone once. One whose circle
-    can't follow some trackers lists them in ``_excluded_trackers``.
+    fields to the tracker step checks them in ``_tracker_errors``. One
+    whose circle can't follow some trackers lists them in
+    ``_excluded_trackers``.
     """
 
     # The radius a new map circle or tracker circle starts with, in meters.
     # Every handler sets it.
     default_radius: float
-    # Whether a map circle is named: False when it only picks something in it,
-    # whose name the subentry then takes (its title is empty).
-    location_named = True
     # What the tracker step asks for: a tracker and a radius, and any more
     # fields a handler adds, which the circle's data keeps.
     tracker_schema: probatio.Schema = TRACKER_SCHEMA
@@ -418,36 +391,6 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Continue with a placed circle."""
         raise NotImplementedError
-
-    async def _async_step_zone(
-        self, step_id: str, user_input: dict[str, Any] | None
-    ) -> SubentryFlowResult:
-        """Pick a zone, placing a map circle at its center and radius now.
-
-        For a search only: the circle doesn't follow the zone afterwards.
-        """
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            zone_id: str = user_input[CONF_ZONE]
-            # The selector checks the id's form, not that the zone exists.
-            if (state := self.hass.states.get(zone_id)) is None:
-                errors[CONF_ZONE] = "zone_not_found"
-            elif (data := zone_location_data(state)) is None:
-                errors[CONF_ZONE] = "zone_unplaceable"
-            else:
-                try:
-                    return await self.async_circle_placed(
-                        state.name, data, location_unique_id(data)
-                    )
-                except CircleRejected as err:
-                    errors["base"] = err.error
-        return self.async_show_form(
-            step_id=step_id,
-            data_schema=self.add_suggested_values_to_schema(
-                ZONE_SCHEMA, user_input or {}
-            ),
-            errors=errors,
-        )
 
     async def async_step_tracker(
         self, user_input: dict[str, Any] | None = None
@@ -600,7 +543,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                LOCATION_SCHEMA if self.location_named else UNNAMED_LOCATION_SCHEMA,
+                LOCATION_SCHEMA,
                 user_input or current,
             ),
             errors=errors,

@@ -1,16 +1,14 @@
 """Tests for adding GTFS trips."""
 
+from unittest.mock import patch
+
+from aiomobilitydatabase.feeds import TransitFeedHandle
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.const import (
-    CONF_LATITUDE,
-    CONF_LOCATION,
-    CONF_LONGITUDE,
-    CONF_RADIUS,
-    CONF_ZONE,
-)
+from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_ZONE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -23,7 +21,23 @@ from custom_components.mobility_data.gtfs.const import (
     SUBENTRY_TYPE_TRIP,
 )
 
-from . import CENTRAL, DEPOT, MAIN_ST, PLATFORM_2, set_zone
+from . import (
+    CENTRAL,
+    DEPOT,
+    MAIN_ST,
+    MANY_STOPS,
+    PLATFORM_2,
+    STATIC_URL,
+    gtfs_zip,
+    serve_schedule,
+    set_zone,
+)
+
+
+def _options(result: dict) -> list[tuple[str, str]]:
+    """Return the stations listed, as (value, label) pairs."""
+    selector = result["data_schema"].schema[CONF_STATION_ID]
+    return [(option["value"], option["label"]) for option in selector.config["options"]]
 
 
 async def _pick_origin(
@@ -96,13 +110,13 @@ async def test_origin_in_a_zone(
     assert result["step_id"] == "origin_station"
 
 
-async def test_same_station(
+async def test_destination_leaves_out_the_origin(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
     """Test a trip can't end at the station it starts from.
 
-    The origin isn't listed as a destination, and a circle holding only the
-    origin is asked for again.
+    The origin isn't listed as a destination. A feed with no other station
+    with a position asks again.
     """
     result = await _pick_origin(hass, init_url_entry, "S1")
     result = await hass.config_entries.subentries.async_configure(
@@ -110,40 +124,61 @@ async def test_same_station(
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {
-            CONF_LOCATION: {
-                CONF_LATITUDE: MAIN_ST[0],
-                CONF_LONGITUDE: MAIN_ST[1],
-                CONF_RADIUS: 10,
-            }
-        },
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "destination_location"
-    assert result["errors"] == {"base": "same_station"}
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
     )
     assert result["step_id"] == "destination_station"
-    selector = result["data_schema"].schema[CONF_STATION_ID]
-    assert [option["value"] for option in selector.config["options"]] == ["CENTRAL"]
+    assert _options(result) == [
+        ("CENTRAL", "Central Station (0.7 km NW)"),
+        ("H1", "Hospital East (2.8 km NW)"),
+        ("S2", "Depot (2.8 km NW)"),
+        ("H2", "Hospital West (3.5 km W)"),
+    ]
 
-
-async def test_no_stops_at_the_destination(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
-) -> None:
-    """Test a destination circle without stations asks again."""
+    stations_near = TransitFeedHandle.stations_near
     result = await _pick_origin(hass, init_url_entry, "S1")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "destination_zone"}
+    )
+    with patch.object(
+        TransitFeedHandle,
+        "stations_near",
+        autospec=True,
+        side_effect=lambda handle, zone, limit: [
+            item
+            for item in stations_near(handle, zone, limit=limit)
+            if item.station.id == "S1"
+        ],
+    ):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_ZONE: "zone.home"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "destination_zone"
+    assert result["errors"] == {"base": "same_station"}
+
+
+async def test_destination_lists_25_besides_the_origin(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
+) -> None:
+    """Test the destination lists 25 stations though the origin is among them."""
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": MANY_STOPS}))
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    result = await _pick_origin(hass, url_entry, "S1")
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "destination_location"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}}
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
     )
-    assert result["step_id"] == "destination_location"
-    assert result["errors"] == {"base": "no_stops_in_zone"}
+    options = _options(result)
+    assert len(options) == 25
+    assert "S1" not in dict(options)
+    assert options[0] == ("N01", "North 1 (0.2 km N)")
+    # In Main St's place: North 22, 3.52 km away, before Hospital West, 3.54.
+    assert options[-1] == ("N22", "North 22 (3.5 km N)")
 
 
 async def test_trip_already_configured(
@@ -171,7 +206,7 @@ async def test_trip_already_configured(
 async def test_trip_ends_stored_with_all_their_platforms(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a circle around one platform stores that end's whole station."""
+    """Test a station picked near one platform stores that end's whole station."""
     set_zone(hass, "zone.depot", DEPOT, 300)
     result = await hass.config_entries.subentries.async_init(
         (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
@@ -185,7 +220,6 @@ async def test_trip_ends_stored_with_all_their_platforms(
             CONF_LOCATION: {
                 CONF_LATITUDE: PLATFORM_2[0],
                 CONF_LONGITUDE: PLATFORM_2[1],
-                CONF_RADIUS: 10,
             }
         },
     )
