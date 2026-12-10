@@ -312,28 +312,24 @@ async def test_unchanged_poll_is_no_new_state(
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
-async def test_zone_area_follows_its_zone(hass: HomeAssistant) -> None:
-    """Test a zone area's tracker follows the zone, and is unavailable without it."""
-    work = {
-        EntityStateAttribute.LATITUDE: 40.7,
-        EntityStateAttribute.LONGITUDE: -74.0,
-        ZoneEntityStateAttribute.RADIUS: 500,
-        ATTR_FRIENDLY_NAME: "Work",
-    }
-    hass.states.async_set("zone.work", "0", work)
+async def test_unplaced_area_is_unavailable(hass: HomeAssistant) -> None:
+    """Test an area whose zone was gone at migration is unavailable.
+
+    A zone of that id made later doesn't place it.
+    """
     await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
     closest = "device_tracker.work_closest_vehicle"
-    assert hass.states.get(closest).attributes["distance"] == 111.2
+    assert hass.states.get(closest).state == STATE_UNAVAILABLE
 
     hass.states.async_set(
-        "zone.work", "0", {**work, EntityStateAttribute.LATITUDE: 40.72}
+        "zone.work",
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: 40.7,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 500,
+        },
     )
-    await hass.async_block_till_done()
-    state = hass.states.get(closest)
-    assert state.attributes[EntityStateAttribute.LATITUDE] == 40.72
-    assert state.attributes["distance"] == 0.0
-
-    hass.states.async_remove("zone.work")
     await hass.async_block_till_done()
     assert hass.states.get(closest).state == STATE_UNAVAILABLE
 

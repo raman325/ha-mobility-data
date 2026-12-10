@@ -17,7 +17,6 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_NAME,
     CONF_RADIUS,
-    CONF_ZONE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -43,7 +42,6 @@ from . import (
     add_subentry,
     gtfs_zip,
     serve_schedule,
-    set_zone,
 )
 
 CENTRAL_BOARD = '[["C1","C2"],["EXP"],["Depot"]]'
@@ -66,20 +64,20 @@ async def _start(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
     )
 
 
-async def test_add_stop_in_a_zone(
+async def test_add_stop_narrowed(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a station in a zone is picked, then routes and headsigns narrow it."""
-    set_zone(hass, "zone.central", CENTRAL, 300)
+    """Test a station on the map is picked, then routes and headsigns narrow it."""
     result = await _start(hass, init_url_entry)
-    assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["zone", "location"]
-
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "zone"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.central"}
+        result["flow_id"],
+        {
+            CONF_LOCATION: {
+                CONF_LATITUDE: CENTRAL[0],
+                CONF_LONGITUDE: CENTRAL[1],
+                CONF_RADIUS: 300,
+            }
+        },
     )
     assert result["step_id"] == "stop"
     assert _options(result, CONF_STATION_ID) == [("CENTRAL", "Central Station")]
@@ -122,13 +120,11 @@ async def test_add_stop_on_the_map(
 ) -> None:
     """Test a station on the map is added without filters.
 
-    The map starts at home with a 1 km radius and asks for no name: the
-    board is named after its station.
+    Adding goes straight to the map, which starts at home with a 1 km
+    radius and asks for no name: the board is named after its station.
     """
     result = await _start(hass, init_url_entry)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "location"
     assert list(result["data_schema"].schema) == [CONF_LOCATION]
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == {
@@ -174,9 +170,6 @@ async def test_stop_without_service_skips_the_filters(
     """Test a stop no scheduled trip serves has nothing to narrow, so it's added."""
     result = await _start(hass, init_url_entry)
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: HOSPITAL[0], CONF_LONGITUDE: HOSPITAL[1]}},
     )
@@ -205,9 +198,6 @@ async def test_stations_sharing_a_name_are_told_apart(
 
     result = await _start(hass, url_entry)
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: HOSPITAL[0], CONF_LONGITUDE: HOSPITAL[1]}},
     )
@@ -217,25 +207,11 @@ async def test_stations_sharing_a_name_are_told_apart(
     ]
 
 
-async def test_no_stops_in_zone(
+async def test_no_stops_here(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a zone or map circle without stations asks again."""
-    set_zone(hass, "zone.home", (40.7, -74.0), 100)
+    """Test a map circle without stations asks again."""
     result = await _start(hass, init_url_entry)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "zone"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.home"}
-    )
-    assert result["step_id"] == "zone"
-    assert result["errors"] == {"base": "no_stops_in_zone"}
-
-    result = await _start(hass, init_url_entry)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}}
     )
@@ -283,9 +259,6 @@ async def test_stop_already_configured(
         unique_id='[["S1"],[],[]]',
     )
     result = await _start(hass, init_url_entry)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
@@ -361,9 +334,6 @@ async def test_station_stored_with_all_its_platforms(
         (PLATFORM_2, FlowResultType.ABORT),
     ):
         result = await _start(hass, init_url_entry)
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "location"}
-        )
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"],
             {
@@ -805,9 +775,6 @@ async def test_feed_closed_during_the_flow(
     """Test a feed a reload closes under the flow's reads aborts as not ready."""
     result = await _start(hass, init_url_entry)
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
     )
@@ -824,9 +791,6 @@ async def test_feed_closed_before_the_headsigns(
 ) -> None:
     """Test a feed closed before the headsigns are read aborts as not ready."""
     result = await _start(hass, init_url_entry)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
@@ -849,9 +813,6 @@ async def test_other_index_error_is_not_a_closed_feed(
     Only the library's closed-feed error aborts the flow as not ready.
     """
     result = await _start(hass, init_url_entry)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},

@@ -1,4 +1,4 @@
-"""Tests for the zone-or-map circle helpers."""
+"""Tests for the tracker-or-map circle helpers."""
 
 from types import MappingProxyType
 from typing import Any
@@ -38,13 +38,13 @@ from homeassistant.helpers.selector import (
     NumberSelector,
 )
 
-from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
-from custom_components.mobility_data.zones import (
+from custom_components.mobility_data.circles import (
     CircleKind,
     CircleSubentryFlow,
     async_track_circles,
     circle_kind,
+    circle_unique_id,
+    data_circle,
     followed_entity_id,
     location_data,
     location_unique_id,
@@ -52,7 +52,10 @@ from custom_components.mobility_data.zones import (
     subentry_circle,
     tracker_unique_id,
     without_trackers,
+    zone_location_data,
 )
+from custom_components.mobility_data.const import DOMAIN
+from custom_components.mobility_data.gbfs.const import SUBENTRY_TYPE_AREA
 
 HOME = Circle(latitude=40.7, longitude=-74.0, radius_m=500)
 
@@ -78,8 +81,11 @@ async def test_location_area_without_a_radius(hass: HomeAssistant) -> None:
     assert subentry_circle(hass, subentry) is None
 
 
-async def test_zone_subentry_circle(hass: HomeAssistant) -> None:
-    """Test a zone area is the zone's current circle."""
+async def test_unplaced_subentry_has_no_circle(hass: HomeAssistant) -> None:
+    """Test a subentry still storing a zone has no circle, even with the zone back.
+
+    A zone of that id made after migration is another place.
+    """
     hass.states.async_set(
         "zone.work",
         "0",
@@ -89,13 +95,41 @@ async def test_zone_subentry_circle(hass: HomeAssistant) -> None:
             ZoneEntityStateAttribute.RADIUS: 500,
         },
     )
-    assert subentry_circle(hass, _subentry({CONF_ZONE: "zone.work"})) == HOME
+    assert subentry_circle(hass, _subentry({CONF_ZONE: "zone.work"})) is None
+
+
+async def test_zone_location_data(hass: HomeAssistant) -> None:
+    """Test a zone's center and size become map circle data."""
+    hass.states.async_set(
+        "zone.work",
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: 40.7,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 500,
+        },
+    )
+    data = zone_location_data(hass, "zone.work")
+    assert data == {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500.0}
+    assert data_circle(hass, data) == HOME
 
 
 @pytest.mark.parametrize(
     "attributes",
     [
         pytest.param(None, id="zone_removed"),
+        pytest.param(
+            {ZoneEntityStateAttribute.RADIUS: 500},
+            id="no_position",
+        ),
+        pytest.param(
+            {
+                EntityStateAttribute.LATITUDE: float("nan"),
+                EntityStateAttribute.LONGITUDE: -74.0,
+                ZoneEntityStateAttribute.RADIUS: 500,
+            },
+            id="nan_latitude",
+        ),
         pytest.param(
             {
                 EntityStateAttribute.LATITUDE: 40.7,
@@ -119,15 +153,23 @@ async def test_zone_subentry_circle(hass: HomeAssistant) -> None:
             },
             id="zero_radius",
         ),
+        pytest.param(
+            {
+                EntityStateAttribute.LATITUDE: 40.7,
+                EntityStateAttribute.LONGITUDE: -74.0,
+                ZoneEntityStateAttribute.RADIUS: float("inf"),
+            },
+            id="infinite_radius",
+        ),
     ],
 )
-async def test_zone_area_without_a_circle(
+async def test_zone_without_location_data(
     hass: HomeAssistant, attributes: dict[str, Any] | None
 ) -> None:
-    """Test a missing or incomplete zone has no circle."""
+    """Test a missing or unplaceable zone gives no map circle data."""
     if attributes is not None:
         hass.states.async_set("zone.work", "0", attributes)
-    assert subentry_circle(hass, _subentry({CONF_ZONE: "zone.work"})) is None
+    assert zone_location_data(hass, "zone.work") is None
 
 
 def test_location_data_defaults_the_radius() -> None:
@@ -194,8 +236,8 @@ async def test_tracker_without_a_position(
 
 
 def test_followed_entity_id() -> None:
-    """Test the zone or tracker whose state moves the circle."""
-    assert followed_entity_id(_subentry({CONF_ZONE: "zone.work"})) == "zone.work"
+    """Test only a tracker's state moves a circle; an unplaced one follows nothing."""
+    assert followed_entity_id(_subentry({CONF_ZONE: "zone.work"})) is None
     assert (
         followed_entity_id(
             _subentry({CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500.0})
@@ -332,7 +374,7 @@ async def test_legacy_scanner_at_home_without_home_zone(hass: HomeAssistant) -> 
 @pytest.mark.parametrize(
     ("data", "kind"),
     [
-        pytest.param({CONF_ZONE: "zone.work"}, CircleKind.ZONE, id="zone"),
+        pytest.param({CONF_ZONE: "zone.work"}, CircleKind.UNPLACED, id="unplaced"),
         pytest.param(
             {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500.0},
             CircleKind.TRACKER,
@@ -344,15 +386,36 @@ async def test_legacy_scanner_at_home_without_home_zone(hass: HomeAssistant) -> 
             id="location",
         ),
         pytest.param(
-            {CONF_ZONE: "zone.work", "stop_ids": ["S1"]},
-            CircleKind.ZONE,
-            id="zone_with_more_data",
+            {CONF_ZONE: "zone.work", "route_ids": ["R1"]},
+            CircleKind.UNPLACED,
+            id="unplaced_with_more_data",
         ),
     ],
 )
 def test_circle_kind(data: dict[str, Any], kind: CircleKind) -> None:
     """Test how a subentry places its circle is told by the keys its data has."""
     assert circle_kind(_subentry(data)) is kind
+
+
+@pytest.mark.parametrize(
+    ("data", "unique_id"),
+    [
+        pytest.param({CONF_ZONE: "zone.work"}, "zone.work", id="unplaced"),
+        pytest.param(
+            {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500.0},
+            "person.alex,500",
+            id="tracker",
+        ),
+        pytest.param(
+            {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500},
+            "40.70000,-74.00000,500",
+            id="location",
+        ),
+    ],
+)
+def test_circle_unique_id(data: dict[str, Any], unique_id: str) -> None:
+    """Test circle data is identified by its tracker, its spot, or its old zone."""
+    assert circle_unique_id(data) == unique_id
 
 
 class _BoardFlow(CircleSubentryFlow):
@@ -429,19 +492,9 @@ async def test_placed_circle_continues_to_the_handlers_next_step(
 
     A map circle submitted without a radius gets the handler's.
     """
-    hass.states.async_set(
-        "zone.work",
-        "0",
-        {
-            EntityStateAttribute.LATITUDE: 40.7,
-            EntityStateAttribute.LONGITUDE: -74.0,
-            ZoneEntityStateAttribute.RADIUS: 500,
-        },
-    )
     hass.states.async_set("person.alex", "not_home", {})
     flow = _board_flow(hass, _entry(hass))
     for result in (
-        await flow.async_step_zone({CONF_ZONE: "zone.work"}),
         await flow.async_step_tracker(
             {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
         ),
@@ -455,7 +508,6 @@ async def test_placed_circle_continues_to_the_handlers_next_step(
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "stop"
     assert flow.placed == [
-        ("work", {CONF_ZONE: "zone.work"}, "zone.work"),
         (
             "alex (300 m)",
             {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300},
@@ -559,8 +611,22 @@ async def test_move_starts_from_the_circle_alone(hass: HomeAssistant) -> None:
     }
 
 
-async def test_track_circles_follows_zones_and_trackers(hass: HomeAssistant) -> None:
-    """Test a zone circle follows its zone, a tracker circle its tracker and every zone."""
+async def test_replace_offers_a_tracker_or_the_map(hass: HomeAssistant) -> None:
+    """Test an unplaced circle is placed again by a tracker or on the map."""
+    entry = _entry(hass, {CONF_ZONE: "zone.gone"})
+    flow = _board_flow(hass, entry, "board_a")
+    result = await flow.async_step_replace()
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "replace"
+    assert result["menu_options"] == ["tracker", "location"]
+    assert result["description_placeholders"] == {"name": "Board"}
+
+
+async def test_track_circles_follows_trackers_and_zones(hass: HomeAssistant) -> None:
+    """Test a tracker circle follows its tracker and every zone.
+
+    An unplaced circle follows nothing, not even the zone it stores.
+    """
     calls: list[str] = []
 
     @callback
@@ -569,13 +635,11 @@ async def test_track_circles_follows_zones_and_trackers(hass: HomeAssistant) -> 
 
     unsub = async_track_circles(hass, [_subentry({CONF_ZONE: "zone.work"})], record)
     hass.states.async_set("zone.work", "0")
-    hass.states.async_set("zone.other", "0")
     hass.states.async_set("person.alex", "home")
     await hass.async_block_till_done()
-    assert calls == ["zone.work"]
+    assert calls == []
     unsub()
 
-    calls.clear()
     tracker = _subentry({CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500})
     unsub = async_track_circles(hass, [tracker], record)
     hass.states.async_set("zone.other", "1")
@@ -602,7 +666,7 @@ async def test_track_circles_without_anything_to_follow(hass: HomeAssistant) -> 
 
 
 async def test_track_circles_mixed_list(hass: HomeAssistant) -> None:
-    """Test any tracker circle makes every zone followed, beside a zone circle."""
+    """Test any tracker circle makes every zone followed, beside other circles."""
     calls: list[str] = []
 
     @callback
@@ -611,6 +675,7 @@ async def test_track_circles_mixed_list(hass: HomeAssistant) -> None:
 
     circles = [
         _subentry({CONF_ZONE: "zone.work"}),
+        _subentry({CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500}),
         _subentry({CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}),
     ]
     unsub = async_track_circles(hass, circles, record)

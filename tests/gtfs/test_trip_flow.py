@@ -9,7 +9,6 @@ from homeassistant.const import (
     CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
-    CONF_ZONE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -23,21 +22,24 @@ from custom_components.mobility_data.gtfs.const import (
     SUBENTRY_TYPE_TRIP,
 )
 
-from . import CENTRAL, DEPOT, MAIN_ST, PLATFORM_2, set_zone
+from . import DEPOT, MAIN_ST, PLATFORM_2
+
+AROUND_DEPOT = {CONF_LATITUDE: DEPOT[0], CONF_LONGITUDE: DEPOT[1], CONF_RADIUS: 300}
 
 
 async def _pick_origin(
     hass: HomeAssistant, entry: MockConfigEntry, station_id: str
 ) -> dict:
-    """Start a trip at a station near Main St, picked on the map."""
+    """Start a trip at a station near Main St, picked on the map.
+
+    Adding goes straight to the origin's map, and the origin's station
+    straight to the destination's.
+    """
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["origin_zone", "origin_location"]
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "origin_location"}
-    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "origin_location"
     assert list(result["data_schema"].schema) == [CONF_LOCATION]
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -47,21 +49,17 @@ async def _pick_origin(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_STATION_ID: station_id}
     )
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "destination"
-    assert result["menu_options"] == ["destination_zone", "destination_location"]
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "destination_location"
+    assert list(result["data_schema"].schema) == [CONF_LOCATION]
     return result
 
 
 async def test_add_trip(hass: HomeAssistant, init_url_entry: MockConfigEntry) -> None:
-    """Test a trip from a station on the map to a station in a zone."""
-    set_zone(hass, "zone.depot", DEPOT, 300)
+    """Test a trip between stations picked on the map."""
     result = await _pick_origin(hass, init_url_entry, "S1")
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "destination_zone"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.depot"}
+        result["flow_id"], {CONF_LOCATION: AROUND_DEPOT}
     )
     assert result["step_id"] == "destination_station"
     result = await hass.config_entries.subentries.async_configure(
@@ -79,23 +77,6 @@ async def test_add_trip(hass: HomeAssistant, init_url_entry: MockConfigEntry) ->
     }
 
 
-async def test_origin_in_a_zone(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
-) -> None:
-    """Test the origin can be picked in a zone too."""
-    set_zone(hass, "zone.central", CENTRAL, 300)
-    result = await hass.config_entries.subentries.async_init(
-        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "origin_zone"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.central"}
-    )
-    assert result["step_id"] == "origin_station"
-
-
 async def test_same_station(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
@@ -105,9 +86,6 @@ async def test_same_station(
     origin is asked for again.
     """
     result = await _pick_origin(hass, init_url_entry, "S1")
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "destination_location"}
-    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {
@@ -137,9 +115,6 @@ async def test_no_stops_at_the_destination(
     """Test a destination circle without stations asks again."""
     result = await _pick_origin(hass, init_url_entry, "S1")
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "destination_location"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}}
     )
     assert result["step_id"] == "destination_location"
@@ -150,14 +125,10 @@ async def test_trip_already_configured(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
     """Test the same trip can't be added twice."""
-    set_zone(hass, "zone.depot", DEPOT, 300)
     for expected in (FlowResultType.CREATE_ENTRY, FlowResultType.ABORT):
         result = await _pick_origin(hass, init_url_entry, "S1")
         result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "destination_zone"}
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {CONF_ZONE: "zone.depot"}
+            result["flow_id"], {CONF_LOCATION: AROUND_DEPOT}
         )
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_STATION_ID: "S2"}
@@ -172,12 +143,8 @@ async def test_trip_ends_stored_with_all_their_platforms(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
     """Test a circle around one platform stores that end's whole station."""
-    set_zone(hass, "zone.depot", DEPOT, 300)
     result = await hass.config_entries.subentries.async_init(
         (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "origin_location"}
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -193,10 +160,7 @@ async def test_trip_ends_stored_with_all_their_platforms(
         result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "destination_zone"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.depot"}
+        result["flow_id"], {CONF_LOCATION: AROUND_DEPOT}
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_STATION_ID: "S2"}

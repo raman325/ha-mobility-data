@@ -73,13 +73,11 @@ More: [details](docs/details.md#stations).
 If the system publishes vehicles, **Add bike & scooter area** counts the
 free-floating vehicles inside a circle. Choose one of:
 
-- A zone: the area follows the zone's position and size.
 - A person or device tracker, and a radius: the area moves with it.
 - A spot on the map, a radius and a name.
 
-**Change area** later moves or renames a map area, points a zone area at
-another zone, gives a tracker area another tracker or radius, or shows or
-hides the area's vehicles on the map.
+**Change area** later moves or renames a map area, gives a tracker area
+another tracker or radius, or shows or hides the area's vehicles on the map.
 
 | Entity | What it shows |
 | --- | --- |
@@ -140,7 +138,7 @@ More: [details](docs/details.md#vehicles-on-the-map).
 **Add transit stop**, on a transit feed's page, shows the next departures from a
 station.
 
-- Find the station in a zone or in a circle on the map, then pick it. A
+- Find the station in a circle on the map, then pick it. A
   station with several platforms is one choice, and its board shows every
   platform.
 - Then narrow the board to some routes, and to some headsigns (where the
@@ -165,7 +163,7 @@ More: [details](docs/details.md#stops).
 **Add transit trip** shows the next departures from one station to another.
 
 - Find and pick the origin station, then the destination station, each in
-  a zone or on the map. Each end gets every platform of its station.
+  a circle on the map. Each end gets every platform of its station.
 - A trip can't be changed; remove it and add another.
 
 | Entity | What it shows | Notable attributes |
@@ -183,8 +181,8 @@ More: [details](docs/details.md#trips).
 dial-a-ride, or a route that leaves its path on request) picks up in a
 circle.
 
-- A zone; a person or device tracker and a radius; or a spot on the map, a
-  radius and a name, as for an area.
+- A person or device tracker and a radius, or a spot on the map, a radius
+  and a name, as for an area.
 - Narrow it to some of the routes picking up there.
 
 **Change routes** narrows it differently later.

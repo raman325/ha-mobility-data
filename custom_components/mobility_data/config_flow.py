@@ -58,6 +58,7 @@ from .catalog import (
     async_find_gtfs_feeds,
     candidate_labels,
 )
+from .circles import location_data, radius_is_valid
 from .client import async_create_client, url_without_credentials
 from .const import CONF_FEED, CONF_FEED_TYPE, DEFAULT_SEARCH_RADIUS, DOMAIN, FeedType
 from .gbfs.const import SUBENTRY_TYPE_AREA, SUBENTRY_TYPE_STATION
@@ -82,7 +83,6 @@ from .gtfs.subentry_flows import (
     StopSubentryFlowHandler,
     TripSubentryFlowHandler,
 )
-from .zones import location_data, radius_is_valid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -142,6 +142,8 @@ class MobilityDataConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for a mobility feed."""
 
     VERSION = 1
+    # 1.2: zone circles became map circles (see async_migrate_entry).
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the flow."""

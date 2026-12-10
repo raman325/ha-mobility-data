@@ -137,9 +137,6 @@ fails, the dialog says why and nothing is added.
 
 - To change an area, use **Change area**.
 - A map area can be moved or renamed.
-- A zone area can be pointed at another zone. If the zone is deleted or its
-  entity ID is renamed, the area's sensors and trackers are unavailable until
-  a zone with that entity ID exists again or you pick another zone.
 - A tracker area can follow another person or device tracker, or get a new
   radius.
 - Any area can be set to show or hide its vehicles on the map, in the last
@@ -314,8 +311,8 @@ night, over a weekend or past a holiday.
 
 ### Trips
 
-- The origin station and the destination station are each found in a zone
-  or on the map. The origin isn't offered as the destination, and each end
+- The origin station and the destination station are each found in a
+  circle on the map. The origin isn't offered as the destination, and each end
   gets every platform of its station.
 - Only runs you can board at the origin and leave at the destination are
   shown. Between stations with several platforms, a boarding reaching
@@ -338,9 +335,9 @@ night, over a weekend or past a holiday.
 - A tracker is accepted even when no service is near it now, since it may
   move where service is.
 - **Change routes** offers the routes picking up there now and the ones
-  already picked, so a tracker away from service or without a position, or
-  a zone that moved or was deleted, keeps its choice. With no routes
-  picked, it can't be used while the zone or tracker can't be placed.
+  already picked, so a tracker away from service or without a position
+  keeps its choice. With no routes picked, it can't be used while the
+  tracker can't be placed.
 
 #### Next window
 
@@ -363,10 +360,9 @@ up. Attributes:
 
 A binary sensor: on while service is picking up.
 
-#### Following the zone or tracker
+#### Following the tracker
 
-Next window and Available now follow the zone or tracker as an area does
-(see [Changing an area](#changing-an-area) and
+Next window and Available now follow the tracker as an area does (see
 [Following a tracker](#following-a-tracker)), and are unavailable while it
 can't be placed.
 
@@ -485,7 +481,7 @@ come back.
 - They are read again just after a board's first departure leaves or
   on-demand service starts or stops picking up, so the sensors move on at
   once.
-- They are also read when on-demand service's zone or tracker moves, or a
+- They are also read when on-demand service's tracker moves, or a
   nearby board's tracker moves to other stations: right away, or, when
   departures were read for a move less than 10 seconds before or are being
   read at the time, 10 seconds after that read.

@@ -58,9 +58,9 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
+from custom_components.mobility_data.circles import async_track_circles, subentry_circle
 from custom_components.mobility_data.client import async_create_client, failure_text
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
 from .const import (
     CONF_DESTINATION_STOP_IDS,
@@ -267,7 +267,7 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
 class OnDemandRead:
     """The windows of on-demand service in a circle, and the circle read.
 
-    No circle when its zone is gone or its tracker has no position.
+    No circle when it's unplaced or its tracker has no position.
     """
 
     circle: Circle | None
@@ -433,7 +433,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     Every minute when the feed has a realtime source, else every 5 minutes;
     and sooner when a board's first departure leaves, or on-demand service's
     first window opens or closes, before then. On-demand service is read
-    again when its zone or tracker moves, and a nearby board when its
+    again when its tracker moves, and a nearby board when its
     tracker moves to other stations: each at once, or once the refresh
     cooldown (10 s) ends, even when a poll was running at the move.
     """
@@ -520,7 +520,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     @callback
     def _async_follow_circles(self) -> None:
-        """Follow the zones and trackers that move circles.
+        """Follow the trackers that move circles, and the zones they're placed in.
 
         On-demand service's circles, and nearby boards' trackers (see
         :func:`async_track_circles`).

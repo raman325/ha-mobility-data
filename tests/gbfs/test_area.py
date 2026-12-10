@@ -13,9 +13,13 @@ from aiomobilitydatabase.feeds import GbfsVehicle
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ZONE, EntityStateAttribute
+from homeassistant.const import (
+    ATTR_FRIENDLY_NAME,
+    CONF_ENTITY_ID,
+    CONF_RADIUS,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import async_get_platforms
 
@@ -148,12 +152,12 @@ def test_distances_in_keeps_feed_order() -> None:
     ] == [("far", 333.6), ("near", 111.2)]
 
 
-WORK_ZONE = {
+ALEX = {
     EntityStateAttribute.LATITUDE: 40.7,
     EntityStateAttribute.LONGITUDE: -74.0,
-    ZoneEntityStateAttribute.RADIUS: 500,
-    ATTR_FRIENDLY_NAME: "Work",
+    ATTR_FRIENDLY_NAME: "Alex",
 }
+ALEX_AREA = {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}
 
 
 def _ranking(area: AreaVehicles) -> list[tuple[str, float]]:
@@ -227,25 +231,25 @@ async def test_area_vehicles_unavailable_while_polls_fail(
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_area_vehicles_follow_the_circle(hass: HomeAssistant) -> None:
     """Test an area re-ranks when its circle moves or goes, not on other changes."""
-    hass.states.async_set("zone.work", "0", WORK_ZONE)
-    entry = await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    entry = await setup_dockless(hass, area_subentry("Alex (500 m)", ALEX_AREA))
     area = entry.runtime_data.areas["area_1"]
     listener = Mock()
     area.async_add_listener(listener)
 
-    # Someone entering the zone moves nothing.
-    hass.states.async_set("zone.work", "1", WORK_ZONE)
+    # A change that doesn't move the tracker moves nothing.
+    hass.states.async_set("person.alex", "not_home", {**ALEX, "battery_level": 50})
     await hass.async_block_till_done()
     listener.assert_not_called()
 
     hass.states.async_set(
-        "zone.work", "1", {**WORK_ZONE, EntityStateAttribute.LATITUDE: 40.72}
+        "person.alex", "not_home", {**ALEX, EntityStateAttribute.LATITUDE: 40.72}
     )
     await hass.async_block_till_done()
     listener.assert_called_once_with()
     assert _ranking(area) == [("sc5", 0.0)]
 
-    hass.states.async_remove("zone.work")
+    hass.states.async_remove("person.alex")
     await hass.async_block_till_done()
     assert not area.available
     assert area.circle is None
@@ -491,15 +495,15 @@ async def test_area_vehicles_listener_errors_are_isolated(
 @pytest.mark.usefixtures("mock_dockless_feed", "gbfs_without_entities")
 async def test_area_vehicles_follow_the_circle_again(hass: HomeAssistant) -> None:
     """Test a new first listener follows the circle again."""
-    hass.states.async_set("zone.work", "0", WORK_ZONE)
-    entry = await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    hass.states.async_set("person.alex", "not_home", ALEX)
+    entry = await setup_dockless(hass, area_subentry("Alex (500 m)", ALEX_AREA))
     area = entry.runtime_data.areas["area_1"]
     area.async_add_listener(Mock())()
     listener = Mock()
     area.async_add_listener(listener)
 
     hass.states.async_set(
-        "zone.work", "0", {**WORK_ZONE, EntityStateAttribute.LATITUDE: 40.72}
+        "person.alex", "not_home", {**ALEX, EntityStateAttribute.LATITUDE: 40.72}
     )
     await hass.async_block_till_done()
     listener.assert_called_once_with()

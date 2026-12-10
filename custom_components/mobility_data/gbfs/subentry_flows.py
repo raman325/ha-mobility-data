@@ -25,12 +25,12 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.location import distance
 
-from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import (
+from custom_components.mobility_data.circles import (
     CircleKind,
     CircleSubentryFlow,
     circle_kind,
 )
+from custom_components.mobility_data.const import DOMAIN
 
 from .const import (
     CLOSEST_VEHICLE_KEYS,
@@ -169,7 +169,7 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
         if not VEHICLE_FILES & await entry.runtime_data.feed.get_file_names():
             return self.async_abort(reason="no_vehicles")
         return self.async_show_menu(
-            step_id="user", menu_options=["zone", "tracker", "location"]
+            step_id="user", menu_options=["tracker", "location"]
         )
 
     def _excluded_trackers(self) -> list[str]:
@@ -183,10 +183,10 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Move a map-picked area, or point a zone or tracker area elsewhere."""
+        """Move a map area, point a tracker area elsewhere, or place an unplaced one."""
         match circle_kind(self._get_reconfigure_subentry()):
-            case CircleKind.ZONE:
-                return await self.async_step_change_zone()
+            case CircleKind.UNPLACED:
+                return await self.async_step_replace()
             case CircleKind.TRACKER:
                 return await self.async_step_change_tracker()
             case CircleKind.LOCATION:
@@ -199,8 +199,8 @@ class AreaSubentryFlowHandler(CircleSubentryFlow):
 
         As Home Assistant itself does when saving it, but before the question,
         this aborts as already_configured when the area takes a new unique ID
-        that another subentry (another area's zone, tracker and radius, or
-        circle) already has. An area keeping its own unique ID isn't checked.
+        that another subentry (another area's tracker and radius, or circle)
+        already has. An area keeping its own unique ID isn't checked.
         """
         unchanged = (
             self.source == SOURCE_RECONFIGURE

@@ -136,8 +136,7 @@
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
         "excluded_tracker": "An area can't follow a closest-vehicle tracker: it could end up placed by its own vehicles and stay unavailable.",
-        "invalid_radius": "The radius must be greater than 0.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "invalid_radius": "The radius must be greater than 0."
       },
       "initiate_flow": {
         "reconfigure": "Change area",
@@ -152,14 +151,6 @@
           "data_description": {
             "entity_id": "The area moves with it. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the area's sensors and trackers are unavailable.",
             "radius": "Free-floating vehicles within this distance of it are counted."
-          }
-        },
-        "change_zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "The area follows this zone's position and size."
           }
         },
         "location": {
@@ -191,6 +182,14 @@
             "name": "Shown as the area's device name."
           }
         },
+        "replace": {
+          "description": "{name} followed a zone that no longer exists. Place it again.",
+          "menu_options": {
+            "location": "A spot on the map",
+            "tracker": "A person or device tracker"
+          },
+          "title": "Where should vehicles be counted?"
+        },
         "tracker": {
           "data": {
             "entity_id": "Person or device tracker",
@@ -204,18 +203,9 @@
         "user": {
           "menu_options": {
             "location": "A spot on the map",
-            "tracker": "A person or device tracker",
-            "zone": "A zone"
+            "tracker": "A person or device tracker"
           },
           "title": "Where should vehicles be counted?"
-        },
-        "zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "The area follows the zone when you move or resize it."
-          }
         }
       }
     },
@@ -265,7 +255,7 @@
     "on_demand": {
       "abort": {
         "already_configured": "This on-demand service is already added.",
-        "circle_unavailable": "The zone or tracker can't be placed right now: the zone is gone, or the tracker reports no position. Try again once it can be placed.",
+        "circle_unavailable": "The tracker can't be placed right now: it's gone, or reports no position. Try again once it can be placed.",
         "no_on_demand_in_zone": "There's no on-demand service picking up here right now, so there are no routes to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
       },
@@ -273,8 +263,7 @@
       "error": {
         "entity_not_found": "That person or device tracker doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
-        "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all."
       },
       "initiate_flow": {
         "reconfigure": "Change routes",
@@ -290,6 +279,14 @@
             "location": "On-demand service picking up inside the circle is shown.",
             "name": "Shown as the service's device name."
           }
+        },
+        "replace": {
+          "description": "{name} followed a zone that no longer exists. Place it again, then pick its routes.",
+          "menu_options": {
+            "location": "A spot on the map",
+            "tracker": "A person or device tracker"
+          },
+          "title": "Where should on-demand service be shown?"
         },
         "routes": {
           "data": {
@@ -313,18 +310,9 @@
         "user": {
           "menu_options": {
             "location": "A spot on the map",
-            "tracker": "A person or device tracker",
-            "zone": "A zone"
+            "tracker": "A person or device tracker"
           },
           "title": "Where should on-demand service be shown?"
-        },
-        "zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "The service shown follows the zone when you move or resize it."
-          }
         }
       }
     },
@@ -362,8 +350,7 @@
       "entry_type": "Transit stop",
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
-        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place."
       },
       "initiate_flow": {
         "reconfigure": "Change routes and headsigns",
@@ -385,7 +372,8 @@
           },
           "data_description": {
             "location": "Stations inside the circle are listed next."
-          }
+          },
+          "title": "Where is the station?"
         },
         "routes": {
           "data": {
@@ -404,21 +392,6 @@
             "station_id": "Departures from all of its platforms are shown."
           },
           "title": "Pick a station"
-        },
-        "user": {
-          "menu_options": {
-            "location": "A spot on the map",
-            "zone": "A zone"
-          },
-          "title": "Where is the station?"
-        },
-        "zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "Stations inside the zone are listed next."
-          }
         }
       }
     },
@@ -431,20 +404,12 @@
       "error": {
         "invalid_radius": "The radius must be greater than 0.",
         "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
-        "same_station": "The only station here is the one the trip starts from. Pick another place, or a larger radius.",
-        "zone_not_found": "That zone doesn't exist. Pick another one."
+        "same_station": "The only station here is the one the trip starts from. Pick another place, or a larger radius."
       },
       "initiate_flow": {
         "user": "Add transit trip"
       },
       "step": {
-        "destination": {
-          "menu_options": {
-            "destination_location": "A spot on the map",
-            "destination_zone": "A zone"
-          },
-          "title": "Where does the trip go?"
-        },
         "destination_location": {
           "data": {
             "location": "Location"
@@ -452,7 +417,7 @@
           "data_description": {
             "location": "Stations inside the circle are listed next."
           },
-          "title": "Destination"
+          "title": "Where does the trip go?"
         },
         "destination_station": {
           "data": {
@@ -463,15 +428,6 @@
           },
           "title": "Pick the destination station"
         },
-        "destination_zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "Stations inside the zone are listed next."
-          },
-          "title": "Destination"
-        },
         "origin_location": {
           "data": {
             "location": "Location"
@@ -479,7 +435,7 @@
           "data_description": {
             "location": "Stations inside the circle are listed next."
           },
-          "title": "Origin"
+          "title": "Where does the trip start?"
         },
         "origin_station": {
           "data": {
@@ -489,22 +445,6 @@
             "station_id": "Trips between any of its platforms and the other station's are shown."
           },
           "title": "Pick the origin station"
-        },
-        "origin_zone": {
-          "data": {
-            "zone": "Zone"
-          },
-          "data_description": {
-            "zone": "Stations inside the zone are listed next."
-          },
-          "title": "Origin"
-        },
-        "user": {
-          "menu_options": {
-            "origin_location": "A spot on the map",
-            "origin_zone": "A zone"
-          },
-          "title": "Where does the trip start?"
         }
       }
     }
@@ -724,6 +664,10 @@
     "stop_missing": {
       "title": "The stops of {name} are gone",
       "description": "The schedule of {feed} no longer has the stops of {name}, so its entities are unavailable. They come back if the stops return in a later schedule.\n\nIf the agency renamed or replaced the stops, delete {name} and add it again."
+    },
+    "zone_circle": {
+      "title": "{name} followed a zone that no longer exists",
+      "description": "{name} followed the zone {zone}, which no longer exists, so its entities are unavailable. Subentries no longer follow zones: a zone is usually too small to hold anything.\n\nReconfigure {name} to follow a person or device tracker, or a spot on the map."
     }
   }
 }

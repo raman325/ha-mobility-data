@@ -17,7 +17,6 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentryDataWithId
 from homeassistant.const import (
     CONF_ENTITY_ID,
@@ -25,7 +24,6 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_URL,
-    CONF_ZONE,
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, valid_entity_id
@@ -267,25 +265,22 @@ async def test_failed_poll_removes_events_until_the_next(
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
-async def test_events_follow_a_zone_area(hass: HomeAssistant) -> None:
-    """Test a zone area's events follow the zone; another area's stay when it goes."""
-    work = {
-        EntityStateAttribute.LATITUDE: 40.7,
-        EntityStateAttribute.LONGITUDE: -74.0,
-        ZoneEntityStateAttribute.RADIUS: 500,
-    }
-    hass.states.async_set("zone.work", "0", work)
+async def test_events_follow_an_area_coming_and_going(hass: HomeAssistant) -> None:
+    """Test a tracker area's events go with its tracker; another area's stay."""
+    hass.states.async_set("person.alex", "not_home", ALEX)
     around_sc1 = {CONF_LATITUDE: 40.701, CONF_LONGITUDE: -74.0, CONF_RADIUS: 50}
     await _setup(
-        hass, _area("work", {CONF_ZONE: "zone.work"}), _area("sc1", around_sc1)
+        hass,
+        _area("alex", {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}),
+        _area("sc1", around_sc1),
     )
     assert _distances(hass) == pytest.approx([0.0, 333.6, 337.2], abs=0.5)
 
-    hass.states.async_remove("zone.work")
+    hass.states.async_remove("person.alex")
     await hass.async_block_till_done()
     assert _distances(hass) == pytest.approx([0.0], abs=0.1)
 
-    hass.states.async_set("zone.work", "0", work)
+    hass.states.async_set("person.alex", "not_home", ALEX)
     await hass.async_block_till_done()
     assert _distances(hass) == pytest.approx([0.0, 333.6, 337.2], abs=0.5)
 

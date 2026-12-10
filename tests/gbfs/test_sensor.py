@@ -353,16 +353,11 @@ async def test_area_sensors_from_free_bike_status(
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
-async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
-    """Test a zone area re-counts when the zone moves, shrinks or goes away."""
-    work = {
-        EntityStateAttribute.LATITUDE: 40.7,
-        EntityStateAttribute.LONGITUDE: -74.0,
-        ATTR_FRIENDLY_NAME: "Work",
-    }
-    hass.states.async_set(
-        "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 500}
-    )
+async def test_unplaced_area_is_unavailable(hass: HomeAssistant) -> None:
+    """Test an area whose zone was gone at migration has unavailable sensors.
+
+    A zone of that id made later doesn't place it.
+    """
     await _setup(
         hass,
         DOCKLESS_URL,
@@ -370,33 +365,19 @@ async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
         [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
     )
     count = "sensor.work_vehicles_available"
-    nearest = "sensor.work_nearest_vehicle"
-    assert hass.states.get(count).state == "3"
-
-    hass.states.async_set(
-        "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 150}
-    )
-    await hass.async_block_till_done()
-    assert hass.states.get(count).state == "1"
-
-    moved = {
-        **work,
-        EntityStateAttribute.LATITUDE: 40.72,
-        ZoneEntityStateAttribute.RADIUS: 150,
-    }
-    hass.states.async_set("zone.work", "0", moved)
-    await hass.async_block_till_done()
-    assert float(hass.states.get(nearest).state) == pytest.approx(0.0, abs=0.1)
-
-    hass.states.async_remove("zone.work")
-    await hass.async_block_till_done()
     assert hass.states.get(count).state == STATE_UNAVAILABLE
 
     hass.states.async_set(
-        "zone.work", "0", {**work, ZoneEntityStateAttribute.RADIUS: 500}
+        "zone.work",
+        "0",
+        {
+            EntityStateAttribute.LATITUDE: 40.7,
+            EntityStateAttribute.LONGITUDE: -74.0,
+            ZoneEntityStateAttribute.RADIUS: 500,
+        },
     )
     await hass.async_block_till_done()
-    assert hass.states.get(count).state == "3"
+    assert hass.states.get(count).state == STATE_UNAVAILABLE
 
 
 async def test_area_sensors_unavailable_without_vehicles(
@@ -476,44 +457,6 @@ async def test_area_counts_vehicles_while_available(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(count).state == "3"
-
-
-@pytest.mark.usefixtures("mock_dockless_feed")
-async def test_area_ignores_zone_occupancy(hass: HomeAssistant) -> None:
-    """Test a zone's occupant count doesn't re-scan, but its attributes do."""
-    attributes = {
-        EntityStateAttribute.LATITUDE: 40.7,
-        EntityStateAttribute.LONGITUDE: -74.0,
-        ZoneEntityStateAttribute.RADIUS: 500,
-    }
-    hass.states.async_set("zone.work", "0", attributes)
-    await _setup(
-        hass,
-        DOCKLESS_URL,
-        "example_scooters",
-        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
-    )
-    count = "sensor.work_vehicles_available"
-    with patch(
-        "custom_components.mobility_data.gbfs.area.vehicles_in", wraps=vehicles_in
-    ) as scan:
-        occupied = {
-            **attributes,
-            ZoneEntityStateAttribute.PERSONS: ["person.alice"],
-            ZoneEntityStateAttribute.DEVICE_TRACKERS: ["device_tracker.phone"],
-        }
-        hass.states.async_set("zone.work", "1", occupied)
-        await hass.async_block_till_done()
-        assert scan.call_count == 0
-        assert hass.states.get(count).state == "3"
-
-        hass.states.async_set(
-            "zone.work", "1", {**occupied, ZoneEntityStateAttribute.RADIUS: 150}
-        )
-        await hass.async_block_till_done()
-        # One scan for the area, shared by its sensors.
-        assert scan.call_count == 1
-        assert hass.states.get(count).state == "1"
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
@@ -777,28 +720,16 @@ async def test_nearest_vehicle_matches_the_closest_tracker(
 
     At setup, after the area moves and after a later poll.
     """
-    work = {
-        EntityStateAttribute.LATITUDE: 40.7,
-        EntityStateAttribute.LONGITUDE: -74.0,
-        ZoneEntityStateAttribute.RADIUS: 500,
-        ATTR_FRIENDLY_NAME: "Work",
-    }
-    hass.states.async_set("zone.work", "0", work)
-    entry = await _setup(
-        hass,
-        DOCKLESS_URL,
-        "example_scooters",
-        [_area("Work", {CONF_ZONE: "zone.work"}, "zone.work")],
-    )
+    entry = await _setup_alex_area(hass)
 
     def nearest_and_closest() -> tuple[float, float]:
-        nearest = float(hass.states.get("sensor.work_nearest_vehicle").state)
-        closest = hass.states.get("device_tracker.work_closest_vehicle")
+        nearest = float(hass.states.get("sensor.alex_500_m_nearest_vehicle").state)
+        closest = hass.states.get("device_tracker.alex_500_m_closest_vehicle")
         return nearest, closest.attributes["distance"]
 
     assert nearest_and_closest() == (111.2, 111.2)
     hass.states.async_set(
-        "zone.work", "0", {**work, EntityStateAttribute.LATITUDE: 40.7025}
+        "person.alex", "not_home", {**ALEX, EntityStateAttribute.LATITUDE: 40.7025}
     )
     await hass.async_block_till_done()
     nearest, closest = nearest_and_closest()

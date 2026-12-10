@@ -49,7 +49,6 @@ from . import (
     on_demand,
     only_platform,
     serve_schedule,
-    set_zone,
     setup_feed,
     url_feed,
 )
@@ -66,7 +65,8 @@ DOWNTOWN = on_demand(
     {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1], CONF_RADIUS: 1000},
     "41.00000,-87.00000,1000",
 )
-TOWN = on_demand("town", "town", {CONF_ZONE: "zone.town"}, "zone.town")
+# Service that followed a zone, gone when zone circles became map circles.
+UNPLACED = on_demand("gone", "Gone", {CONF_ZONE: "zone.gone"}, "zone.gone")
 ALEX = on_demand(
     "alex",
     "alex (500 m)",
@@ -227,33 +227,43 @@ async def test_booking_message_falls_back(
     assert "pickup_message" not in drop_off_booked
 
 
-async def test_following_a_zone(
+async def test_unplaced_service_is_unavailable(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test service whose zone was gone at migration is unavailable."""
+    serve_schedule(aioclient_mock, STATIC_URL)
+    await setup_feed(hass, url_feed(UNPLACED))
+    assert hass.states.get("sensor.gone_next_window").state == STATE_UNAVAILABLE
+    assert (
+        hass.states.get("binary_sensor.gone_available_now").state == STATE_UNAVAILABLE
+    )
+
+
+async def test_tracker_moving_away_and_gone(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test service follows its zone when it moves, unavailable once it's gone.
+    """Test service follows its tracker away, unavailable once it's gone.
 
     Moves are read at most every 10 seconds.
     """
     serve_schedule(aioclient_mock, STATIC_URL)
-    set_zone(hass, "zone.town", MAIN_ST, 500)
-    await setup_feed(hass, url_feed(TOWN))
-    assert hass.states.get("sensor.town_next_window").state == (
-        "2026-12-07T14:05:00+00:00"
-    )
+    _place_alex(hass, MAIN_ST)
+    await setup_feed(hass, url_feed(ALEX))
+    next_window = "sensor.alex_500_m_next_window"
+    available_now = "binary_sensor.alex_500_m_available_now"
+    assert hass.states.get(next_window).state == "2026-12-07T14:05:00+00:00"
 
-    set_zone(hass, "zone.town", (40.7, -74.0), 500)
+    _place_alex(hass, (40.7, -74.0))
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("sensor.town_next_window").state == STATE_UNKNOWN
-    assert hass.states.get("binary_sensor.town_available_now").state == STATE_OFF
+    assert hass.states.get(next_window).state == STATE_UNKNOWN
+    assert hass.states.get(available_now).state == STATE_OFF
 
-    hass.states.async_remove("zone.town")
+    hass.states.async_remove("person.alex")
     await _tick(hass, freezer, timedelta(seconds=10))
-    assert hass.states.get("sensor.town_next_window").state == STATE_UNAVAILABLE
-    assert (
-        hass.states.get("binary_sensor.town_available_now").state == STATE_UNAVAILABLE
-    )
+    assert hass.states.get(next_window).state == STATE_UNAVAILABLE
+    assert hass.states.get(available_now).state == STATE_UNAVAILABLE
 
 
 async def test_following_a_tracker(
@@ -305,13 +315,8 @@ def _place_alex(hass: HomeAssistant, place: tuple[float, float]) -> None:
             lambda hass, place: _place_alex(hass, place),
             "sensor.alex_500_m_next_window",
         ),
-        (
-            TOWN,
-            lambda hass, place: set_zone(hass, "zone.town", place, 500),
-            "sensor.town_next_window",
-        ),
     ],
-    ids=["tracker", "zone"],
+    ids=["tracker"],
 )
 async def test_move_during_a_long_poll(
     hass: HomeAssistant,

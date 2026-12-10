@@ -19,7 +19,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import CONF_ZONE
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_RADIUS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -42,7 +42,6 @@ from . import (
     on_demand,
     serve_schedule,
     service_alerts_message,
-    set_zone,
     setup_feed,
     stop_board,
     trip,
@@ -172,12 +171,10 @@ async def test_no_alert_sensors_without_alerts_source(
 ) -> None:
     """Test a feed without a service alerts source has no alert sensors."""
     serve_schedule(aioclient_mock, STATIC_URL)
-    set_zone(hass, "zone.town", MAIN_ST, 500)
+    town = {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1], CONF_RADIUS: 500}
     await setup_feed(
         hass,
-        url_feed(
-            BOARDS[0], on_demand("town", "town", {CONF_ZONE: "zone.town"}, "zone.town")
-        ),
+        url_feed(BOARDS[0], on_demand("town", "Town", town, "41.00000,-87.00000,500")),
     )
     assert hass.states.get("sensor.main_st_next_departure").attributes["alerts"] == []
     assert hass.states.get("sensor.main_st_service_alerts") is None
