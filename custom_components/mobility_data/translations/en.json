@@ -338,6 +338,7 @@
       },
       "entry_type": "Transit stop",
       "error": {
+        "station_gone": "That station is gone from the schedule since it was listed. Pick another one.",
         "zone_not_found": "That zone doesn't exist. Pick another one.",
         "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
@@ -407,6 +408,7 @@
       },
       "entry_type": "Transit trip",
       "error": {
+        "station_gone": "That station is gone from the schedule since it was listed. Pick another one.",
         "zone_not_found": "That zone doesn't exist. Pick another one.",
         "zone_unplaceable": "That zone has no position right now. Pick another one."
       },

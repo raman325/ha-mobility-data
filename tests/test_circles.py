@@ -208,12 +208,23 @@ async def test_tracker_circle(hass: HomeAssistant) -> None:
             {EntityStateAttribute.LATITUDE: None, EntityStateAttribute.LONGITUDE: None},
             id="none_position",
         ),
+        pytest.param(
+            {EntityStateAttribute.LATITUDE: 91, EntityStateAttribute.LONGITUDE: -74.0},
+            id="past_the_north_pole",
+        ),
+        pytest.param(
+            {EntityStateAttribute.LATITUDE: -90.5, EntityStateAttribute.LONGITUDE: 0},
+            id="past_the_south_pole",
+        ),
     ],
 )
 async def test_tracker_without_a_position(
     hass: HomeAssistant, attributes: dict[str, Any] | None
 ) -> None:
-    """Test a missing tracker, or one without a position, has no circle."""
+    """Test a missing tracker, or one without a position, has no circle.
+
+    A latitude past a pole is no position: no place is there.
+    """
     if attributes is not None:
         hass.states.async_set("device_tracker.phone", "not_home", attributes)
     subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500.0})

@@ -234,7 +234,8 @@ def _position(state: State) -> tuple[float, float] | None:
     """Return a state's latitude and longitude, or None without both.
 
     A coordinate that isn't a finite number (NaN or infinite) is none: it
-    places nothing, and NaN never equals itself.
+    places nothing, and NaN never equals itself. Nor is a latitude past a
+    pole: no place is there.
     """
     try:
         position = (
@@ -243,7 +244,9 @@ def _position(state: State) -> tuple[float, float] | None:
         )
     except KeyError, TypeError, ValueError:
         return None
-    return position if all(map(math.isfinite, position)) else None
+    if not all(map(math.isfinite, position)) or abs(position[0]) > 90:
+        return None
+    return position
 
 
 def zone_radius(hass: HomeAssistant, zone_id: str) -> float | None:
@@ -536,7 +539,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             else:
                 try:
                     return await self.async_circle_placed(
-                        user_input.get(CONF_NAME, ""), data, location_unique_id(data)
+                        user_input[CONF_NAME], data, location_unique_id(data)
                     )
                 except CircleRejected as err:
                     errors["base"] = err.error

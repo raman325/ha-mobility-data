@@ -1,16 +1,18 @@
 """Tests for GTFS feeds."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
+import dataclasses
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import io
 import json
 from types import MappingProxyType
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 import zipfile
 
+from aiomobilitydatabase.feeds import TransitFeedHandle
 from google.transit import gtfs_realtime_pb2
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import (
@@ -91,6 +93,12 @@ PLATFORM_1 = (41.0051, -87.0051)
 PLATFORM_2 = (41.0049, -87.0049)
 DEPOT = (41.02, -87.02)
 HOSPITAL = (41.01, -87.035)
+# The fixture's stops and a third Central Station platform without a
+# position, which no distance can be measured to.
+UNLOCATED_PLATFORM_STOPS = (
+    get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text()
+    + "C3,Central Station Platform 3,,,0,CENTRAL\n"
+)
 # The fixture's stops and 25 more, 160 m apart, north of Main St: N01 to
 # N25, 0.1 to 2.5 mi away. More than the 25 a station picker lists.
 MANY_STOPS = get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text() + "".join(
@@ -456,4 +464,40 @@ async def setup_feed(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 def only_platform(platform: Platform) -> Generator[None]:
     """Set up GTFS feeds with one platform, as a platform's snapshot needs."""
     with patch.dict(PLATFORMS, {FeedType.GTFS: [platform]}):
+        yield
+
+
+@contextmanager
+def refreshed_without(entry: ConfigEntry, *station_ids: str) -> Iterator[None]:
+    """Refresh the entry's feed, as far as station pickers see it.
+
+    The stations go, and Central Station keeps only its second platform.
+    """
+    handle = entry.runtime_data.static.data_or_none
+    whole = handle.stations_by_id
+    stations = {
+        station_id: station
+        for station_id, station in whole.items()
+        if station_id not in station_ids
+    }
+    stations["CENTRAL"] = dataclasses.replace(whole["CENTRAL"], stop_ids=("C2",))
+    stations_nearest = TransitFeedHandle.stations_nearest
+    with (
+        patch.object(
+            TransitFeedHandle,
+            "stations_by_id",
+            new_callable=PropertyMock,
+            return_value=stations,
+        ),
+        patch.object(
+            TransitFeedHandle,
+            "stations_nearest",
+            autospec=True,
+            side_effect=lambda handle, latitude, longitude, limit: [
+                item
+                for item in stations_nearest(handle, latitude, longitude, limit=limit)
+                if item.station.id not in station_ids
+            ],
+        ),
+    ):
         yield

@@ -50,8 +50,10 @@ from . import (
     PLATFORM_1,
     PLATFORM_2,
     STATIC_URL,
+    UNLOCATED_PLATFORM_STOPS,
     add_subentry,
     gtfs_zip,
+    refreshed_without,
     serve_schedule,
     set_zone,
 )
@@ -310,6 +312,12 @@ async def test_stations_lost_while_the_flow_is_open(
             id="no_position",
         ),
         pytest.param(
+            "0",
+            {EntityStateAttribute.LATITUDE: 91, EntityStateAttribute.LONGITUDE: -87.0},
+            "zone_unplaceable",
+            id="past_a_pole",
+        ),
+        pytest.param(
             STATE_UNAVAILABLE, ZONE_AT_MAIN_ST, "zone_unplaceable", id="unavailable"
         ),
     ],
@@ -380,7 +388,7 @@ async def test_the_nearest_25_are_listed(
 async def test_near_and_far_stations_in_distance_order(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
-    """Test stations near and far beyond 50 km are listed by distance alone."""
+    """Test stations tens and hundreds of kilometers away are listed by distance."""
     stops = get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text() + (
         "F1,Far North,41.5,-87.0,,\n"
         "F2,Farther North,42.0,-87.0,,\n"
@@ -413,7 +421,7 @@ async def test_near_and_far_stations_in_distance_order(
 async def test_stations_far_away_are_listed(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test the nearest stations are listed even when none is within 50 km."""
+    """Test the nearest stations are listed even when all are 1,000 km away."""
     result = await _start(hass, init_url_entry)
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "location"}
@@ -537,17 +545,25 @@ async def test_reconfigure_stop(
 
 @pytest.mark.usefixtures("no_stop_scan")
 async def test_station_stored_with_all_its_platforms(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
     """Test a station picked near one platform stores the whole station.
 
-    Picked near the other platform, it is found added.
+    Its third platform has no position: it plays no part in the distance,
+    but the board gets it too. Picked near the second platform, the
+    station is found added.
     """
+    serve_schedule(
+        aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": UNLOCATED_PLATFORM_STOPS})
+    )
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
     for platform, expected in (
         (PLATFORM_1, FlowResultType.CREATE_ENTRY),
         (PLATFORM_2, FlowResultType.ABORT),
     ):
-        result = await _start(hass, init_url_entry)
+        result = await _start(hass, url_entry)
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {"next_step_id": "location"}
         )
@@ -576,8 +592,8 @@ async def test_station_stored_with_all_its_platforms(
         assert result["type"] is expected
         await hass.async_block_till_done(wait_background_tasks=True)
     assert result["reason"] == "already_configured"
-    [subentry] = init_url_entry.subentries.values()
-    assert subentry.data[CONF_STOP_IDS] == ["C1", "C2"]
+    [subentry] = url_entry.subentries.values()
+    assert subentry.data[CONF_STOP_IDS] == ["C1", "C2", "C3"]
 
 
 async def test_reconfigure_stop_without_service(
@@ -1115,3 +1131,38 @@ async def test_reconfigure_to_another_boards_filters(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert init_url_entry.subentries["express"].data[CONF_ROUTE_IDS] == ["EXP"]
+
+
+async def test_station_read_again_when_picked(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a station picked is read again from the feed, which may have refreshed.
+
+    One gone lists the stations again from the same spot, with an error;
+    one still there is stored with the platforms it has now.
+    """
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST
+    with refreshed_without(init_url_entry, "S1"):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+        assert result["step_id"] == "stop"
+        assert result["errors"] == {"base": "station_gone"}
+        assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST[1:]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
+        )
+    assert result["step_id"] == "routes"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.data[CONF_STOP_IDS] == ["C2"]

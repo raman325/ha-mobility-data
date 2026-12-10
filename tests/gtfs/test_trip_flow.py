@@ -28,7 +28,9 @@ from . import (
     MANY_STOPS,
     PLATFORM_2,
     STATIC_URL,
+    UNLOCATED_PLATFORM_STOPS,
     gtfs_zip,
+    refreshed_without,
     serve_schedule,
     set_zone,
 )
@@ -215,25 +217,31 @@ async def test_trip_already_configured(
 
 @pytest.mark.usefixtures("no_stop_scan")
 async def test_trip_ends_stored_with_all_their_platforms(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
-    """Test a station picked near one platform stores that end's whole station."""
+    """Test a station picked near one platform stores that end's whole station.
+
+    Its third platform has no position: it plays no part in the distance,
+    but the trip gets it too.
+    """
+    serve_schedule(
+        aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": UNLOCATED_PLATFORM_STOPS})
+    )
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
     set_zone(hass, "zone.depot", DEPOT, 300)
     result = await hass.config_entries.subentries.async_init(
-        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
+        (url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "origin_location"}
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {
-            CONF_LOCATION: {
-                CONF_LATITUDE: PLATFORM_2[0],
-                CONF_LONGITUDE: PLATFORM_2[1],
-            }
-        },
+        {CONF_LOCATION: {CONF_LATITUDE: PLATFORM_2[0], CONF_LONGITUDE: PLATFORM_2[1]}},
     )
+    assert _options(result)[0] == ("CENTRAL", "Central Station (0.0 km)")
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
     )
@@ -247,9 +255,9 @@ async def test_trip_ends_stored_with_all_their_platforms(
         result["flow_id"], {CONF_STATION_ID: "S2"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    [subentry] = init_url_entry.subentries.values()
-    assert subentry.unique_id == '[["C1","C2"],["S2"]]'
-    assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C1", "C2"]
+    [subentry] = url_entry.subentries.values()
+    assert subentry.unique_id == '[["C1","C2","C3"],["S2"]]'
+    assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C1", "C2", "C3"]
 
 
 async def test_not_ready_until_the_schedule_opens(
@@ -262,3 +270,57 @@ async def test_not_ready_until_the_schedule_opens(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ready"
+
+
+async def test_stations_read_again_when_picked(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test each end picked is read again from the feed, which may have refreshed.
+
+    One gone lists the stations again from the same spot, with an error;
+    one still there is stored with the platforms it has now.
+    """
+    result = await hass.config_entries.subentries.async_init(
+        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "origin_location"}
+    )
+    main_st = {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], main_st
+    )
+    with refreshed_without(init_url_entry, "S1"):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+        assert result["step_id"] == "origin_station"
+        assert result["errors"] == {"base": "station_gone"}
+        assert "S1" not in dict(_options(result))
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
+        )
+        assert result["step_id"] == "destination"
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "destination_location"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], main_st
+        )
+    with refreshed_without(init_url_entry, "S1", "S2"):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S2"}
+        )
+        assert result["step_id"] == "destination_station"
+        assert result["errors"] == {"base": "station_gone"}
+        assert _options(result) == [
+            ("H1", "Hospital East (2.8 km NW)"),
+            ("H2", "Hospital West (3.5 km W)"),
+        ]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "H1"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C2"]
+    assert subentry.data[CONF_DESTINATION_STOP_IDS] == ["H1"]

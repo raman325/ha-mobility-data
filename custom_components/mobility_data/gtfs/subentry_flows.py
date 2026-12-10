@@ -170,7 +170,7 @@ def station_options(
     options: list[SelectOptionDict] = []
     for item in near:
         stop = stops[item.stop_id]
-        # Found in a circle, so it has a position.
+        # The nearest of the station's stops with a position, so it has one.
         assert stop.latitude is not None and stop.longitude is not None
         name = item.station.name
         title = name if names[name] == 1 else f"{name}{SEPARATOR}{item.station.id}"
@@ -290,7 +290,8 @@ class GtfsStationFlow(GtfsFlow):
     A handler calls ``_async_step_near_zone`` and ``_async_step_near_location``
     with its own step ids. Each lists the stations nearest the point picked
     and continues in :meth:`async_stations_listed`, with their options in
-    ``_options`` and the whole stations, every platform, in ``_stations``.
+    ``_options``; the handler reads the one picked with
+    :meth:`_picked_station`.
     The flow aborts when there is no station to list: the feed has none
     with a position, or only the one not to list. A handler calls
     ``_require_stations`` before asking where to list them from, so it
@@ -299,8 +300,9 @@ class GtfsStationFlow(GtfsFlow):
 
     def __init__(self) -> None:
         """Initialize the flow."""
-        self._stations: dict[str, StationGroup] = {}
         self._options: list[SelectOptionDict] = []
+        # The point the stations were last listed from.
+        self._point = (0.0, 0.0)
 
     def _excluded_station(self) -> str | None:
         """Return the id of the station not to list. None by default."""
@@ -312,17 +314,33 @@ class GtfsStationFlow(GtfsFlow):
 
     def _require_stations(self) -> None:
         """Abort without a station to list, wherever it is listed from."""
-        self._nearest(self.hass.config.latitude, self.hass.config.longitude)
+        self._nearest(
+            self._feed(), self.hass.config.latitude, self.hass.config.longitude
+        )
 
-    def _nearest(self, latitude: float, longitude: float) -> list[NearbyStation]:
+    def _nearest(
+        self, handle: TransitFeedHandle, latitude: float, longitude: float
+    ) -> list[NearbyStation]:
         """Return the stations to list nearest a point, or abort without any.
 
         The feed can lose them while the flow is open, when it refreshes.
         """
         excluded = self._excluded_station()
-        if not (near := nearest_stations(self._feed(), latitude, longitude, excluded)):
+        if not (near := nearest_stations(handle, latitude, longitude, excluded)):
             raise AbortFlow("no_stations" if excluded is None else "same_station")
         return near
+
+    def _picked_station(self, station_id: str) -> StationGroup | None:
+        """Return the station picked as the feed has it now, or None when gone.
+
+        The feed can refresh after the stations are listed: the station's
+        platforms are read again, and without the station the stations are
+        listed again from the same point.
+        """
+        handle = self._feed()
+        if (station := handle.stations_by_id.get(station_id)) is None:
+            self._list_stations(handle, *self._point)
+        return station
 
     async def _async_step_near_zone(
         self, step_id: str, user_input: dict[str, Any] | None
@@ -337,7 +355,7 @@ class GtfsStationFlow(GtfsFlow):
             elif (position := tracker_position(self.hass, zone_id)) is None:
                 errors[CONF_ZONE] = "zone_unplaceable"
             else:
-                self._list_stations(*position)
+                self._list_stations(self._feed(), *position)
                 return await self.async_stations_listed()
         return self.async_show_form(
             step_id=step_id,
@@ -353,7 +371,9 @@ class GtfsStationFlow(GtfsFlow):
         """Pick a spot on the map, home to start with, to list the stations nearest it."""
         if user_input is not None:
             location = user_input[CONF_LOCATION]
-            self._list_stations(location[CONF_LATITUDE], location[CONF_LONGITUDE])
+            self._list_stations(
+                self._feed(), location[CONF_LATITUDE], location[CONF_LONGITUDE]
+            )
             return await self.async_stations_listed()
         home = {
             CONF_LOCATION: {
@@ -366,12 +386,12 @@ class GtfsStationFlow(GtfsFlow):
             data_schema=self.add_suggested_values_to_schema(POINT_SCHEMA, home),
         )
 
-    def _list_stations(self, latitude: float, longitude: float) -> None:
+    def _list_stations(
+        self, handle: TransitFeedHandle, latitude: float, longitude: float
+    ) -> None:
         """List the stations nearest a point, or abort without any."""
-        near = self._nearest(latitude, longitude)
-        handle = self._feed()
-        whole = handle.stations_by_id
-        self._stations = {item.station.id: whole[item.station.id] for item in near}
+        near = self._nearest(handle, latitude, longitude)
+        self._point = (latitude, longitude)
         self._options = station_options(self.hass, handle, latitude, longitude, near)
 
 
@@ -428,14 +448,17 @@ class StopSubentryFlowHandler(GtfsStationFlow):
     async def async_step_stop(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Pick a station."""
+        """Pick a station: the board gets every platform it has."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            station = self._stations[user_input[CONF_STATION_ID]]
-            self._stop_ids = list(station.stop_ids)
-            self._name = station.name
-            return await self.async_step_routes()
+            if (station := self._picked_station(user_input[CONF_STATION_ID])) is None:
+                errors["base"] = "station_gone"
+            else:
+                self._stop_ids = list(station.stop_ids)
+                self._name = station.name
+                return await self.async_step_routes()
         return self.async_show_form(
-            step_id="stop", data_schema=station_schema(self._options)
+            step_id="stop", data_schema=station_schema(self._options), errors=errors
         )
 
     async def async_step_routes(
@@ -608,11 +631,17 @@ class TripSubentryFlowHandler(GtfsStationFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Pick the station the trip starts at."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._origin = self._stations[user_input[CONF_STATION_ID]]
-            return await self.async_step_destination()
+            if (station := self._picked_station(user_input[CONF_STATION_ID])) is None:
+                errors["base"] = "station_gone"
+            else:
+                self._origin = station
+                return await self.async_step_destination()
         return self.async_show_form(
-            step_id="origin_station", data_schema=station_schema(self._options)
+            step_id="origin_station",
+            data_schema=station_schema(self._options),
+            errors=errors,
         )
 
     async def async_step_destination_station(
@@ -620,20 +649,27 @@ class TripSubentryFlowHandler(GtfsStationFlow):
     ) -> SubentryFlowResult:
         """Pick the station the trip goes to."""
         assert self._origin is not None
+        errors: dict[str, str] = {}
         if user_input is not None:
-            destination = self._stations[user_input[CONF_STATION_ID]]
-            return self.async_create_entry(
-                title=f"{self._origin.name} → {destination.name}",
-                data={
-                    CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
-                    CONF_ORIGIN_NAME: self._origin.name,
-                    CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
-                    CONF_DESTINATION_NAME: destination.name,
-                },
-                unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
-            )
+            if (
+                destination := self._picked_station(user_input[CONF_STATION_ID])
+            ) is None:
+                errors["base"] = "station_gone"
+            else:
+                return self.async_create_entry(
+                    title=f"{self._origin.name} → {destination.name}",
+                    data={
+                        CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
+                        CONF_ORIGIN_NAME: self._origin.name,
+                        CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
+                        CONF_DESTINATION_NAME: destination.name,
+                    },
+                    unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
+                )
         return self.async_show_form(
-            step_id="destination_station", data_schema=station_schema(self._options)
+            step_id="destination_station",
+            data_schema=station_schema(self._options),
+            errors=errors,
         )
 
 
