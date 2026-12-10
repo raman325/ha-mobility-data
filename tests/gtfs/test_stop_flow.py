@@ -53,7 +53,7 @@ from . import (
     UNLOCATED_PLATFORM_STOPS,
     add_subentry,
     gtfs_zip,
-    refreshed_without,
+    refreshed,
     serve_schedule,
     set_zone,
 )
@@ -1150,7 +1150,7 @@ async def test_station_read_again_when_picked(
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
     )
     assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST
-    with refreshed_without(init_url_entry, "S1"):
+    with refreshed(init_url_entry, removed=("S1",), regrouped={"CENTRAL": ("C2",)}):
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_STATION_ID: "S1"}
         )

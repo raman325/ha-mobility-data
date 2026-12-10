@@ -231,6 +231,20 @@ async def test_tracker_without_a_position(
     assert subentry_circle(hass, subentry) is None
 
 
+@pytest.mark.parametrize("latitude", [90, -90])
+async def test_tracker_at_a_pole(hass: HomeAssistant, latitude: float) -> None:
+    """Test a tracker at a pole has a position, as only past one is none."""
+    hass.states.async_set(
+        "device_tracker.phone",
+        "not_home",
+        {EntityStateAttribute.LATITUDE: latitude, EntityStateAttribute.LONGITUDE: 0},
+    )
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500.0})
+    assert subentry_circle(hass, subentry) == Circle(
+        latitude=latitude, longitude=0, radius_m=500.0
+    )
+
+
 def test_followed_entity_id() -> None:
     """Test the tracker or zone whose state moves the circle."""
     assert (

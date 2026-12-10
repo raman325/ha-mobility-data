@@ -1,6 +1,6 @@
 """Tests for GTFS feeds."""
 
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass
@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import PropertyMock, patch
 import zipfile
 
-from aiomobilitydatabase.feeds import TransitFeedHandle
+from aiomobilitydatabase.feeds import NearbyStation, TransitFeedHandle, great_circle_m
 from google.transit import gtfs_realtime_pb2
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import (
@@ -468,20 +468,79 @@ def only_platform(platform: Platform) -> Generator[None]:
 
 
 @contextmanager
-def refreshed_without(entry: ConfigEntry, *station_ids: str) -> Iterator[None]:
-    """Refresh the entry's feed, as far as station pickers see it.
+def refreshed(
+    entry: ConfigEntry,
+    *,
+    removed: Iterable[str] = (),
+    regrouped: Mapping[str, tuple[str, ...]] | None = None,
+) -> Iterator[None]:
+    """Refresh the entry's feed, as far as station pickers read it.
 
-    The stations go, and Central Station keeps only its second platform.
+    The ``removed`` stations go, with their stops; a ``regrouped`` station
+    gets the stops given. Every stop stays in one station, and a stop no
+    station has any more goes. Nearest stations are measured from the
+    result as the library measures them: each station with its stops with
+    a position, its nearest one, and that one's distance.
     """
     handle = entry.runtime_data.static.data_or_none
-    whole = handle.stations_by_id
     stations = {
         station_id: station
-        for station_id, station in whole.items()
-        if station_id not in station_ids
+        for station_id, station in handle.stations_by_id.items()
+        if station_id not in removed
     }
-    stations["CENTRAL"] = dataclasses.replace(whole["CENTRAL"], stop_ids=("C2",))
-    stations_nearest = TransitFeedHandle.stations_nearest
+    for station_id, stop_ids in (regrouped or {}).items():
+        stations[station_id] = dataclasses.replace(
+            stations[station_id], stop_ids=stop_ids
+        )
+    kept = [stop_id for station in stations.values() for stop_id in station.stop_ids]
+    assert len(kept) == len(set(kept)), "a stop in two stations"
+    grouped = {
+        stop_id
+        for station in handle.stations_by_id.values()
+        for stop_id in station.stop_ids
+    }
+    stops = {
+        stop_id: stop
+        for stop_id, stop in handle.stops_by_id.items()
+        if stop_id not in grouped - set(kept)
+    }
+
+    def stations_nearest(
+        _handle: TransitFeedHandle,
+        latitude: float,
+        longitude: float,
+        *,
+        limit: int | None = None,
+    ) -> list[NearbyStation]:
+        near = []
+        for station in stations.values():
+            located = [
+                stops[stop_id]
+                for stop_id in station.stop_ids
+                if stops[stop_id].latitude is not None
+                and stops[stop_id].longitude is not None
+            ]
+            if not located:
+                continue
+            distances = {
+                stop.id: great_circle_m(
+                    latitude, longitude, stop.latitude, stop.longitude
+                )
+                for stop in located
+            }
+            nearest = min(distances, key=lambda stop_id: (distances[stop_id], stop_id))
+            near.append(
+                NearbyStation(
+                    dataclasses.replace(
+                        station, stop_ids=tuple(stop.id for stop in located)
+                    ),
+                    nearest,
+                    distances[nearest],
+                )
+            )
+        near.sort(key=lambda item: (item.distance_m, item.station.id))
+        return near[:limit]
+
     with (
         patch.object(
             TransitFeedHandle,
@@ -491,13 +550,15 @@ def refreshed_without(entry: ConfigEntry, *station_ids: str) -> Iterator[None]:
         ),
         patch.object(
             TransitFeedHandle,
+            "stops_by_id",
+            new_callable=PropertyMock,
+            return_value=stops,
+        ),
+        patch.object(
+            TransitFeedHandle,
             "stations_nearest",
             autospec=True,
-            side_effect=lambda handle, latitude, longitude, limit: [
-                item
-                for item in stations_nearest(handle, latitude, longitude, limit=limit)
-                if item.station.id not in station_ids
-            ],
+            side_effect=stations_nearest,
         ),
     ):
         yield

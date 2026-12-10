@@ -291,18 +291,19 @@ class GtfsStationFlow(GtfsFlow):
     with its own step ids. Each lists the stations nearest the point picked
     and continues in :meth:`async_stations_listed`, with their options in
     ``_options``; the handler reads the one picked with
-    :meth:`_picked_station`.
+    :meth:`_picked_station`, or from ``stations_by_id`` itself.
     The flow aborts when there is no station to list: the feed has none
     with a position, or only the one not to list. A handler calls
-    ``_require_stations`` before asking where to list them from, so it
-    aborts before anything is picked.
+    ``_require_stations`` with how many it needs before asking where to
+    list them from, so it aborts before anything is picked; a refresh can
+    still take them while it is open.
     """
 
     def __init__(self) -> None:
         """Initialize the flow."""
         self._options: list[SelectOptionDict] = []
         # The point the stations were last listed from.
-        self._point = (0.0, 0.0)
+        self._point: tuple[float, float] | None = None
 
     def _excluded_station(self) -> str | None:
         """Return the id of the station not to list. None by default."""
@@ -312,11 +313,16 @@ class GtfsStationFlow(GtfsFlow):
         """Continue with the stations listed."""
         raise NotImplementedError
 
-    def _require_stations(self) -> None:
-        """Abort without a station to list, wherever it is listed from."""
-        self._nearest(
-            self._feed(), self.hass.config.latitude, self.hass.config.longitude
+    def _require_stations(self, needed: int = 1) -> None:
+        """Abort with fewer stations with a position than needed, anywhere.
+
+        Without any, or without enough for a trip's two ends.
+        """
+        found = self._feed().stations_nearest(
+            self.hass.config.latitude, self.hass.config.longitude, limit=needed
         )
+        if len(found) < needed:
+            raise AbortFlow("no_stations" if not found else "one_station")
 
     def _nearest(
         self, handle: TransitFeedHandle, latitude: float, longitude: float
@@ -339,8 +345,13 @@ class GtfsStationFlow(GtfsFlow):
         """
         handle = self._feed()
         if (station := handle.stations_by_id.get(station_id)) is None:
-            self._list_stations(handle, *self._point)
+            self._list_again(handle)
         return station
+
+    def _list_again(self, handle: TransitFeedHandle) -> None:
+        """List the stations again from the point they were last listed from."""
+        assert self._point is not None
+        self._list_stations(handle, *self._point)
 
     async def _async_step_near_zone(
         self, step_id: str, user_input: dict[str, Any] | None
@@ -567,18 +578,25 @@ class StopSubentryFlowHandler(GtfsStationFlow):
 
 
 class TripSubentryFlowHandler(GtfsStationFlow):
-    """Handle adding a trip: departures from one station toward another."""
+    """Handle adding a trip: departures from one station toward another.
+
+    Between steps only the origin's id and the point its stations were
+    listed from are kept: both ends are read from one ``stations_by_id``
+    when the destination is picked, so a refresh in between can't store a
+    station that is gone, or ends sharing a platform.
+    """
 
     def __init__(self) -> None:
         """Initialize the flow."""
         super().__init__()
-        self._origin: StationGroup | None = None
+        self._origin_id: str | None = None
+        self._origin_point: tuple[float, float] | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask where to list the stations nearest the origin from."""
-        self._require_stations()
+        self._require_stations(2)
         return self.async_show_menu(
             step_id="user", menu_options=["origin_zone", "origin_location"]
         )
@@ -598,8 +616,13 @@ class TripSubentryFlowHandler(GtfsStationFlow):
     async def async_step_destination(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask where to list the stations nearest the destination from."""
-        self._require_stations()
+        """Ask where to list the stations nearest the destination from.
+
+        Aborts when a refresh left no station besides the origin.
+        """
+        self._nearest(
+            self._feed(), self.hass.config.latitude, self.hass.config.longitude
+        )
         return self.async_show_menu(
             step_id="destination",
             menu_options=["destination_zone", "destination_location"],
@@ -619,11 +642,11 @@ class TripSubentryFlowHandler(GtfsStationFlow):
 
     def _excluded_station(self) -> str | None:
         """Leave out the origin when listing destinations: a trip goes elsewhere."""
-        return None if self._origin is None else self._origin.id
+        return self._origin_id
 
     async def async_stations_listed(self) -> SubentryFlowResult:
         """Go on to pick the station of the end being picked."""
-        if self._origin is None:
+        if self._origin_id is None:
             return await self.async_step_origin_station()
         return await self.async_step_destination_station()
 
@@ -636,8 +659,13 @@ class TripSubentryFlowHandler(GtfsStationFlow):
             if (station := self._picked_station(user_input[CONF_STATION_ID])) is None:
                 errors["base"] = "station_gone"
             else:
-                self._origin = station
+                self._origin_id = station.id
+                self._origin_point = self._point
                 return await self.async_step_destination()
+        return self._async_show_origins(errors)
+
+    def _async_show_origins(self, errors: dict[str, str]) -> SubentryFlowResult:
+        """Show the origins listed."""
         return self.async_show_form(
             step_id="origin_station",
             data_schema=station_schema(self._options),
@@ -647,25 +675,39 @@ class TripSubentryFlowHandler(GtfsStationFlow):
     async def async_step_destination_station(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Pick the station the trip goes to."""
-        assert self._origin is not None
+        """Pick the station the trip goes to, and add the trip.
+
+        Both ends are read now, from one ``stations_by_id``. With the origin
+        gone, the origins are listed again from where they were; it isn't
+        aborted, so the trip can still be added from another origin
+        nearby. A destination gone lists the destinations again.
+        """
         errors: dict[str, str] = {}
         if user_input is not None:
-            if (
-                destination := self._picked_station(user_input[CONF_STATION_ID])
-            ) is None:
+            handle = self._feed()
+            stations = handle.stations_by_id
+            assert self._origin_id is not None
+            if (origin := stations.get(self._origin_id)) is None:
+                self._origin_id = None
+                self._point = self._origin_point
+                self._list_again(handle)
+                return self._async_show_origins({"base": "origin_gone"})
+            # One mapping groups each stop in one station, and the origin
+            # isn't listed: the two ends share no platform.
+            if (destination := stations.get(user_input[CONF_STATION_ID])) is None:
                 errors["base"] = "station_gone"
             else:
                 return self.async_create_entry(
-                    title=f"{self._origin.name} → {destination.name}",
+                    title=f"{origin.name} → {destination.name}",
                     data={
-                        CONF_ORIGIN_STOP_IDS: list(self._origin.stop_ids),
-                        CONF_ORIGIN_NAME: self._origin.name,
+                        CONF_ORIGIN_STOP_IDS: list(origin.stop_ids),
+                        CONF_ORIGIN_NAME: origin.name,
                         CONF_DESTINATION_STOP_IDS: list(destination.stop_ids),
                         CONF_DESTINATION_NAME: destination.name,
                     },
-                    unique_id=unique_id_of(self._origin.stop_ids, destination.stop_ids),
+                    unique_id=unique_id_of(origin.stop_ids, destination.stop_ids),
                 )
+            self._list_again(handle)
         return self.async_show_form(
             step_id="destination_station",
             data_schema=station_schema(self._options),

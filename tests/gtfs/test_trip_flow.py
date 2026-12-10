@@ -1,8 +1,5 @@
 """Tests for adding GTFS trips."""
 
-from unittest.mock import patch
-
-from aiomobilitydatabase.feeds import TransitFeedHandle
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -30,10 +27,12 @@ from . import (
     STATIC_URL,
     UNLOCATED_PLATFORM_STOPS,
     gtfs_zip,
-    refreshed_without,
+    refreshed,
     serve_schedule,
     set_zone,
 )
+
+MAIN_ST_SPOT = {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}}
 
 
 def _options(result: dict) -> list[tuple[str, str]]:
@@ -136,33 +135,37 @@ async def test_destination_leaves_out_the_origin(
     ]
 
 
-async def test_no_destination_besides_the_origin(
+async def test_one_station_aborts_before_a_pick(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a feed with no other station with a position aborts at the destination."""
-    stations_nearest = TransitFeedHandle.stations_nearest
-    with patch.object(
-        TransitFeedHandle,
-        "stations_nearest",
-        autospec=True,
-        side_effect=lambda handle, latitude, longitude, limit: [
-            item
-            for item in stations_nearest(handle, latitude, longitude, limit=limit)
-            if item.station.id == "S1"
-        ],
-    ):
+    """Test a feed with only one station with a position aborts at once.
+
+    A trip needs two.
+    """
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
         result = await hass.config_entries.subentries.async_init(
             (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP),
             context={"source": SOURCE_USER},
         )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "origin_location"}
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"],
-            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
-        )
-        assert _options(result) == [("S1", "Main St (0.0 km)")]
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "one_station"
+
+
+async def test_no_destination_besides_the_origin(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed refreshed to no station but the origin aborts at the destination."""
+    result = await hass.config_entries.subentries.async_init(
+        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "origin_location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], MAIN_ST_SPOT
+    )
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_STATION_ID: "S1"}
         )
@@ -272,48 +275,36 @@ async def test_not_ready_until_the_schedule_opens(
     assert result["reason"] == "not_ready"
 
 
-async def test_stations_read_again_when_picked(
+async def _pick_origin_central(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    """Pick Central Station as the origin, then list destinations near Main St."""
+    result = await _pick_origin(hass, entry, "CENTRAL")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "destination_location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], MAIN_ST_SPOT
+    )
+    assert result["step_id"] == "destination_station"
+    return result
+
+
+async def test_ends_read_again_when_the_destination_is_picked(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test each end picked is read again from the feed, which may have refreshed.
+    """Test both ends are stored as the feed has them when the trip is added.
 
-    One gone lists the stations again from the same spot, with an error;
-    one still there is stored with the platforms it has now.
+    A destination gone lists the destinations again, with an error. The
+    origin, refreshed to one platform, is stored with it.
     """
-    result = await hass.config_entries.subentries.async_init(
-        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "origin_location"}
-    )
-    main_st = {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}}
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], main_st
-    )
-    with refreshed_without(init_url_entry, "S1"):
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {CONF_STATION_ID: "S1"}
-        )
-        assert result["step_id"] == "origin_station"
-        assert result["errors"] == {"base": "station_gone"}
-        assert "S1" not in dict(_options(result))
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
-        )
-        assert result["step_id"] == "destination"
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "destination_location"}
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], main_st
-        )
-    with refreshed_without(init_url_entry, "S1", "S2"):
+    result = await _pick_origin_central(hass, init_url_entry)
+    with refreshed(init_url_entry, removed=("S2",), regrouped={"CENTRAL": ("C2",)}):
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_STATION_ID: "S2"}
         )
         assert result["step_id"] == "destination_station"
         assert result["errors"] == {"base": "station_gone"}
         assert _options(result) == [
+            ("S1", "Main St (0.0 km)"),
             ("H1", "Hospital East (2.8 km NW)"),
             ("H2", "Hospital West (3.5 km W)"),
         ]
@@ -324,3 +315,108 @@ async def test_stations_read_again_when_picked(
     [subentry] = init_url_entry.subentries.values()
     assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C2"]
     assert subentry.data[CONF_DESTINATION_STOP_IDS] == ["H1"]
+    assert subentry.unique_id == '[["C2"],["H1"]]'
+
+
+async def test_origin_gone_when_the_destination_is_picked(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test an origin gone by the destination pick lists the origins again.
+
+    From where they were listed, with an error: another origin nearby can
+    still be picked.
+    """
+    result = await _pick_origin_central(hass, init_url_entry)
+    with refreshed(init_url_entry, removed=("CENTRAL",)):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+        assert result["step_id"] == "origin_station"
+        assert result["errors"] == {"base": "origin_gone"}
+        assert _options(result) == [
+            ("S1", "Main St (0.0 km)"),
+            ("H1", "Hospital East (2.8 km NW)"),
+            ("S2", "Depot (2.8 km NW)"),
+            ("H2", "Hospital West (3.5 km W)"),
+        ]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "destination_location"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], MAIN_ST_SPOT
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S2"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.title == "Main St → Depot"
+
+
+async def test_regrouped_ends_share_no_platform(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a refresh moving a platform of the origin to the destination.
+
+    Both ends are read from the one refreshed feed, which has each platform
+    in one station: the trip stores them as it groups them, not the
+    origin's platforms as listed.
+    """
+    result = await _pick_origin_central(hass, init_url_entry)
+    with refreshed(init_url_entry, regrouped={"CENTRAL": ("C1",), "S1": ("S1", "C2")}):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.data[CONF_ORIGIN_STOP_IDS] == ["C1"]
+    assert subentry.data[CONF_DESTINATION_STOP_IDS] == ["S1", "C2"]
+
+
+async def test_origin_gone_when_picked(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test an origin gone when picked lists the origins again, with an error."""
+    result = await hass.config_entries.subentries.async_init(
+        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "origin_location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], MAIN_ST_SPOT
+    )
+    with refreshed(init_url_entry, removed=("S1",)):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+    assert result["step_id"] == "origin_station"
+    assert result["errors"] == {"base": "station_gone"}
+    assert "S1" not in dict(_options(result))
+
+
+async def test_destination_cut_to_25_without_the_origin_among_them(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
+) -> None:
+    """Test 25 destinations are listed when the origin isn't among the 26 nearest.
+
+    Main St is the farthest of the 30 stations from where the destinations
+    are listed, so none is left out in its place.
+    """
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": MANY_STOPS}))
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    result = await _pick_origin(hass, url_entry, "S1")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "destination_location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 41.1, CONF_LONGITUDE: -87.0}}
+    )
+    options = _options(result)
+    assert len(options) == 25
+    assert options[0] == ("N25", "North 25 (7.1 km S)")

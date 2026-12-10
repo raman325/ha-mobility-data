@@ -338,7 +338,7 @@
       },
       "entry_type": "Transit stop",
       "error": {
-        "station_gone": "That station is gone from the schedule since it was listed. Pick another one.",
+        "station_gone": "That station is no longer in the schedule. Pick another one.",
         "zone_not_found": "That zone doesn't exist. Pick another one.",
         "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
@@ -404,11 +404,13 @@
         "already_configured": "This trip is already added.",
         "no_stations": "This feed has no station with a position, so there's none to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
+        "one_station": "This feed has only one station with a position, so a trip has nowhere to go.",
         "same_station": "This feed has no station with a position besides the one the trip starts from, so there's no destination to pick."
       },
       "entry_type": "Transit trip",
       "error": {
-        "station_gone": "That station is gone from the schedule since it was listed. Pick another one.",
+        "origin_gone": "The origin station is no longer in the schedule. Pick another one.",
+        "station_gone": "That station is no longer in the schedule. Pick another one.",
         "zone_not_found": "That zone doesn't exist. Pick another one.",
         "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
