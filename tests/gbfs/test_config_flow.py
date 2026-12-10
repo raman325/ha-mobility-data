@@ -1247,7 +1247,7 @@ async def test_place_unplaced_area_on_the_map(
     """Test an unplaced area is placed on the map, dropping its zone.
 
     It takes the new circle's title and unique ID, keeps whether its
-    vehicles are shown, and its issue goes away with the reload.
+    vehicles are shown, and its issue is deleted when it's saved.
     """
     entry = await _setup_dockless_with(
         hass, [_area("area_work", "Work", UNPLACED_AREA, "zone.gone")]

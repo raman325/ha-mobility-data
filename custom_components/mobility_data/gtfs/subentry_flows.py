@@ -509,7 +509,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         self._circle = {
             key: value for key, value in subentry.data.items() if key != CONF_ROUTE_IDS
         }
-        circle, _serving = await self._async_offer_routes()
+        circle, self._routes, _serving = await self._async_offer_routes()
         if circle is None and not self._route_ids:
             return self.async_abort(reason="circle_unavailable")
         if not self._routes:
@@ -528,22 +528,25 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         """
         self._title = title
         self._circle = data
-        _circle, serving = await self._async_offer_routes()
+        _circle, self._routes, serving = await self._async_offer_routes()
         if serving:
             return await self.async_step_routes()
         if data_circle_kind(data) is CircleKind.TRACKER:
             return self._async_finish(self._route_ids)
         raise CircleRejected("no_on_demand_in_zone")
 
-    async def _async_offer_routes(self) -> tuple[Circle | None, bool]:
-        """Offer the stored routes and those picking up in the circle now.
+    async def _async_offer_routes(
+        self,
+    ) -> tuple[Circle | None, list[SelectOptionDict], bool]:
+        """Find the stored routes and those picking up in the circle now.
 
         The routes step offers both, picking the stored ones (none when
         adding): a route stored stays offered, by id when gone from the
         feed, so a filter is never widened by dropping it. Service that
         only drops off in the circle is no service there, as the windows
         shown count only those picking up. Returns the circle now (None
-        while it can't be placed) and whether service picks up in it.
+        while it can't be placed), the routes to offer and whether service
+        picks up in the circle.
         """
         with self._reading() as handle:
             circle = data_circle(self.hass, self._circle)
@@ -553,8 +556,8 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
                 else ()
             )
             stored = stored_route_labels(handle, self._route_ids)
-        self._routes = labelled_options({**stored, **service_route_labels(services)})
-        return circle, bool(services)
+        routes = labelled_options({**stored, **service_route_labels(services)})
+        return circle, routes, bool(services)
 
     async def async_step_routes(
         self, user_input: dict[str, Any] | None = None

@@ -357,13 +357,11 @@ def location_unique_id(data: Mapping[str, float]) -> str:
 def circle_unique_id(data: Mapping[str, Any]) -> str:
     """Identify circle data: its tracker and radius, or its spot.
 
-    Unplaced data keeps what identified it when it followed a zone: the
-    zone's id.
+    Unplaced data has no circle to identify; it raises ValueError.
     """
     match data_circle_kind(data):
         case CircleKind.UNPLACED:
-            zone_id: str = data[CONF_ZONE]
-            return zone_id
+            raise ValueError("an unplaced circle has no unique ID")
         case CircleKind.TRACKER:
             return tracker_unique_id(data)
         case CircleKind.LOCATION:

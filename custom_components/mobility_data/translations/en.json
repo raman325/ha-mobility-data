@@ -667,7 +667,7 @@
     },
     "zone_circle": {
       "title": "{name} needs to be placed again",
-      "description": "{name} followed the zone {zone}, which was gone or couldn't be placed when areas and on-demand service stopped following zones, so its entities are unavailable.\n\nReconfigure {name} to follow a person or device tracker, or a spot on the map. This issue doesn't go away by itself."
+      "description": "{name} followed the zone {zone}, which was gone or couldn't be placed when areas and on-demand service stopped following zones, so its entities are unavailable.\n\nReconfigure {name} (for on-demand service, that's Change routes) to follow a person or device tracker, or a spot on the map. This issue doesn't go away by itself."
     }
   }
 }

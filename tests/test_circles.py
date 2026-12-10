@@ -400,7 +400,6 @@ def test_circle_kind(data: dict[str, Any], kind: CircleKind) -> None:
 @pytest.mark.parametrize(
     ("data", "unique_id"),
     [
-        pytest.param({CONF_ZONE: "zone.work"}, "zone.work", id="unplaced"),
         pytest.param(
             {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500.0},
             "person.alex,500",
@@ -414,8 +413,14 @@ def test_circle_kind(data: dict[str, Any], kind: CircleKind) -> None:
     ],
 )
 def test_circle_unique_id(data: dict[str, Any], unique_id: str) -> None:
-    """Test circle data is identified by its tracker, its spot, or its old zone."""
+    """Test circle data is identified by its tracker or its spot."""
     assert circle_unique_id(data) == unique_id
+
+
+def test_unplaced_circle_has_no_unique_id() -> None:
+    """Test unplaced data has no circle to identify."""
+    with pytest.raises(ValueError, match="an unplaced circle has no unique ID"):
+        circle_unique_id({CONF_ZONE: "zone.work"})
 
 
 class _BoardFlow(CircleSubentryFlow):

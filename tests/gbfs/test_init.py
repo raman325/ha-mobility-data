@@ -20,6 +20,7 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_URL,
+    CONF_ZONE,
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
@@ -355,6 +356,37 @@ async def test_vehicles_fetched_only_for_areas(
     calls = vehicle_calls()
     await init_dockless.runtime_data.async_refresh()
     assert vehicle_calls() == calls
+
+
+async def test_vehicles_not_fetched_for_unplaced_areas(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    init_dockless: MockConfigEntry,
+) -> None:
+    """Test a system whose only area is unplaced fetches no vehicles.
+
+    An unplaced area shows nothing, and placing it again reloads the entry.
+    """
+    vehicle_url = f"{BASE_URL}/v3_dockless/vehicle_status.json"
+
+    def vehicle_calls() -> int:
+        return sum(str(call[1]) == vehicle_url for call in aioclient_mock.mock_calls)
+
+    hass.config_entries.async_add_subentry(
+        init_dockless,
+        ConfigSubentry(
+            data=MappingProxyType({CONF_ZONE: "zone.gone"}),
+            subentry_type=SUBENTRY_TYPE_AREA,
+            title="Work",
+            unique_id="zone.gone",
+        ),
+    )
+    await hass.async_block_till_done()
+    assert init_dockless.state is ConfigEntryState.LOADED
+    assert init_dockless.runtime_data.data.vehicles is None
+    await init_dockless.runtime_data.async_refresh()
+    assert vehicle_calls() == 0
+    assert init_dockless.runtime_data.data.vehicles is None
 
 
 async def test_vehicle_failure_keeps_stations(

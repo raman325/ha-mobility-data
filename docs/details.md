@@ -490,9 +490,10 @@ come back.
   `last_updated`) or its HTTP freshness lifetime lapses, whichever is
   shorter, so a file that updates less often than every minute is fetched
   less often.
-- Vehicles are fetched only while the system has an area. If the vehicles
-  can't be fetched, only the areas' sensors and trackers become
-  unavailable, and no vehicles are shown on the map.
+- Vehicles are fetched only while the system has an area that is placed;
+  an [unplaced](#an-area-or-on-demand-service-is-unplaced) one shows none.
+  If the vehicles can't be fetched, only the areas' sensors and trackers
+  become unavailable, and no vehicles are shown on the map.
 
 ### Transit departures
 

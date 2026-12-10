@@ -17,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from custom_components.mobility_data.circles import CircleKind, circle_kind
 from custom_components.mobility_data.client import failure_text
 
 from .const import SUBENTRY_TYPE_AREA, UPDATE_INTERVAL
@@ -51,7 +52,7 @@ class GbfsData:
 
 
 class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
-    """Fetch the stations, vehicle types and, for areas, vehicles of a GBFS system."""
+    """Fetch a GBFS system's stations, vehicle types and, for placed areas, vehicles."""
 
     config_entry: GbfsConfigEntry
 
@@ -78,7 +79,7 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
 
     @override
     async def _async_update_data(self) -> GbfsData:
-        """Fetch stations and vehicle types and, for areas, vehicles."""
+        """Fetch stations and vehicle types and, for placed areas, vehicles."""
         try:
             stations = await self.feed.get_stations()
             vehicle_types = await self.feed.get_vehicle_types()
@@ -98,11 +99,15 @@ class GbfsCoordinator(DataUpdateCoordinator[GbfsData]):
     async def _async_fetch_vehicles(self) -> tuple[GbfsVehicle, ...] | None:
         """Fetch the vehicles when an area needs them; None if not or on failure.
 
+        Only a placed area needs them: an unplaced one shows nothing, and
+        placing it again reloads the entry.
+
         A failure leaves the stations updating, so it only gets logged, once
         when the vehicles go away and once when they return.
         """
         if not any(
             subentry.subentry_type == SUBENTRY_TYPE_AREA
+            and circle_kind(subentry) is not CircleKind.UNPLACED
             for subentry in self.config_entry.subentries.values()
         ):
             return None
