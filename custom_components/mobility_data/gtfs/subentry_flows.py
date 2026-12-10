@@ -277,11 +277,11 @@ class GtfsStationFlow(GtfsFlow):
     and continues in :meth:`async_stations_listed`, with their options in
     ``_options``; the handler reads the one picked with
     :meth:`_picked_station`, or from ``stations_by_id`` itself.
-    The flow aborts when there is no station to list: the feed has none
-    with a position, or only the one not to list. A handler calls
-    ``_require_stations`` with how many it needs before asking where to
+    Every listing aborts without the stations it needs: fewer stations with
+    a position than :meth:`_stations_needed`, or none besides the one not
+    to list. A handler calls ``_require_stations`` before asking where to
     list them from, so it aborts before anything is picked; a refresh can
-    still take them while it is open.
+    still take them while it is open, and the next listing aborts then.
     """
 
     def __init__(self) -> None:
@@ -294,40 +294,46 @@ class GtfsStationFlow(GtfsFlow):
         """Return the id of the station not to list. None by default."""
         return None
 
+    def _stations_needed(self) -> int:
+        """Return how many stations with a position a listing needs. 1 by default."""
+        return 1
+
     async def async_stations_listed(self) -> SubentryFlowResult:
         """Continue with the stations listed."""
         raise NotImplementedError
 
-    def _require_stations(self, needed: int = 1) -> None:
-        """Abort with fewer stations with a position than needed, anywhere.
+    def _require_stations(self) -> None:
+        """Abort without the stations a listing needs, before asking where from.
 
-        Without any, or without enough for a trip's two ends.
+        The listing itself, from home: however far the stations are, the
+        same ones are found from anywhere.
         """
-        found = self._feed().stations_nearest(
-            self.hass.config.latitude, self.hass.config.longitude, limit=needed
+        self._nearest(
+            self._feed(), self.hass.config.latitude, self.hass.config.longitude
         )
-        if len(found) < needed:
-            raise AbortFlow("no_stations" if not found else "one_station")
 
     def _nearest(
         self, handle: TransitFeedHandle, latitude: float, longitude: float
     ) -> list[NearbyStation]:
-        """Return the stations to list nearest a point, or abort without any.
+        """Return the stations to list nearest a point, or abort without them.
 
         At most NEAREST_STATIONS, nearest first, however far. The station
         not to list is left out, and the next one listed in its place.
 
-        The feed can lose them while the flow is open, when it refreshes:
-        all of them, or all but the one not to list. Which it is comes from
-        the same query: if only the one not to list is left, it still has a
-        position, so the abort says it is the only one.
+        The feed can lose stations while the flow is open, when it
+        refreshes. One query decides: fewer stations with a position than
+        the listing needs aborts, as none or only one; with enough, but
+        none besides the one not to list, that one is the only one left.
         """
         excluded = self._excluded_station()
+        # At least 2: enough to tell one station with a position from two.
         limit = NEAREST_STATIONS if excluded is None else NEAREST_STATIONS + 1
         found = handle.stations_nearest(latitude, longitude, limit=limit)
+        if len(found) < self._stations_needed():
+            raise AbortFlow("one_station" if found else "no_stations")
         if near := [item for item in found if item.station.id != excluded]:
             return near[:NEAREST_STATIONS]
-        raise AbortFlow("same_station" if found else "no_stations")
+        raise AbortFlow("same_station")
 
     def _picked_station(self, station_id: str) -> StationGroup | None:
         """Return the station picked as the feed has it now, or None when gone.
@@ -593,7 +599,7 @@ class TripSubentryFlowHandler(GtfsStationFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask where to list the stations nearest the origin from."""
-        self._require_stations(2)
+        self._require_stations()
         return self.async_show_menu(
             step_id="user", menu_options=["origin_zone", "origin_location"]
         )
@@ -617,9 +623,7 @@ class TripSubentryFlowHandler(GtfsStationFlow):
 
         Aborts when a refresh left no station besides the origin.
         """
-        self._nearest(
-            self._feed(), self.hass.config.latitude, self.hass.config.longitude
-        )
+        self._require_stations()
         return self.async_show_menu(
             step_id="destination",
             menu_options=["destination_zone", "destination_location"],
@@ -640,6 +644,14 @@ class TripSubentryFlowHandler(GtfsStationFlow):
     def _excluded_station(self) -> str | None:
         """Leave out the origin when listing destinations: a trip goes elsewhere."""
         return self._origin_id
+
+    def _stations_needed(self) -> int:
+        """Need two stations to list origins: one for each end of the trip.
+
+        Listing destinations, the origin is picked: with no other station
+        left, the listing aborts as having only the origin.
+        """
+        return 2 if self._origin_id is None else 1
 
     async def async_stations_listed(self) -> SubentryFlowResult:
         """Go on to pick the station of the end being picked."""
@@ -687,11 +699,8 @@ class TripSubentryFlowHandler(GtfsStationFlow):
             assert self._origin_id is not None
             if (origin := stations.get(self._origin_id)) is None:
                 # Origins again: none is left out, not even this one, should
-                # a later refresh bring it back. With fewer than two stations
-                # with a position left, a trip has nowhere to go: abort now,
-                # before another origin is picked.
+                # a later refresh bring it back, and two stations are needed.
                 self._origin_id = None
-                self._require_stations(2)
                 self._point = self._origin_point
                 self._list_again(handle)
                 return self._async_show_origins({"base": "origin_gone"})

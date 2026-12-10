@@ -152,6 +152,56 @@ async def test_one_station_aborts_before_a_pick(
     assert result["reason"] == "one_station"
 
 
+async def test_one_station_left_at_the_origin_spot(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed refreshed to one station after the menu aborts at the spot.
+
+    Origins aren't listed: the only one could only fail as the trip's
+    origin, with nowhere to go.
+    """
+    result = await hass.config_entries.subentries.async_init(
+        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "origin_location"}
+    )
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], MAIN_ST_SPOT
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "one_station"
+
+
+async def test_one_station_left_when_the_origin_picked_is_gone(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a picked origin gone with one station left aborts, listing no origins.
+
+    The origins listed again would offer only the one left, which could
+    only fail as the trip's origin.
+    """
+    result = await hass.config_entries.subentries.async_init(
+        (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "origin_location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], MAIN_ST_SPOT
+    )
+    assert result["step_id"] == "origin_station"
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S2"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "one_station"
+
+
 async def test_no_destination_besides_the_origin(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
