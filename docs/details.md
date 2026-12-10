@@ -146,7 +146,9 @@ fails, the dialog says why and nothing is added.
 
 - An area can follow a zone as it follows a tracker: it is centered on the
   zone and moves when the zone is moved. Its size is the radius picked, not
-  the zone's; resizing the zone changes nothing.
+  the zone's; resizing the zone changes nothing. A zone without a position
+  can't be picked. Unlike on-demand service and nearby boards, an area
+  takes a zone with nothing inside: vehicles move.
 - A tracker that reports only the zone it's in, such as a router-based
   tracker or a person it is the source of, is placed at that zone's center
   and follows the zone when it moves.
@@ -335,10 +337,10 @@ night, over a weekend or past a holiday.
 #### Picking the circle and routes
 
 - Service that only drops off in the circle isn't shown.
-- A person or device tracker is accepted even when no service is near it
-  now, or it has no position, since it may move where service is. A zone
-  isn't: it stays put, so like a spot on the map it must have service
-  picking up within the radius, and a position, when it's picked.
+- A person or device tracker is accepted without a position, or with no
+  service picking up near it now, since it may move where service is. A
+  zone stays put, as a spot on the map does: it needs a position and
+  service picking up within the radius when it's picked.
 - **Change routes** offers the routes picking up there now and the ones
   already picked, so a tracker or zone away from service, gone or without
   a position keeps its choice. With no routes picked, it can't be used
@@ -368,9 +370,12 @@ A binary sensor: on while service is picking up.
 #### Following the tracker or zone
 
 Next window and Available now follow the tracker or zone as an area does
-(see [Changing an area](#changing-an-area) and
-[Following a tracker](#following-a-tracker)), and are unavailable while it
-can't be placed.
+(see [Following a tracker](#following-a-tracker)), and are unavailable
+while it can't be placed.
+
+- On-demand service can't be pointed at another person, device tracker or
+  zone: **Change routes** only changes its routes. If the one it follows is
+  gone for good, remove the service and add it again.
 
 ### Nearby departures
 
@@ -381,7 +386,9 @@ can't be placed.
   station ID).
 - It shows every platform of each, also those outside the circle, as a stop
   does.
-- A tracker without a position now is accepted: it may get one later.
+- A person or device tracker without a position now is accepted: it may
+  get one later. A zone needs a position and a station within the radius,
+  when the board is added or changed: neither it nor the stations move.
 - A board's title includes its radius, such as "Alex nearby (500 m)"; two
   boards can follow one tracker with different radii or station counts.
 

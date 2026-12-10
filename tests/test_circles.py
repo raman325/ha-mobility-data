@@ -50,6 +50,7 @@ from custom_components.mobility_data.circles import (
     CircleSubentryFlow,
     async_track_circles,
     circle_kind,
+    circle_moves,
     followed_entity_id,
     location_data,
     location_unique_id,
@@ -406,6 +407,30 @@ async def test_legacy_scanner_at_home_without_home_zone(hass: HomeAssistant) -> 
 def test_circle_kind(data: dict[str, Any], kind: CircleKind) -> None:
     """Test how a subentry places its circle is told by the keys its data has."""
     assert circle_kind(_subentry(data)) is kind
+
+
+@pytest.mark.parametrize(
+    ("data", "moves"),
+    [
+        pytest.param(
+            {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500}, True, id="person"
+        ),
+        pytest.param(
+            {CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500},
+            True,
+            id="device_tracker",
+        ),
+        pytest.param({CONF_ENTITY_ID: "zone.home", CONF_RADIUS: 500}, False, id="zone"),
+        pytest.param(
+            {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 500},
+            False,
+            id="location",
+        ),
+    ],
+)
+def test_circle_moves(data: dict[str, Any], moves: bool) -> None:
+    """Test only a circle following a person or device tracker moves."""
+    assert circle_moves(data) is moves
 
 
 @pytest.mark.parametrize(

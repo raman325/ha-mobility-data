@@ -236,7 +236,7 @@ async def test_zone_without_a_position_asks_again(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "tracker"
-    assert result["errors"] == {"base": "zone_unplaceable"}
+    assert result["errors"] == {CONF_ENTITY_ID: "zone_unplaceable"}
     assert not init_url_entry.subentries
 
 

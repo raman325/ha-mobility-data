@@ -136,7 +136,8 @@
       "error": {
         "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "excluded_tracker": "An area can't follow a closest-vehicle tracker: it could end up placed by its own vehicles and stay unavailable.",
-        "invalid_radius": "The radius must be greater than 0."
+        "invalid_radius": "The radius must be greater than 0.",
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change area",
@@ -210,7 +211,9 @@
       "error": {
         "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
-        "invalid_station_cap": "The number of stations must be a whole number."
+        "invalid_station_cap": "The number of stations must be a whole number.",
+        "no_stops_in_zone": "There are no stations within this radius of the zone. Try a larger radius or another zone.",
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change tracker, radius or stations",
@@ -224,7 +227,7 @@
             "max_stations": "Stations"
           },
           "data_description": {
-            "entity_id": "The board shows departures near it, wherever it goes; for a zone, near its center. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
+            "entity_id": "A zone must have a station within the radius; a person or device tracker is taken anywhere. The board shows departures near it, wherever it goes; for a zone, near its center. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
             "radius": "Stations with a stop within this distance of it are shown. A zone's own size plays no part.",
             "max_stations": "Show departures from at most this many of the nearest stations."
           }
@@ -237,7 +240,7 @@
             "max_stations": "Stations"
           },
           "data_description": {
-            "entity_id": "The board shows departures near it, wherever it goes; for a zone, near its center. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
+            "entity_id": "A zone must have a station within the radius; a person or device tracker is taken anywhere. The board shows departures near it, wherever it goes; for a zone, near its center. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the board's entities are unavailable.",
             "radius": "Stations with a stop within this distance of it are shown. A zone's own size plays no part.",
             "max_stations": "Show departures from at most this many of the nearest stations."
           }
@@ -256,7 +259,7 @@
         "entity_not_found": "That person, device tracker or zone doesn't exist.",
         "invalid_radius": "The radius must be greater than 0.",
         "no_on_demand_in_zone": "There's no on-demand service picking up here. This feed may have none at all.",
-        "zone_unplaceable": "That zone has no position right now, so there's no service to find around it. Pick another one."
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change routes",
@@ -288,7 +291,7 @@
             "radius": "Radius"
           },
           "data_description": {
-            "entity_id": "The service shown moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
+            "entity_id": "A zone must have on-demand service picking up within the radius now; a person or device tracker is taken anywhere. The service shown moves with it; for a zone, it's centered on the zone. A tracker that reports only the zone it's in, such as a router-based one, is placed at that zone's center. While it reports neither, the service's entities are unavailable.",
             "radius": "On-demand service picking up within this distance of it is shown. A zone's own size plays no part."
           }
         },

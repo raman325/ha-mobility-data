@@ -1294,6 +1294,43 @@ async def test_change_zone_area(hass: HomeAssistant) -> None:
     assert subentry.unique_id == "zone.depot,900"
 
 
+async def test_add_area_following_a_zone_without_a_position(
+    hass: HomeAssistant, init_dockless: MockConfigEntry
+) -> None:
+    """Test a zone without a position is refused: it won't get one by moving."""
+    hass.states.async_set("zone.nowhere", "0", {ZoneEntityStateAttribute.RADIUS: 100})
+    result = await _start_area_flow(hass, init_dockless)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "tracker"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.nowhere", CONF_RADIUS: 500}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "tracker"
+    assert result["errors"] == {CONF_ENTITY_ID: "zone_unplaceable"}
+
+
+@pytest.mark.usefixtures("mock_dockless_feed")
+async def test_add_area_following_a_zone_without_vehicles(
+    hass: HomeAssistant,
+) -> None:
+    """Test an area takes a zone with no vehicles inside: vehicles move."""
+    hass.states.async_set(
+        "zone.far", "0", {**WORK_ZONE, EntityStateAttribute.LATITUDE: 10.0}
+    )
+    entry = await _setup_dockless_with(hass, [])
+    result = await _start_area_flow(hass, entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "tracker"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ENTITY_ID: "zone.far", CONF_RADIUS: 500}
+    )
+    result = await _answer_map(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_change_zone_area_to_missing_zone(hass: HomeAssistant) -> None:
     """Test an area following a zone can't follow a zone that doesn't exist."""

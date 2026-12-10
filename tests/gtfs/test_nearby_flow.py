@@ -6,6 +6,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
     CONF_ENTITY_ID,
@@ -96,6 +97,70 @@ async def test_add_nearby_following_a_zone(
         CONF_RADIUS: 800,
         CONF_MAX_STATIONS: 3,
     }
+
+
+async def test_add_nearby_zone_without_a_station(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone without a station within the radius asks again.
+
+    Neither the zone nor the stations move, so the board would show
+    nothing. A person there is taken: they move.
+    """
+    set_zone(hass, "zone.home", (40.7, -74.0), 10)
+    hass.states.async_set(
+        "person.alex",
+        STATE_NOT_HOME,
+        {EntityStateAttribute.LATITUDE: 40.7, EntityStateAttribute.LONGITUDE: -74.0},
+    )
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.home", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "tracker"
+    assert result["errors"] == {"base": "no_stops_in_zone"}
+    assert not init_url_entry.subentries
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_add_nearby_zone_without_a_position(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a zone without a position is refused: it won't get one by moving."""
+    hass.states.async_set("zone.nowhere", "0", {ZoneEntityStateAttribute.RADIUS: 100})
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.nowhere", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_ENTITY_ID: "zone_unplaceable"}
+    assert not init_url_entry.subentries
+
+
+async def test_reconfigure_nearby_to_a_zone_without_a_station(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a board can't move to a zone without a station within the radius."""
+    hass.states.async_set("person.alex", STATE_NOT_HOME, ALEX_POSITION)
+    set_zone(hass, "zone.home", (40.7, -74.0), 10)
+    await _add_alex(hass, init_url_entry)
+    result = await init_url_entry.start_subentry_reconfigure_flow(hass, "alex")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.home", CONF_RADIUS: 500, CONF_MAX_STATIONS: 5},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "change_tracker"
+    assert result["errors"] == {"base": "no_stops_in_zone"}
+    assert init_url_entry.subentries["alex"].data[CONF_ENTITY_ID] == "person.alex"
 
 
 async def test_add_nearby_following_a_closest_vehicle_tracker(

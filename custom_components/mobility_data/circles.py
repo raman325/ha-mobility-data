@@ -164,11 +164,17 @@ def circle_kind(subentry: ConfigSubentry) -> CircleKind:
     return data_circle_kind(subentry.data)
 
 
-def follows_a_zone(data: Mapping[str, Any]) -> bool:
-    """Return whether circle data follows a zone: a fixed place, unlike a tracker."""
+def circle_moves(data: Mapping[str, Any]) -> bool:
+    """Return whether circle data follows something that moves.
+
+    A person or device tracker moves; a zone and a spot on the map stay put
+    (a zone moves only when it's edited). A handler that needs something in
+    its circle can take a circle that moves without it, since it may move
+    where there is, but not one that stays put.
+    """
     return (
         data_circle_kind(data) is CircleKind.TRACKER
-        and split_entity_id(data[CONF_ENTITY_ID])[0] == ZONE_DOMAIN
+        and split_entity_id(data[CONF_ENTITY_ID])[0] != ZONE_DOMAIN
     )
 
 
@@ -495,17 +501,20 @@ class CircleSubentryFlow(ConfigSubentryFlow):
             errors.update(self._tracker_errors(user_input))
             entity_id: str = user_input[CONF_ENTITY_ID]
             # The selector checks the id's form, not that the entity exists. A
-            # tracker without a position now is accepted: it may get one later.
+            # tracker without a position now is accepted: it may get one
+            # later. A zone without one isn't: it won't get one by moving.
             if entity_id in excluded:
                 errors[CONF_ENTITY_ID] = "excluded_tracker"
             elif (state := self.hass.states.get(entity_id)) is None:
                 errors[CONF_ENTITY_ID] = "entity_not_found"
+            elif state.domain == ZONE_DOMAIN and _position(state) is None:
+                errors[CONF_ENTITY_ID] = "zone_unplaceable"
             elif not errors:
                 # The tracker, its radius and the handler's own fields.
                 data = {**user_input, CONF_ENTITY_ID: entity_id, CONF_RADIUS: radius}
                 # Its fields were checked above, each refused with its own
-                # error. A handler may still refuse the circle, such as one
-                # following a zone, which doesn't move.
+                # error. A handler may still refuse a circle that doesn't
+                # move (see circle_moves) with nothing it needs inside.
                 try:
                     return await self.async_circle_placed(
                         self.tracker_title.format(

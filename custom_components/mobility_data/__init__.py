@@ -49,20 +49,25 @@ def _async_migrate_zone_circles(hass: HomeAssistant, entry: ConfigEntry) -> None
     picked. The title and the subentry's other data stay. The unique ID
     becomes the one a tracker circle of that data gets, unless another
     subentry already has it: Home Assistant refuses a second, and an old
-    unique ID only weakens duplicate detection.
+    unique ID only weakens duplicate detection. Only areas and on-demand
+    service ever followed a zone; a subentry of another type is left as it
+    is.
     """
     for subentry in list(entry.subentries.values()):
         if CONF_ZONE not in subentry.data:
             continue
+        if subentry.subentry_type == SUBENTRY_TYPE_AREA:
+            default_radius: float = DEFAULT_AREA_RADIUS
+        elif subentry.subentry_type == SUBENTRY_TYPE_ON_DEMAND:
+            default_radius = DEFAULT_RADIUS
+        else:
+            continue
         zone_id: str = subentry.data[CONF_ZONE]
         radius = zone_radius(hass, zone_id)
-        if radius is None:
-            radius = (
-                DEFAULT_AREA_RADIUS
-                if subentry.subentry_type == SUBENTRY_TYPE_AREA
-                else DEFAULT_RADIUS
-            )
-        circle = {CONF_ENTITY_ID: zone_id, CONF_RADIUS: radius}
+        circle = {
+            CONF_ENTITY_ID: zone_id,
+            CONF_RADIUS: default_radius if radius is None else radius,
+        }
         data = {
             **{key: value for key, value in subentry.data.items() if key != CONF_ZONE},
             **circle,

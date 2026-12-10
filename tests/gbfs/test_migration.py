@@ -205,6 +205,25 @@ async def test_migrated_unique_id_taken_keeps_the_old_one(
     assert entry.subentries["area_home"].unique_id == "zone.work,200"
 
 
+async def test_zone_data_of_another_type_is_left_alone(hass: HomeAssistant) -> None:
+    """Test only areas and on-demand service are migrated: they alone had zones."""
+    hass.states.async_set("zone.work", "0", WORK)
+    future = ConfigSubentryDataWithId(
+        data={CONF_ZONE: "zone.work"},
+        subentry_id="future_1",
+        subentry_type="future",
+        title="Future",
+        unique_id="zone.work",
+    )
+    entry = _entry(future)
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
+    subentry = entry.subentries["future_1"]
+    assert dict(subentry.data) == {CONF_ZONE: "zone.work"}
+    assert subentry.unique_id == "zone.work"
+
+
 async def test_entry_without_zone_areas_is_only_bumped(hass: HomeAssistant) -> None:
     """Test an entry without zone areas keeps its subentries as they are."""
     data = {**HOME_AREA, CONF_SHOW_ON_MAP: False}

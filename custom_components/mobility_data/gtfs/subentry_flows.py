@@ -34,12 +34,10 @@ from homeassistant.helpers.selector import (
 
 from custom_components.mobility_data.circles import (
     TRACKER_SCHEMA,
-    CircleKind,
     CircleRejected,
     CircleSubentryFlow,
+    circle_moves,
     data_circle,
-    data_circle_kind,
-    follows_a_zone,
     on_demand_unique_id,
 )
 
@@ -553,19 +551,15 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
 
         A person or device tracker is taken without them, away from service
         or without a position: it moves, and service may be where it goes.
-        A zone is a fixed place, as a map circle is: one without service
-        picking up in its circle now, or without a position, is asked for
-        again.
+        A zone or map circle stays put (see :func:`circle_moves`): one
+        without service picking up in it now is asked for again.
         """
-        zone = follows_a_zone(data)
-        if zone and data_circle(self.hass, data) is None:
-            raise CircleRejected("zone_unplaceable")
         self._title = title
         self._circle = data
         self._routes = await self._async_route_options()
         if self._routes:
             return await self.async_step_routes()
-        if data_circle_kind(data) is CircleKind.TRACKER and not zone:
+        if circle_moves(data):
             return self._async_finish([])
         raise CircleRejected("no_on_demand_in_zone")
 
@@ -667,8 +661,14 @@ class NearbySubentryFlowHandler(GtfsCircleFlow):
 
         Its cap is a whole number (see :meth:`_tracker_errors`). Its unique
         ID is the tracker's or zone's and the rounded radius's, plus the
-        cap; moving onto another board's aborts as already_configured.
+        cap; moving onto another board's aborts as already_configured. A
+        zone stays put (see :func:`circle_moves`), and stations don't move:
+        one without a station within the radius is asked for again, as the
+        board would show nothing. A person or device tracker is taken
+        anywhere: it moves.
         """
+        if not circle_moves(data):
+            stations_in(self.hass, self._feed(), data)
         cap = int(data[CONF_MAX_STATIONS])
         data = {**data, CONF_MAX_STATIONS: cap}
         unique_id = f"{unique_id},{cap}"
