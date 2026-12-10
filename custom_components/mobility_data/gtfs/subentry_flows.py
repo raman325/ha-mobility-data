@@ -91,6 +91,8 @@ ZONE_SCHEMA = probatio.Schema(
 POINT_SCHEMA = probatio.Schema(
     {probatio.Required(CONF_LOCATION): LocationSelector(LocationSelectorConfig())}
 )
+# How many stations their descriptions say are listed.
+COUNT_PLACEHOLDER = {"count": str(NEAREST_STATIONS)}
 
 
 def unique_id_of(*parts: Iterable[str]) -> str:
@@ -329,11 +331,14 @@ class GtfsStationFlow(GtfsFlow):
     ) -> list[NearbyStation]:
         """Return the stations to list nearest a point, or abort without any.
 
-        The feed can lose them while the flow is open, when it refreshes.
+        The feed can lose them while the flow is open, when it refreshes:
+        all of them, or all but the one not to list, while it is still there.
         """
         excluded = self._excluded_station()
         if not (near := nearest_stations(handle, latitude, longitude, excluded)):
-            raise AbortFlow("no_stations" if excluded is None else "same_station")
+            if excluded is not None and excluded in handle.stations_by_id:
+                raise AbortFlow("same_station")
+            raise AbortFlow("no_stations")
         return near
 
     def _picked_station(self, station_id: str) -> StationGroup | None:
@@ -374,6 +379,7 @@ class GtfsStationFlow(GtfsFlow):
                 ZONE_SCHEMA, user_input or {CONF_ZONE: ENTITY_ID_HOME}
             ),
             errors=errors,
+            description_placeholders=COUNT_PLACEHOLDER,
         )
 
     async def _async_step_near_location(
@@ -395,6 +401,7 @@ class GtfsStationFlow(GtfsFlow):
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(POINT_SCHEMA, home),
+            description_placeholders=COUNT_PLACEHOLDER,
         )
 
     def _list_stations(
@@ -580,10 +587,12 @@ class StopSubentryFlowHandler(GtfsStationFlow):
 class TripSubentryFlowHandler(GtfsStationFlow):
     """Handle adding a trip: departures from one station toward another.
 
-    Between steps only the origin's id and the point its stations were
-    listed from are kept: both ends are read from one ``stations_by_id``
-    when the destination is picked, so a refresh in between can't store a
-    station that is gone, or ends sharing a platform.
+    No station's stops are kept between steps: only the origin's id, the
+    point its stations were listed from, and what any picker keeps (the
+    options listed and the point they were listed from). Both ends are
+    read from one ``stations_by_id`` when the destination is picked, so a
+    refresh in between can't store a station that is gone, or ends sharing
+    a platform.
     """
 
     def __init__(self) -> None:
@@ -688,6 +697,8 @@ class TripSubentryFlowHandler(GtfsStationFlow):
             stations = handle.stations_by_id
             assert self._origin_id is not None
             if (origin := stations.get(self._origin_id)) is None:
+                # Origins again: none is left out, not even this one, should
+                # a later refresh bring it back.
                 self._origin_id = None
                 self._point = self._origin_point
                 self._list_again(handle)

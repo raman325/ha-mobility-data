@@ -33,6 +33,7 @@ from . import (
 )
 
 MAIN_ST_SPOT = {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}}
+DEPOT_SPOT = {CONF_LOCATION: {CONF_LATITUDE: DEPOT[0], CONF_LONGITUDE: DEPOT[1]}}
 
 
 def _options(result: dict) -> list[tuple[str, str]]:
@@ -276,13 +277,17 @@ async def test_not_ready_until_the_schedule_opens(
 
 
 async def _pick_origin_central(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
-    """Pick Central Station as the origin, then list destinations near Main St."""
+    """Pick Central Station near Main St, then list destinations near the Depot.
+
+    Two spots, so a list made again can be told apart by where it is
+    measured from.
+    """
     result = await _pick_origin(hass, entry, "CENTRAL")
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "destination_location"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], MAIN_ST_SPOT
+        result["flow_id"], DEPOT_SPOT
     )
     assert result["step_id"] == "destination_station"
     return result
@@ -293,8 +298,9 @@ async def test_ends_read_again_when_the_destination_is_picked(
 ) -> None:
     """Test both ends are stored as the feed has them when the trip is added.
 
-    A destination gone lists the destinations again, with an error. The
-    origin, refreshed to one platform, is stored with it.
+    A destination gone lists the destinations again, with an error, as
+    measured from the Depot. The origin, refreshed to one platform, is
+    stored with it.
     """
     result = await _pick_origin_central(hass, init_url_entry)
     with refreshed(init_url_entry, removed=("S2",), regrouped={"CENTRAL": ("C2",)}):
@@ -304,9 +310,9 @@ async def test_ends_read_again_when_the_destination_is_picked(
         assert result["step_id"] == "destination_station"
         assert result["errors"] == {"base": "station_gone"}
         assert _options(result) == [
-            ("S1", "Main St (0.0 km)"),
-            ("H1", "Hospital East (2.8 km NW)"),
-            ("H2", "Hospital West (3.5 km W)"),
+            ("H1", "Hospital East (1.4 km SW)"),
+            ("H2", "Hospital West (2.0 km SW)"),
+            ("S1", "Main St (2.8 km SE)"),
         ]
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_STATION_ID: "H1"}
@@ -323,8 +329,8 @@ async def test_origin_gone_when_the_destination_is_picked(
 ) -> None:
     """Test an origin gone by the destination pick lists the origins again.
 
-    From where they were listed, with an error: another origin nearby can
-    still be picked.
+    As measured from Main St, where they were listed, not from the Depot,
+    with an error: another origin nearby can still be picked.
     """
     result = await _pick_origin_central(hass, init_url_entry)
     with refreshed(init_url_entry, removed=("CENTRAL",)):
@@ -354,6 +360,53 @@ async def test_origin_gone_when_the_destination_is_picked(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     [subentry] = init_url_entry.subentries.values()
     assert subentry.title == "Main St → Depot"
+
+
+async def test_origins_listed_again_leave_none_out(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test origins listed again leave out no station, not even the gone origin.
+
+    Central Station, gone at the destination pick, is back by the next
+    pick; when that pick is gone too, the origins listed again offer it.
+    """
+    result = await _pick_origin_central(hass, init_url_entry)
+    with refreshed(init_url_entry, removed=("CENTRAL",)):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+    assert result["errors"] == {"base": "origin_gone"}
+    with refreshed(init_url_entry, removed=("S1",)):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+    assert result["step_id"] == "origin_station"
+    assert result["errors"] == {"base": "station_gone"}
+    assert _options(result) == [
+        ("CENTRAL", "Central Station (0.7 km NW)"),
+        ("H1", "Hospital East (2.8 km NW)"),
+        ("S2", "Depot (2.8 km NW)"),
+        ("H2", "Hospital West (3.5 km W)"),
+    ]
+
+
+async def test_every_station_gone_at_the_destination(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed refreshed to no station at all aborts as having none.
+
+    Not as having only the origin: the origin is gone too.
+    """
+    result = await _pick_origin(hass, init_url_entry, "S1")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "destination_location"}
+    )
+    with refreshed(init_url_entry, removed=("S1", "CENTRAL", "S2", "H1", "H2")):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], DEPOT_SPOT
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"
 
 
 async def test_regrouped_ends_share_no_platform(

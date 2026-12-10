@@ -361,7 +361,7 @@
             "location": "Location"
           },
           "data_description": {
-            "location": "Up to 25 stations nearest this spot are listed next, nearest first."
+            "location": "Up to {count} stations nearest this spot are listed next, nearest first."
           }
         },
         "routes": {
@@ -394,7 +394,7 @@
             "zone": "Zone"
           },
           "data_description": {
-            "zone": "Up to 25 stations nearest its center are listed next, nearest first."
+            "zone": "Up to {count} stations nearest its center are listed next, nearest first."
           }
         }
       }
@@ -430,7 +430,7 @@
             "location": "Location"
           },
           "data_description": {
-            "location": "Up to 25 stations nearest this spot are listed next, nearest first."
+            "location": "Up to {count} stations nearest this spot are listed next, nearest first."
           },
           "title": "Destination"
         },
@@ -448,7 +448,7 @@
             "zone": "Zone"
           },
           "data_description": {
-            "zone": "Up to 25 stations nearest its center are listed next, nearest first."
+            "zone": "Up to {count} stations nearest its center are listed next, nearest first."
           },
           "title": "Destination"
         },
@@ -457,7 +457,7 @@
             "location": "Location"
           },
           "data_description": {
-            "location": "Up to 25 stations nearest this spot are listed next, nearest first."
+            "location": "Up to {count} stations nearest this spot are listed next, nearest first."
           },
           "title": "Origin"
         },
@@ -475,7 +475,7 @@
             "zone": "Zone"
           },
           "data_description": {
-            "zone": "Up to 25 stations nearest its center are listed next, nearest first."
+            "zone": "Up to {count} stations nearest its center are listed next, nearest first."
           },
           "title": "Origin"
         },

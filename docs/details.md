@@ -329,6 +329,7 @@ night, over a weekend or past a holiday.
   stop's station is (see [Picking the station](#picking-the-station)). The
   origin isn't offered as the destination, and each end gets every
   platform of its station.
+- A feed with fewer than two stations with a position can't add a trip.
 - Only runs you can board at the origin and leave at the destination are
   shown. Between stations with several platforms, a boarding reaching
   several destination platforms is one departure, at its earliest arrival.

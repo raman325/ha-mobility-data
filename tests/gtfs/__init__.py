@@ -489,6 +489,7 @@ def refreshed(
         if station_id not in removed
     }
     for station_id, stop_ids in (regrouped or {}).items():
+        assert stop_ids, "the library never makes an empty station"
         stations[station_id] = dataclasses.replace(
             stations[station_id], stop_ids=stop_ids
         )
