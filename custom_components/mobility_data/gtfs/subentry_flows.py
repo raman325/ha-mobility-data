@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import json
 from typing import Any
 
-from aiomobilitydatabase import Circle
 from aiomobilitydatabase.feeds import (
     FeedClosedError,
     NearbyStation,
@@ -75,10 +74,8 @@ from .const import (
     DEFAULT_MAX_STATIONS,
     DEFAULT_NEARBY_RADIUS,
     DEFAULT_RADIUS,
-    FIRST_SEARCH_RADIUS,
     MAX_STATIONS,
     NEAREST_STATIONS,
-    WHOLE_EARTH_RADIUS,
 )
 from .coordinator import GtfsConfigEntry
 
@@ -144,17 +141,14 @@ def nearest_stations(
     longitude: float,
     excluded: str | None = None,
 ) -> list[NearbyStation]:
-    """Return the stations nearest a point, nearest first, at most 25.
+    """Return up to 25 stations nearest a point, nearest first, however far.
 
-    Within 50 km first; with fewer there, anywhere. The ``excluded``
-    station is left out, and the next one listed in its place. Empty only
-    when the feed has no station with a position, besides the excluded.
+    The ``excluded`` station is left out, and the next one listed in its
+    place. Empty only when the feed has no station with a position,
+    besides the excluded.
     """
     limit = NEAREST_STATIONS if excluded is None else NEAREST_STATIONS + 1
-    for radius in (FIRST_SEARCH_RADIUS, WHOLE_EARTH_RADIUS):
-        near = handle.stations_near(Circle(latitude, longitude, radius), limit=limit)
-        if len(near) == limit:
-            break
+    near = handle.stations_nearest(latitude, longitude, limit=limit)
     return [item for item in near if item.station.id != excluded][:NEAREST_STATIONS]
 
 
@@ -297,6 +291,10 @@ class GtfsStationFlow(GtfsFlow):
     with its own step ids. Each lists the stations nearest the point picked
     and continues in :meth:`async_stations_listed`, with their options in
     ``_options`` and the whole stations, every platform, in ``_stations``.
+    The flow aborts when there is no station to list: the feed has none
+    with a position, or only the one not to list. A handler calls
+    ``_require_stations`` before asking where to list them from, so it
+    aborts before anything is picked.
     """
 
     def __init__(self) -> None:
@@ -312,6 +310,20 @@ class GtfsStationFlow(GtfsFlow):
         """Continue with the stations listed."""
         raise NotImplementedError
 
+    def _require_stations(self) -> None:
+        """Abort without a station to list, wherever it is listed from."""
+        self._nearest(self.hass.config.latitude, self.hass.config.longitude)
+
+    def _nearest(self, latitude: float, longitude: float) -> list[NearbyStation]:
+        """Return the stations to list nearest a point, or abort without any.
+
+        The feed can lose them while the flow is open, when it refreshes.
+        """
+        excluded = self._excluded_station()
+        if not (near := nearest_stations(self._feed(), latitude, longitude, excluded)):
+            raise AbortFlow("no_stations" if excluded is None else "same_station")
+        return near
+
     async def _async_step_near_zone(
         self, step_id: str, user_input: dict[str, Any] | None
     ) -> SubentryFlowResult:
@@ -324,9 +336,8 @@ class GtfsStationFlow(GtfsFlow):
                 errors[CONF_ZONE] = "zone_not_found"
             elif (position := tracker_position(self.hass, zone_id)) is None:
                 errors[CONF_ZONE] = "zone_unplaceable"
-            elif (error := self._list_stations(*position)) is not None:
-                errors["base"] = error
             else:
+                self._list_stations(*position)
                 return await self.async_stations_listed()
         return self.async_show_form(
             step_id=step_id,
@@ -340,17 +351,10 @@ class GtfsStationFlow(GtfsFlow):
         self, step_id: str, user_input: dict[str, Any] | None
     ) -> SubentryFlowResult:
         """Pick a spot on the map, home to start with, to list the stations nearest it."""
-        errors: dict[str, str] = {}
         if user_input is not None:
             location = user_input[CONF_LOCATION]
-            if (
-                error := self._list_stations(
-                    location[CONF_LATITUDE], location[CONF_LONGITUDE]
-                )
-            ) is not None:
-                errors["base"] = error
-            else:
-                return await self.async_stations_listed()
+            self._list_stations(location[CONF_LATITUDE], location[CONF_LONGITUDE])
+            return await self.async_stations_listed()
         home = {
             CONF_LOCATION: {
                 CONF_LATITUDE: self.hass.config.latitude,
@@ -359,26 +363,16 @@ class GtfsStationFlow(GtfsFlow):
         }
         return self.async_show_form(
             step_id=step_id,
-            data_schema=self.add_suggested_values_to_schema(
-                POINT_SCHEMA, user_input or home
-            ),
-            errors=errors,
+            data_schema=self.add_suggested_values_to_schema(POINT_SCHEMA, home),
         )
 
-    def _list_stations(self, latitude: float, longitude: float) -> str | None:
-        """List the stations nearest a point, or return the error without any.
-
-        Without any, the feed has no station with a position, or only the
-        one not to list.
-        """
-        excluded = self._excluded_station()
+    def _list_stations(self, latitude: float, longitude: float) -> None:
+        """List the stations nearest a point, or abort without any."""
+        near = self._nearest(latitude, longitude)
         handle = self._feed()
-        if not (near := nearest_stations(handle, latitude, longitude, excluded)):
-            return "no_stations" if excluded is None else "same_station"
         whole = handle.stations_by_id
         self._stations = {item.station.id: whole[item.station.id] for item in near}
         self._options = station_options(self.hass, handle, latitude, longitude, near)
-        return None
 
 
 class StopSubentryFlowHandler(GtfsStationFlow):
@@ -400,7 +394,7 @@ class StopSubentryFlowHandler(GtfsStationFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask where to list the nearest stations from."""
-        self._feed()
+        self._require_stations()
         return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
 
     async def async_step_zone(
@@ -561,7 +555,7 @@ class TripSubentryFlowHandler(GtfsStationFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask where to list the stations nearest the origin from."""
-        self._feed()
+        self._require_stations()
         return self.async_show_menu(
             step_id="user", menu_options=["origin_zone", "origin_location"]
         )
@@ -582,6 +576,7 @@ class TripSubentryFlowHandler(GtfsStationFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask where to list the stations nearest the destination from."""
+        self._require_stations()
         return self.async_show_menu(
             step_id="destination",
             menu_options=["destination_zone", "destination_location"],

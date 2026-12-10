@@ -249,7 +249,7 @@ enabled at first; enable the others from the area's device.
 
 #### Picking the station
 
-- The station is picked from the 25 stations nearest a zone (Home by
+- The station is picked from up to 25 stations nearest a zone (Home by
   default) or a spot on the map, nearest first, with distance and
   direction. The map starts at your home.
 - A zone counts from its center, however large it is. A zone without a
@@ -257,8 +257,8 @@ enabled at first; enable the others from the area's device.
 - Distance is in your unit system, to the station's nearest platform; the
   direction is the compass point from the zone or spot to that platform,
   left out when the distance shows as 0.0.
-- Stations far away are listed too, when fewer are near; a feed with no
-  station with a position can't add one.
+- However far the nearest stations are, they are listed. A feed with no
+  station with a position can't add a board.
 - A station with several platforms is one choice, and its board shows every
   platform.
 - You can then narrow the board to some routes, and to some headsigns

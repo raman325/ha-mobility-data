@@ -115,8 +115,7 @@ async def test_destination_leaves_out_the_origin(
 ) -> None:
     """Test a trip can't end at the station it starts from.
 
-    The origin isn't listed as a destination. A feed with no other station
-    with a position asks again.
+    The origin isn't listed as a destination.
     """
     result = await _pick_origin(hass, init_url_entry, "S1")
     result = await hass.config_entries.subentries.async_configure(
@@ -134,27 +133,39 @@ async def test_destination_leaves_out_the_origin(
         ("H2", "Hospital West (3.5 km W)"),
     ]
 
-    stations_near = TransitFeedHandle.stations_near
-    result = await _pick_origin(hass, init_url_entry, "S1")
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "destination_zone"}
-    )
+
+async def test_no_destination_besides_the_origin(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed with no other station with a position aborts at the destination."""
+    stations_nearest = TransitFeedHandle.stations_nearest
     with patch.object(
         TransitFeedHandle,
-        "stations_near",
+        "stations_nearest",
         autospec=True,
-        side_effect=lambda handle, zone, limit: [
+        side_effect=lambda handle, latitude, longitude, limit: [
             item
-            for item in stations_near(handle, zone, limit=limit)
+            for item in stations_nearest(handle, latitude, longitude, limit=limit)
             if item.station.id == "S1"
         ],
     ):
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {CONF_ZONE: "zone.home"}
+        result = await hass.config_entries.subentries.async_init(
+            (init_url_entry.entry_id, SUBENTRY_TYPE_TRIP),
+            context={"source": SOURCE_USER},
         )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "destination_zone"
-    assert result["errors"] == {"base": "same_station"}
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "origin_location"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+        )
+        assert _options(result) == [("S1", "Main St (0.0 km)")]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "same_station"
 
 
 async def test_destination_lists_25_besides_the_origin(

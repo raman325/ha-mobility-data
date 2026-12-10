@@ -8,7 +8,11 @@ from unittest.mock import patch
 
 from aiomobilitydatabase.feeds import TransitFeedHandle
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    get_fixture_path,
+    get_schema_suggested_value,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.zone import ZoneEntityStateAttribute
@@ -26,14 +30,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gtfs.const import (
     CONF_HEADSIGNS,
     CONF_ROUTE_IDS,
     CONF_STATION_ID,
     CONF_STOP_IDS,
-    FIRST_SEARCH_RADIUS,
     SUBENTRY_TYPE_STOP,
-    WHOLE_EARTH_RADIUS,
 )
 from custom_components.mobility_data.gtfs.subentry_flows import headsign_choices
 from tests import serve_catalog
@@ -256,33 +259,44 @@ async def test_stations_sharing_a_name_are_told_apart(
 async def test_no_stations_with_a_position(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a feed without a station with a position asks again.
+    """Test a feed without a station with a position aborts before a pick.
 
-    Fewer than 25 within 50 km, the whole earth is searched too.
+    No zone or spot could list one.
     """
-    with patch.object(
-        TransitFeedHandle, "stations_near", return_value=[]
-    ) as stations_near:
-        for step, user_input in (
-            ("zone", {CONF_ZONE: "zone.home"}),
-            (
-                "location",
-                {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}},
-            ),
-        ):
-            result = await _start(hass, init_url_entry)
-            result = await hass.config_entries.subentries.async_configure(
-                result["flow_id"], {"next_step_id": step}
-            )
-            result = await hass.config_entries.subentries.async_configure(
-                result["flow_id"], user_input
-            )
-            assert result["step_id"] == step
-            assert result["errors"] == {"base": "no_stations"}
-    assert [call.args[0].radius_m for call in stations_near.call_args_list] == [
-        FIRST_SEARCH_RADIUS,
-        WHOLE_EARTH_RADIUS,
-    ] * 2
+    with patch.object(TransitFeedHandle, "stations_nearest", return_value=[]):
+        result = await _start(hass, init_url_entry)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"
+
+
+@pytest.mark.parametrize(
+    ("step", "user_input"),
+    [
+        ("zone", {CONF_ZONE: "zone.pin"}),
+        (
+            "location",
+            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+        ),
+    ],
+)
+async def test_stations_lost_while_the_flow_is_open(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    step: str,
+    user_input: dict[str, Any],
+) -> None:
+    """Test a feed refreshed to no station with a position aborts the pick."""
+    hass.states.async_set("zone.pin", "0", ZONE_AT_MAIN_ST)
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+    with patch.object(TransitFeedHandle, "stations_nearest", return_value=[]):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"
 
 
 @pytest.mark.parametrize(
@@ -333,34 +347,21 @@ async def test_zone_must_be_placeable(
 async def test_the_nearest_25_are_listed(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
-    """Test only the 25 stations nearest are listed, found within 50 km.
-
-    With 25 there, the whole earth isn't searched. Distances follow the
-    unit system.
-    """
+    """Test only the 25 stations nearest are listed, in the unit system."""
     hass.config.units = US_CUSTOMARY_SYSTEM
     serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": MANY_STOPS}))
     url_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(url_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    with patch.object(
-        TransitFeedHandle,
-        "stations_near",
-        autospec=True,
-        side_effect=TransitFeedHandle.stations_near,
-    ) as stations_near:
-        result = await _start(hass, url_entry)
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "location"}
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"],
-            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
-        )
-    assert [call.args[1].radius_m for call in stations_near.call_args_list] == [
-        FIRST_SEARCH_RADIUS
-    ]
+    result = await _start(hass, url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
     options = _options(result, CONF_STATION_ID)
     assert len(options) == 25
     assert options[:7] == [
@@ -372,8 +373,41 @@ async def test_the_nearest_25_are_listed(
         ("CENTRAL", "Central Station (0.4 mi NW)"),
         ("N05", "North 5 (0.5 mi N)"),
     ]
-    # Hospital West, 3.5 km away, is the 26th.
+    # North 22, 3,520 m away, is the 26th, then Hospital West, 3,536 m.
     assert options[-1] == ("N21", "North 21 (2.1 mi N)")
+
+
+async def test_near_and_far_stations_in_distance_order(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
+) -> None:
+    """Test stations near and far beyond 50 km are listed by distance alone."""
+    stops = get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text() + (
+        "F1,Far North,41.5,-87.0,,\n"
+        "F2,Farther North,42.0,-87.0,,\n"
+        "F3,Far South,39.5,-87.0,,\n"
+    )
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": stops}))
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await _start(hass, url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 41.3, CONF_LONGITUDE: -87.0}}
+    )
+    assert _options(result, CONF_STATION_ID) == [
+        ("F1", "Far North (22.2 km N)"),
+        ("S2", "Depot (31.2 km S)"),
+        ("H1", "Hospital East (32.3 km S)"),
+        ("H2", "Hospital West (32.4 km S)"),
+        ("CENTRAL", "Central Station (32.8 km S)"),
+        ("S1", "Main St (33.4 km S)"),
+        ("F2", "Farther North (77.8 km N)"),
+        ("F3", "Far South (200.2 km S)"),
+    ]
 
 
 async def test_stations_far_away_are_listed(
