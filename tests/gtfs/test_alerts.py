@@ -19,7 +19,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import CONF_ZONE
+from homeassistant.const import CONF_ENTITY_ID, CONF_RADIUS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -176,7 +176,13 @@ async def test_no_alert_sensors_without_alerts_source(
     await setup_feed(
         hass,
         url_feed(
-            BOARDS[0], on_demand("town", "town", {CONF_ZONE: "zone.town"}, "zone.town")
+            BOARDS[0],
+            on_demand(
+                "town",
+                "town",
+                {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500},
+                "zone.town,500",
+            ),
         ),
     )
     assert hass.states.get("sensor.main_st_next_departure").attributes["alerts"] == []

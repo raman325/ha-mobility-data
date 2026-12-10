@@ -22,7 +22,6 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_NAME,
     CONF_RADIUS,
-    CONF_ZONE,
     STATE_NOT_HOME,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -65,7 +64,7 @@ async def _start(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict
         (entry.entry_id, SUBENTRY_TYPE_ON_DEMAND), context={"source": SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["zone", "tracker", "location"]
+    assert result["menu_options"] == ["tracker", "location"]
     return await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -110,21 +109,27 @@ async def test_add_on_demand_on_the_map(
     }
 
 
-async def test_add_on_demand_in_a_zone(
+async def test_add_on_demand_following_a_zone(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test on-demand service in a zone, every route."""
-    set_zone(hass, "zone.town", MAIN_ST, 500)
-    result = await _start(hass, init_url_entry, "zone")
+    """Test on-demand service around a zone's center, with the radius picked."""
+    set_zone(hass, "zone.town", MAIN_ST, 10)
+    result = await _start(hass, init_url_entry, "tracker")
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.town"}
+        result["flow_id"], {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500}
     )
+    assert result["step_id"] == "routes"
+    assert _options(result) == TOWN_ROUTES
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     [subentry] = init_url_entry.subentries.values()
-    assert subentry.title == "town"
-    assert subentry.unique_id == '["zone.town",[]]'
-    assert subentry.data == {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []}
+    assert subentry.title == "town (500 m)"
+    assert subentry.unique_id == '["zone.town,500",[]]'
+    assert subentry.data == {
+        CONF_ENTITY_ID: "zone.town",
+        CONF_RADIUS: 500,
+        CONF_ROUTE_IDS: [],
+    }
 
 
 async def test_add_on_demand_following_a_tracker(
@@ -183,13 +188,20 @@ async def test_tracker_away_from_service_is_accepted(
 async def test_no_on_demand_in_zone(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a zone or map circle without on-demand service asks again."""
-    set_zone(hass, "zone.home", (40.7, -74.0), 100)
-    result = await _start(hass, init_url_entry, "zone")
+    """Test a map circle without on-demand service asks again."""
+    result = await _start(hass, init_url_entry, "location")
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.home"}
+        result["flow_id"],
+        {
+            CONF_NAME: "Home",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 40.7,
+                CONF_LONGITUDE: -74.0,
+                CONF_RADIUS: 100,
+            },
+        },
     )
-    assert result["step_id"] == "zone"
+    assert result["step_id"] == "location"
     assert result["errors"] == {"base": "no_on_demand_in_zone"}
 
 
@@ -199,8 +211,8 @@ async def test_no_pickup_in_zone(
     """Test service that only drops off in a circle is no service there.
 
     Here the deviated route doesn't pick up in town either: adding service
-    around Main St asks again, and a zone there with no route stored has
-    nothing to pick.
+    around Main St asks again, and service following a zone there with no
+    route stored has nothing to pick.
     """
     stop_times = (
         get_fixture_path("gtfs/flex/stop_times.txt", DOMAIN)
@@ -214,19 +226,27 @@ async def test_no_pickup_in_zone(
     set_zone(hass, "zone.town", MAIN_ST, 500)
     entry = url_feed(
         ConfigSubentryDataWithId(
-            data={CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []},
+            data={CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_ROUTE_IDS: []},
             subentry_id="town",
             subentry_type=SUBENTRY_TYPE_ON_DEMAND,
             title="town",
-            unique_id='["zone.town",[]]',
+            unique_id='["zone.town,500",[]]',
         )
     )
     await setup_feed(hass, entry)
-    result = await _start(hass, entry, "zone")
+    result = await _start(hass, entry, "location")
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.town"}
+        result["flow_id"],
+        {
+            CONF_NAME: "Town",
+            CONF_LOCATION: {
+                CONF_LATITUDE: MAIN_ST[0],
+                CONF_LONGITUDE: MAIN_ST[1],
+                CONF_RADIUS: 500,
+            },
+        },
     )
-    assert result["step_id"] == "zone"
+    assert result["step_id"] == "location"
     assert result["errors"] == {"base": "no_on_demand_in_zone"}
 
     result = await entry.start_subentry_reconfigure_flow(hass, "town")
@@ -237,12 +257,12 @@ async def test_no_pickup_in_zone(
 async def test_on_demand_already_configured(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test the same zone with the same routes can't be added twice."""
+    """Test the same zone and radius with the same routes can't be added twice."""
     set_zone(hass, "zone.town", MAIN_ST, 500)
     for expected in (FlowResultType.CREATE_ENTRY, FlowResultType.ABORT):
-        result = await _start(hass, init_url_entry, "zone")
+        result = await _start(hass, init_url_entry, "tracker")
         result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {CONF_ZONE: "zone.town"}
+            result["flow_id"], {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500}
         )
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {}
@@ -261,10 +281,10 @@ async def test_reconfigure_on_demand(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["DEV"]},
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_ROUTE_IDS: ["DEV"]},
         subentry_id="town",
         title="town",
-        unique_id='["zone.town",["DEV"]]',
+        unique_id='["zone.town,500",["DEV"]]',
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
     assert result["step_id"] == "routes"
@@ -278,8 +298,12 @@ async def test_reconfigure_on_demand(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     subentry = init_url_entry.subentries["town"]
-    assert subentry.unique_id == '["zone.town",["ZONE"]]'
-    assert subentry.data == {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["ZONE"]}
+    assert subentry.unique_id == '["zone.town,500",["ZONE"]]'
+    assert subentry.data == {
+        CONF_ENTITY_ID: "zone.town",
+        CONF_RADIUS: 500,
+        CONF_ROUTE_IDS: ["ZONE"],
+    }
 
 
 async def test_reconfigure_keeps_a_route_only_dropping_off(
@@ -295,10 +319,10 @@ async def test_reconfigure_keeps_a_route_only_dropping_off(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["ZONE"]},
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_ROUTE_IDS: ["ZONE"]},
         subentry_id="town",
         title="town",
-        unique_id='["zone.town",["ZONE"]]',
+        unique_id='["zone.town,500",["ZONE"]]',
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
     assert result["step_id"] == "routes"
@@ -350,16 +374,16 @@ async def test_reconfigure_away_from_service(
 async def test_reconfigure_moved_zone(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a zone moved away from its routes still offers them with any there."""
+    """Test service following a zone moved away from its routes still offers them."""
     set_zone(hass, "zone.town", HOSPITAL, 300)
     await add_subentry(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["DEV"]},
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 300, CONF_ROUTE_IDS: ["DEV"]},
         subentry_id="town",
         title="town",
-        unique_id='["zone.town",["DEV"]]',
+        unique_id='["zone.town,300",["DEV"]]',
     )
     set_zone(hass, "zone.town", (40.7, -74.0), 300)
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
@@ -376,10 +400,10 @@ async def test_reconfigure_nothing_to_pick(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []},
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 300, CONF_ROUTE_IDS: []},
         subentry_id="town",
         title="town",
-        unique_id='["zone.town",[]]',
+        unique_id='["zone.town,300",[]]',
     )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
     assert result["type"] is FlowResultType.ABORT
@@ -405,10 +429,10 @@ async def _add_unplaceable(
         hass,
         entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.gone", CONF_ROUTE_IDS: routes},
+        {CONF_ENTITY_ID: "zone.gone", CONF_RADIUS: 500, CONF_ROUTE_IDS: routes},
         subentry_id="gone",
         title="gone",
-        unique_id=f'["zone.gone",{stored}]',
+        unique_id=f'["zone.gone,500",{stored}]',
     )
 
 
@@ -474,10 +498,10 @@ async def test_feed_closed_before_reconfiguring(
         hass,
         init_url_entry,
         SUBENTRY_TYPE_ON_DEMAND,
-        {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: ["DEV"]},
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_ROUTE_IDS: ["DEV"]},
         subentry_id="town",
         title="town",
-        unique_id='["zone.town",["DEV"]]',
+        unique_id='["zone.town,500",["DEV"]]',
     )
     init_url_entry.runtime_data.static.data.close()
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "town")
@@ -494,11 +518,13 @@ async def test_not_ready_until_the_schedule_opens(
     hass.config_entries.async_add_subentry(
         catalog_entry,
         ConfigSubentry(
-            data=MappingProxyType({CONF_ZONE: "zone.town", CONF_ROUTE_IDS: []}),
+            data=MappingProxyType(
+                {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_ROUTE_IDS: []}
+            ),
             subentry_id="town",
             subentry_type=SUBENTRY_TYPE_ON_DEMAND,
             title="town",
-            unique_id='["zone.town",[]]',
+            unique_id='["zone.town,500",[]]',
         ),
     )
     result = await hass.config_entries.subentries.async_init(
@@ -522,10 +548,10 @@ async def test_reconfigure_to_another_services_routes(
             hass,
             init_url_entry,
             SUBENTRY_TYPE_ON_DEMAND,
-            {CONF_ZONE: "zone.town", CONF_ROUTE_IDS: route_ids},
+            {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 500, CONF_ROUTE_IDS: route_ids},
             subentry_id=subentry_id,
             title="town",
-            unique_id=f'["zone.town",["{route_ids[0]}"]]',
+            unique_id=f'["zone.town,500",["{route_ids[0]}"]]',
         )
     result = await init_url_entry.start_subentry_reconfigure_flow(hass, "zone")
     result = await hass.config_entries.subentries.async_configure(

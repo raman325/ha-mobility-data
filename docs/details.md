@@ -137,16 +137,19 @@ fails, the dialog says why and nothing is added.
 
 - To change an area, use **Change area**.
 - A map area can be moved or renamed.
-- A zone area can be pointed at another zone. If the zone is deleted or its
-  entity ID is renamed, the area's sensors and trackers are unavailable until
-  a zone with that entity ID exists again or you pick another zone.
-- A tracker area can follow another person or device tracker, or get a new
-  radius.
+- A tracker area can follow another person, device tracker or zone, or get
+  a new radius.
 - Any area can be set to show or hide its vehicles on the map, in the last
   step (see [Vehicles on the map](#vehicles-on-the-map)).
 
 #### Following a tracker
 
+- An area can follow a zone as it follows a tracker: it is centered on the
+  zone and moves when the zone is moved. Its size is the radius picked, not
+  the zone's; resizing the zone changes nothing.
+- An area that followed a zone before zones could be given a radius
+  follows it with the zone's radius at that time, or the default 500 m if
+  the zone was gone or had none.
 - A tracker that reports only the zone it's in, such as a router-based
   tracker or a person it is the source of, is placed at that zone's center
   and follows the zone when it moves.
@@ -154,9 +157,9 @@ fails, the dialog says why and nothing is added.
 - If the tracker reports neither coordinates (finite numbers) nor a zone (a
   person away without GPS), is unknown or unavailable, or is deleted, the
   area's sensors and trackers are unavailable until it can be placed again.
-- If the tracker's entity ID is renamed, the area's sensors and trackers are
-  unavailable until a tracker with that entity ID exists again or you pick
-  another tracker.
+- If the tracker's or zone's entity ID is renamed, or the zone is deleted,
+  the area's sensors and trackers are unavailable until one with that
+  entity ID exists again or you pick another.
 - The closest-vehicle trackers can't be picked: an area following one could
   end up placed by its own vehicles (or by another area's, in turn placed by
   it) and stay unavailable.
@@ -338,9 +341,12 @@ night, over a weekend or past a holiday.
 - A tracker is accepted even when no service is near it now, since it may
   move where service is.
 - **Change routes** offers the routes picking up there now and the ones
-  already picked, so a tracker away from service or without a position, or
-  a zone that moved or was deleted, keeps its choice. With no routes
-  picked, it can't be used while the zone or tracker can't be placed.
+  already picked, so a tracker or zone away from service, gone or without
+  a position keeps its choice. With no routes picked, it can't be used
+  while the tracker or zone can't be placed.
+- Service that followed a zone before zones could be given a radius follows
+  it with the zone's radius at that time, or the default 1000 m if the zone
+  was gone or had none.
 
 #### Next window
 
@@ -363,9 +369,9 @@ up. Attributes:
 
 A binary sensor: on while service is picking up.
 
-#### Following the zone or tracker
+#### Following the tracker or zone
 
-Next window and Available now follow the zone or tracker as an area does
+Next window and Available now follow the tracker or zone as an area does
 (see [Changing an area](#changing-an-area) and
 [Following a tracker](#following-a-tracker)), and are unavailable while it
 can't be placed.
@@ -398,8 +404,8 @@ can't be placed.
 #### When the tracker moves
 
 - The board follows the tracker as an area does (see
-  [Following a tracker](#following-a-tracker); a tracker reporting only
-  the zone it's in is placed at that zone's center). When it moves, the
+  [Following a tracker](#following-a-tracker); a zone, or a tracker
+  reporting only the zone it's in, is placed at that zone's center). When it moves, the
   distances update at once.
 - Its departures and service alerts are read with every
   [regular poll](#transit-departures), and between polls only when it
@@ -485,7 +491,7 @@ come back.
 - They are read again just after a board's first departure leaves or
   on-demand service starts or stops picking up, so the sensors move on at
   once.
-- They are also read when on-demand service's zone or tracker moves, or a
+- They are also read when on-demand service's tracker or zone moves, or a
   nearby board's tracker moves to other stations: right away, or, when
   departures were read for a move less than 10 seconds before or are being
   read at the time, 10 seconds after that read.

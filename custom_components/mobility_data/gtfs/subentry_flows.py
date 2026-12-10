@@ -32,14 +32,14 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from custom_components.mobility_data.zones import (
+from custom_components.mobility_data.circles import (
     TRACKER_SCHEMA,
     CircleKind,
     CircleRejected,
     CircleSubentryFlow,
-    circle_unique_id,
     data_circle,
     data_circle_kind,
+    on_demand_unique_id,
 )
 
 from .const import (
@@ -247,6 +247,12 @@ class StopSubentryFlowHandler(GtfsCircleFlow):
         self._feed()
         return self.async_show_menu(step_id="user", menu_options=["zone", "location"])
 
+    async def async_step_zone(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the zone the station is in."""
+        return await self._async_step_zone("zone", user_input)
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -407,7 +413,7 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Pick the zone the origin is in."""
-        return await self._async_step_zone("origin_zone", user_input, None)
+        return await self._async_step_zone("origin_zone", user_input)
 
     async def async_step_origin_location(
         self, user_input: dict[str, Any] | None = None
@@ -430,7 +436,7 @@ class TripSubentryFlowHandler(GtfsCircleFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Pick the zone the destination is in."""
-        return await self._async_step_zone("destination_zone", user_input, None)
+        return await self._async_step_zone("destination_zone", user_input)
 
     async def async_step_destination_location(
         self, user_input: dict[str, Any] | None = None
@@ -507,7 +513,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
         """Ask how to place the circle."""
         self._feed()
         return self.async_show_menu(
-            step_id="user", menu_options=["zone", "tracker", "location"]
+            step_id="user", menu_options=["tracker", "location"]
         )
 
     async def async_step_reconfigure(
@@ -515,9 +521,9 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     ) -> SubentryFlowResult:
         """Narrow the service to other routes: those picking up near the circle now, or kept.
 
-        The routes stored stay offered, so a tracker away from service or
-        without a position, or a zone moved or deleted, keeps them; with
-        neither, there's nothing to pick.
+        The routes stored stay offered, so a tracker or zone away from
+        service, gone or without a position keeps them; with neither,
+        there's nothing to pick.
         """
         data = self._get_reconfigure_subentry().data
         self._circle = {
@@ -586,9 +592,7 @@ class OnDemandSubentryFlowHandler(GtfsCircleFlow):
     def _async_finish(self, route_ids: list[str]) -> SubentryFlowResult:
         """Add the service, or update the one being reconfigured."""
         data = {**self._circle, CONF_ROUTE_IDS: route_ids}
-        unique_id = json.dumps(
-            [circle_unique_id(self._circle), sorted(route_ids)], separators=(",", ":")
-        )
+        unique_id = on_demand_unique_id(self._circle, route_ids)
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_and_abort(
                 self._get_entry(),

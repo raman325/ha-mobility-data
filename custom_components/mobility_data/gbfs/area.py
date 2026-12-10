@@ -23,7 +23,7 @@ from homeassistant.core import (
 )
 from homeassistant.util import dt as dt_util
 
-from custom_components.mobility_data.zones import async_track_circles, subentry_circle
+from custom_components.mobility_data.circles import async_track_circles, subentry_circle
 
 from .coordinator import GbfsConfigEntry, entry_is_running
 
@@ -229,9 +229,9 @@ class AreaVehicles:
 
     @callback
     def _async_followed_changed(self, _event: Event[EventStateChangedData]) -> None:
-        """Re-rank when the zone or tracker appears, goes away, moves or resizes."""
-        # Other changes (who is in a zone, a tracker's battery, a zone the
-        # tracker isn't placed in) don't move the area.
+        """Re-rank when the tracker or zone appears, goes away or moves."""
+        # Other changes (who is in a zone, a tracker's battery, a zone
+        # resized, a zone the tracker isn't placed in) don't move the area.
         if subentry_circle(self.hass, self.subentry) == self.circle:
             return
         self._async_update()

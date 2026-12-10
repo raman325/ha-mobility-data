@@ -1,7 +1,8 @@
-"""Circles a subentry covers: a zone or tracker it follows, or a spot on the map."""
+"""Circles a subentry covers: a tracker or zone it follows, or a spot on the map."""
 
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
+import json
 import math
 from typing import Any, cast
 
@@ -86,7 +87,9 @@ UNNAMED_LOCATION_SCHEMA = probatio.Schema(
 TRACKER_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ENTITY_ID): EntitySelector(
-            EntitySelectorConfig(domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN])
+            EntitySelectorConfig(
+                domain=[PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN, ZONE_DOMAIN]
+            )
         ),
         probatio.Required(CONF_RADIUS): NumberSelector(
             NumberSelectorConfig(
@@ -128,7 +131,6 @@ def without_trackers(schema: probatio.Schema, excluded: list[str]) -> probatio.S
 class CircleKind(StrEnum):
     """How a subentry places its circle."""
 
-    ZONE = "zone"
     TRACKER = "tracker"
     LOCATION = "location"
 
@@ -148,11 +150,9 @@ class CircleRejected(Exception):
 def data_circle_kind(data: Mapping[str, Any]) -> CircleKind:
     """Return how circle data places its circle, from the keys it has.
 
-    A zone circle stores the zone, a tracker circle the tracker and its
-    radius, and a map circle its center and radius.
+    A tracker circle stores the tracker or zone it follows and its radius,
+    and a map circle its center and radius.
     """
-    if CONF_ZONE in data:
-        return CircleKind.ZONE
     if CONF_ENTITY_ID in data:
         return CircleKind.TRACKER
     return CircleKind.LOCATION
@@ -171,13 +171,11 @@ def subentry_circle(hass: HomeAssistant, subentry: ConfigSubentry) -> Circle | N
 def data_circle(hass: HomeAssistant, data: Mapping[str, Any]) -> Circle | None:
     """Return the circle that circle data places now.
 
-    None when its zone or tracker is gone or has no position, or when the
+    None when its tracker or zone is gone or has no position, or when the
     radius isn't positive.
     """
     circle: Circle | None
     match data_circle_kind(data):
-        case CircleKind.ZONE:
-            circle = _zone_circle(hass, data[CONF_ZONE])
         case CircleKind.TRACKER:
             circle = _tracker_circle(hass, data[CONF_ENTITY_ID], data[CONF_RADIUS])
         case CircleKind.LOCATION:
@@ -190,11 +188,8 @@ def data_circle(hass: HomeAssistant, data: Mapping[str, Any]) -> Circle | None:
 
 
 def followed_entity_id(subentry: ConfigSubentry) -> str | None:
-    """Return the zone or tracker whose state moves the subentry's circle."""
+    """Return the tracker or zone whose state moves the subentry's circle."""
     match circle_kind(subentry):
-        case CircleKind.ZONE:
-            zone_id: str = subentry.data[CONF_ZONE]
-            return zone_id
         case CircleKind.TRACKER:
             entity_id: str = subentry.data[CONF_ENTITY_ID]
             return entity_id
@@ -210,30 +205,25 @@ def async_track_circles(
 ) -> CALLBACK_TYPE:
     """Call ``action`` on state changes of the entities that move the circles.
 
-    That is each circle's zone or tracker. A tracker that lists only the zones
-    it's in is placed at one of them, so with any tracker circle every zone is
-    followed too. Changes that don't move a circle (who is in a zone, a
-    tracker's battery) are passed on as well: callers compare circles.
+    That is each circle's tracker or zone. A tracker that lists only the
+    zones it's in is placed at one of them, so with any circle following
+    something every zone is followed too. Changes that don't move a circle
+    (who is in a zone, a tracker's battery, a zone resized) are passed on as
+    well: callers compare circles.
     ``action`` must be a callback: it runs in the event loop, where a plain
     function or lambda would run in an executor thread.
     Returns the callback that stops following, which does nothing when no
     circle follows anything.
     """
-    followers = list(subentries)
     followed = {
         entity_id
-        for follower in followers
-        if (entity_id := followed_entity_id(follower)) is not None
+        for subentry in subentries
+        if (entity_id := followed_entity_id(subentry)) is not None
     }
     if not followed:
         return _follow_nothing
-    domains = (
-        {ZONE_DOMAIN}
-        if any(circle_kind(follower) is CircleKind.TRACKER for follower in followers)
-        else set()
-    )
     tracked = async_track_state_change_filtered(
-        hass, TrackStates(False, followed, domains), action
+        hass, TrackStates(False, followed, {ZONE_DOMAIN}), action
     )
     return tracked.async_remove
 
@@ -259,27 +249,44 @@ def _position(state: State) -> tuple[float, float] | None:
     return position if all(map(math.isfinite, position)) else None
 
 
-def _zone_circle(hass: HomeAssistant, zone_id: str) -> Circle | None:
-    """Return a zone's circle, or None when it's gone or incomplete."""
-    if (state := hass.states.get(zone_id)) is None or (
-        position := _position(state)
-    ) is None:
+def zone_radius(hass: HomeAssistant, zone_id: str) -> float | None:
+    """Return a zone's radius now, or None when it's gone or has none above 0."""
+    if (state := hass.states.get(zone_id)) is None:
         return None
     try:
         radius = float(state.attributes[ZoneEntityStateAttribute.RADIUS])
     except KeyError, TypeError, ValueError:
         return None
-    return Circle(latitude=position[0], longitude=position[1], radius_m=radius)
+    return radius if radius_is_valid(radius) else None
+
+
+def zone_location_data(hass: HomeAssistant, zone_id: str) -> dict[str, float] | None:
+    """Return the data of a map circle at a zone's center and radius now.
+
+    None when the zone is gone, or has no position or radius above 0.
+    """
+    if (
+        (state := hass.states.get(zone_id)) is None
+        or (position := _position(state)) is None
+        or (radius := zone_radius(hass, zone_id)) is None
+    ):
+        return None
+    return {
+        CONF_LATITUDE: position[0],
+        CONF_LONGITUDE: position[1],
+        CONF_RADIUS: radius,
+    }
 
 
 def _tracker_circle(
     hass: HomeAssistant, entity_id: str, radius: float
 ) -> Circle | None:
-    """Return the radius around a tracker, or None when it can't be placed.
+    """Return the radius around a tracker or zone, or None when it can't be placed.
 
-    A tracker without coordinates, such as a router or Bluetooth scanner, or a
-    person whose source is one, still lists the zones it is in. It is placed at
-    the center of the first of them that exists and has coordinates: Home
+    A zone is placed at its center; its own radius plays no part. A tracker
+    without coordinates, such as a router or Bluetooth scanner, or a person
+    whose source is one, still lists the zones it is in. It is placed at the
+    center of the first of them that exists and has coordinates: Home
     Assistant lists a scanner's own zone first, and otherwise the smallest
     zone first. A legacy scanner at home lists no zones and counts as in the
     home zone, as it does for Home Assistant's person entity.
@@ -311,7 +318,7 @@ def _tracker_circle(
 
 
 def tracker_unique_id(data: Mapping[str, Any]) -> str:
-    """Identify a tracker area by its tracker and rounded radius."""
+    """Identify a tracker circle by its tracker or zone and rounded radius."""
     return f"{data[CONF_ENTITY_ID]},{round(data[CONF_RADIUS])}"
 
 
@@ -338,15 +345,23 @@ def location_unique_id(data: Mapping[str, float]) -> str:
 
 
 def circle_unique_id(data: Mapping[str, Any]) -> str:
-    """Identify circle data: its zone, its tracker and radius, or its spot."""
+    """Identify circle data: its tracker or zone and radius, or its spot."""
     match data_circle_kind(data):
-        case CircleKind.ZONE:
-            zone_id: str = data[CONF_ZONE]
-            return zone_id
         case CircleKind.TRACKER:
             return tracker_unique_id(data)
         case CircleKind.LOCATION:
             return location_unique_id(data)
+
+
+def on_demand_unique_id(circle: Mapping[str, Any], route_ids: Iterable[str]) -> str:
+    """Identify on-demand service by its circle and its sorted routes.
+
+    Beside :func:`circle_unique_id`, so migration gives a zone circle the
+    unique ID the on-demand flow would.
+    """
+    return json.dumps(
+        [circle_unique_id(circle), sorted(route_ids)], separators=(",", ":")
+    )
 
 
 def radius_is_valid(radius: float) -> bool:
@@ -355,18 +370,18 @@ def radius_is_valid(radius: float) -> bool:
 
 
 class CircleSubentryFlow(ConfigSubentryFlow):
-    """Steps placing a subentry's circle: a zone, a tracker or a spot on the map.
+    """Steps placing a subentry's circle: following a tracker or zone, or on the map.
 
-    A handler shows the zone, tracker and location steps it offers, and
-    reconfigures a circle with change_zone, change_tracker or move. Each
-    step ends in :meth:`async_circle_placed` with the circle's title, data
-    and unique ID, where the handler adds or updates the subentry, or goes
-    on to its next step. A handler that can't use a zone or map circle
-    raises :class:`CircleRejected` there, and the step asks again; one
-    adding fields to the tracker step checks them in ``_tracker_errors``. A
-    handler with steps of its own ids calls ``_async_step_zone`` and
-    ``_async_step_location`` with them. One whose circle can't follow some
-    trackers lists them in ``_excluded_trackers``.
+    A handler shows the tracker and location steps it offers, and
+    reconfigures a circle with change_tracker or move. Each step ends in
+    :meth:`async_circle_placed` with the circle's title, data and unique
+    ID, where the handler adds or updates the subentry, or goes on to its
+    next step. A handler that can't use a map circle raises
+    :class:`CircleRejected` there, and the step asks again; one adding
+    fields to the tracker step checks them in ``_tracker_errors``. A
+    handler with steps of its own ids calls ``_async_step_location`` with
+    them, or ``_async_step_zone`` to search a zone once. One whose circle
+    can't follow some trackers lists them in ``_excluded_trackers``.
     """
 
     # The radius a new map circle or tracker circle starts with, in meters.
@@ -388,43 +403,32 @@ class CircleSubentryFlow(ConfigSubentryFlow):
         """Continue with a placed circle."""
         raise NotImplementedError
 
-    async def async_step_zone(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Pick a zone for the circle to follow."""
-        return await self._async_step_zone("zone", user_input, None)
-
-    async def async_step_change_zone(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Point a zone circle at another zone, such as after its zone was renamed."""
-        return await self._async_step_zone(
-            "change_zone", user_input, self._get_reconfigure_subentry().data
-        )
-
     async def _async_step_zone(
-        self,
-        step_id: str,
-        user_input: dict[str, Any] | None,
-        current: Mapping[str, Any] | None,
+        self, step_id: str, user_input: dict[str, Any] | None
     ) -> SubentryFlowResult:
+        """Pick a zone, placing a map circle at its center and radius now.
+
+        For a search only: the circle doesn't follow the zone afterwards.
+        """
         errors: dict[str, str] = {}
         if user_input is not None:
             zone_id: str = user_input[CONF_ZONE]
             # The selector checks the id's form, not that the zone exists.
             if (state := self.hass.states.get(zone_id)) is None:
                 errors[CONF_ZONE] = "zone_not_found"
+            elif (data := zone_location_data(self.hass, zone_id)) is None:
+                errors[CONF_ZONE] = "zone_unplaceable"
             else:
                 try:
                     return await self.async_circle_placed(
-                        state.name, {CONF_ZONE: zone_id}, zone_id
+                        state.name, data, location_unique_id(data)
                     )
                 except CircleRejected as err:
                     errors["base"] = err.error
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                ZONE_SCHEMA, user_input or current or {}
+                ZONE_SCHEMA, user_input or {}
             ),
             errors=errors,
         )
@@ -432,7 +436,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     async def async_step_tracker(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Pick a person or device tracker for the circle to follow, and a radius."""
+        """Pick a person, device tracker or zone to follow, and a radius."""
         return await self._async_step_tracker(
             "tracker", user_input, self._new_tracker()
         )
@@ -461,7 +465,7 @@ class CircleSubentryFlow(ConfigSubentryFlow):
     async def async_step_change_tracker(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Point a tracker circle at another tracker, or change its radius."""
+        """Point a tracker circle at another tracker or zone, or change its radius."""
         return await self._async_step_tracker(
             "change_tracker", user_input, self._get_reconfigure_subentry().data
         )

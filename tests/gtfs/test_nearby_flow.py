@@ -23,7 +23,7 @@ from custom_components.mobility_data.gtfs.const import (
 )
 from tests.gbfs import HOME_AREA, area_subentry, mock_feed, setup_dockless
 
-from . import MAIN_ST, add_subentry
+from . import MAIN_ST, add_subentry, set_zone
 
 ALEX_POSITION = {
     EntityStateAttribute.LATITUDE: MAIN_ST[0],
@@ -75,6 +75,27 @@ async def test_add_nearby(hass: HomeAssistant, init_url_entry: MockConfigEntry) 
         CONF_MAX_STATIONS: 3,
     }
     assert isinstance(subentry.data[CONF_MAX_STATIONS], int)
+
+
+async def test_add_nearby_following_a_zone(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a board following a zone, with the radius picked, not the zone's."""
+    set_zone(hass, "zone.town", MAIN_ST, 10)
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_ENTITY_ID: "zone.town", CONF_RADIUS: 800, CONF_MAX_STATIONS: 3},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.title == "town nearby (800 m)"
+    assert subentry.unique_id == "zone.town,800,3"
+    assert subentry.data == {
+        CONF_ENTITY_ID: "zone.town",
+        CONF_RADIUS: 800,
+        CONF_MAX_STATIONS: 3,
+    }
 
 
 async def test_add_nearby_following_a_closest_vehicle_tracker(

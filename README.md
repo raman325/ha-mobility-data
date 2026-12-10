@@ -73,13 +73,14 @@ More: [details](docs/details.md#stations).
 If the system publishes vehicles, **Add bike & scooter area** counts the
 free-floating vehicles inside a circle. Choose one of:
 
-- A zone: the area follows the zone's position and size.
-- A person or device tracker, and a radius: the area moves with it.
+- A person, device tracker or zone, and a radius: the area moves with it.
+  A zone places it at the zone's center; its size is the radius you pick,
+  not the zone's.
 - A spot on the map, a radius and a name.
 
-**Change area** later moves or renames a map area, points a zone area at
-another zone, gives a tracker area another tracker or radius, or shows or
-hides the area's vehicles on the map.
+**Change area** later moves or renames a map area, gives a tracker area
+another person, device tracker or zone or another radius, or shows or hides
+the area's vehicles on the map.
 
 | Entity | What it shows |
 | --- | --- |
@@ -183,7 +184,7 @@ More: [details](docs/details.md#trips).
 dial-a-ride, or a route that leaves its path on request) picks up in a
 circle.
 
-- A zone; a person or device tracker and a radius; or a spot on the map, a
+- A person, device tracker or zone and a radius, or a spot on the map, a
   radius and a name, as for an area.
 - Narrow it to some of the routes picking up there.
 
@@ -199,9 +200,9 @@ More: [details](docs/details.md#on-demand-service).
 ### Nearby departures
 
 **Add nearby departures** shows the next departures from the stations
-nearest a person or device tracker, wherever it goes. Pick:
+nearest a person, device tracker or zone, wherever it goes. Pick:
 
-- The tracker.
+- The person, device tracker or zone.
 - A radius (500 m at first).
 - How many stations to keep (5 at first, up to 20).
 

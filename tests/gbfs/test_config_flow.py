@@ -22,7 +22,10 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
-from homeassistant.components.zone import ZoneEntityStateAttribute
+from homeassistant.components.zone import (
+    DOMAIN as ZONE_DOMAIN,
+    ZoneEntityStateAttribute,
+)
 from homeassistant.config_entries import (
     SOURCE_USER,
     ConfigEntryState,
@@ -38,7 +41,6 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_RADIUS,
     CONF_URL,
-    CONF_ZONE,
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
@@ -961,6 +963,7 @@ WORK_ZONE = {
     ATTR_FRIENDLY_NAME: "Work",
 }
 OFFICE = {CONF_LATITUDE: 40.71, CONF_LONGITUDE: -74.01, CONF_RADIUS: 250}
+WORK_AREA = {CONF_ENTITY_ID: "zone.work", CONF_RADIUS: 500}
 
 
 async def _start_area_flow(hass: HomeAssistant, entry: MockConfigEntry) -> Any:
@@ -978,44 +981,30 @@ async def _answer_map(hass: HomeAssistant, result: Any, shown: bool = False) -> 
     )
 
 
-async def test_add_area_from_zone(
+async def test_add_area_following_a_zone(
     hass: HomeAssistant, init_dockless: MockConfigEntry
 ) -> None:
-    """Test an area that follows a zone."""
+    """Test an area that follows a zone, with the radius chosen, not the zone's."""
     hass.states.async_set("zone.work", "0", WORK_ZONE)
     result = await _start_area_flow(hass, init_dockless)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["zone", "tracker", "location"]
+    assert result["menu_options"] == ["tracker", "location"]
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "zone"}
+        result["flow_id"], {"next_step_id": "tracker"}
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "zone"
-
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.work"}
+        result["flow_id"], {CONF_ENTITY_ID: "zone.work", CONF_RADIUS: 800}
     )
     result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Work"
-    assert result["data"] == {CONF_ZONE: "zone.work", CONF_SHOW_ON_MAP: False}
-    assert result["unique_id"] == "zone.work"
-
-
-async def test_add_area_from_missing_zone(
-    hass: HomeAssistant, init_dockless: MockConfigEntry
-) -> None:
-    """Test a zone that doesn't exist is refused."""
-    result = await _start_area_flow(hass, init_dockless)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "zone"}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.gone"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_ZONE: "zone_not_found"}
+    assert result["title"] == "Work (800 m)"
+    assert result["data"] == {
+        CONF_ENTITY_ID: "zone.work",
+        CONF_RADIUS: 800,
+        CONF_SHOW_ON_MAP: False,
+    }
+    assert result["unique_id"] == "zone.work,800"
 
 
 async def test_add_area_from_location(
@@ -1123,6 +1112,10 @@ def _area(
     )
 
 
+def _work_area() -> ConfigSubentryDataWithId:
+    return _area("area_work", "Work (500 m)", WORK_AREA, "zone.work,500")
+
+
 async def _setup_dockless_with(
     hass: HomeAssistant, areas: list[ConfigSubentryDataWithId]
 ) -> MockConfigEntry:
@@ -1141,17 +1134,15 @@ async def _setup_dockless_with(
 
 @pytest.mark.usefixtures("mock_dockless_feed")
 async def test_add_area_twice(hass: HomeAssistant) -> None:
-    """Test the same zone can't be added twice."""
+    """Test the same zone and radius can't be added twice."""
     hass.states.async_set("zone.work", "0", WORK_ZONE)
-    entry = await _setup_dockless_with(
-        hass, [_area("area_work", "Work", {CONF_ZONE: "zone.work"}, "zone.work")]
-    )
+    entry = await _setup_dockless_with(hass, [_work_area()])
     result = await _start_area_flow(hass, entry)
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "zone"}
+        result["flow_id"], {"next_step_id": "tracker"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.work"}
+        result["flow_id"], WORK_AREA
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
@@ -1275,68 +1266,32 @@ async def test_rename_location_area(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
-async def test_change_zone_of_zone_area(hass: HomeAssistant) -> None:
-    """Test a zone area can be pointed at another zone."""
+async def test_change_zone_area(hass: HomeAssistant) -> None:
+    """Test an area following a zone can follow another, with another radius."""
     hass.states.async_set("zone.work", "0", WORK_ZONE)
     hass.states.async_set("zone.depot", "0", {**WORK_ZONE, ATTR_FRIENDLY_NAME: "Depot"})
-    entry = await _setup_dockless_with(
-        hass, [_area("area_work", "Old name", {CONF_ZONE: "zone.work"}, "zone.work")]
-    )
+    entry = await _setup_dockless_with(hass, [_work_area()])
     result = await entry.start_subentry_reconfigure_flow(hass, "area_work")
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "change_zone"
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_ZONE)
-        == "zone.work"
-    )
+    assert result["step_id"] == "change_tracker"
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_ENTITY_ID) == "zone.work"
+    assert get_schema_suggested_value(schema, CONF_RADIUS) == 500
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.depot"}
+        result["flow_id"], {CONF_ENTITY_ID: "zone.depot", CONF_RADIUS: 900}
     )
     result = await _answer_map(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     subentry = entry.subentries["area_work"]
-    assert subentry.title == "Depot"
-    assert dict(subentry.data) == {CONF_ZONE: "zone.depot", CONF_SHOW_ON_MAP: False}
-    assert subentry.unique_id == "zone.depot"
-
-
-@pytest.mark.usefixtures("mock_dockless_feed")
-async def test_change_zone_to_missing_zone(hass: HomeAssistant) -> None:
-    """Test a zone area can't be pointed at a zone that doesn't exist."""
-    hass.states.async_set("zone.work", "0", WORK_ZONE)
-    entry = await _setup_dockless_with(
-        hass, [_area("area_work", "Work", {CONF_ZONE: "zone.work"}, "zone.work")]
-    )
-    result = await entry.start_subentry_reconfigure_flow(hass, "area_work")
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.gone"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "change_zone"
-    assert result["errors"] == {CONF_ZONE: "zone_not_found"}
-    assert dict(entry.subentries["area_work"].data) == {CONF_ZONE: "zone.work"}
-
-
-@pytest.mark.usefixtures("mock_dockless_feed")
-async def test_change_zone_to_zone_of_another_area(hass: HomeAssistant) -> None:
-    """Test a zone area can't be pointed at a zone another area follows."""
-    hass.states.async_set("zone.work", "0", WORK_ZONE)
-    hass.states.async_set("zone.depot", "0", {**WORK_ZONE, ATTR_FRIENDLY_NAME: "Depot"})
-    entry = await _setup_dockless_with(
-        hass,
-        [
-            _area("area_work", "Work", {CONF_ZONE: "zone.work"}, "zone.work"),
-            _area("area_depot", "Depot", {CONF_ZONE: "zone.depot"}, "zone.depot"),
-        ],
-    )
-    result = await entry.start_subentry_reconfigure_flow(hass, "area_work")
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.depot"}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert subentry.title == "Depot (900 m)"
+    assert dict(subentry.data) == {
+        CONF_ENTITY_ID: "zone.depot",
+        CONF_RADIUS: 900,
+        CONF_SHOW_ON_MAP: False,
+    }
+    assert subentry.unique_id == "zone.depot,900"
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1347,7 +1302,7 @@ async def test_add_station_not_hidden_by_area(
     hass.config_entries.async_add_subentry(
         mock_config_entry,
         ConfigSubentry(
-            data=MappingProxyType({CONF_ZONE: "zone.s2"}),
+            data=MappingProxyType({CONF_ENTITY_ID: "zone.s2", CONF_RADIUS: 500}),
             subentry_type=SUBENTRY_TYPE_AREA,
             title="Odd",
             unique_id="s2",
@@ -1392,7 +1347,7 @@ async def test_add_area_following_a_tracker(
     """Test an area that follows a person, with the radius chosen."""
     hass.states.async_set("person.alex", "not_home", ALEX)
     result = await _start_area_flow(hass, init_dockless)
-    assert result["menu_options"] == ["zone", "tracker", "location"]
+    assert result["menu_options"] == ["tracker", "location"]
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "tracker"}
@@ -1620,15 +1575,15 @@ async def test_tracker_step_leaves_out_closest_vehicle_trackers(
 ) -> None:
     """Test an area isn't offered the closest-vehicle trackers, its own included.
 
-    Even the disabled ones, which could be enabled. Every other person and
-    device tracker is offered.
+    Even the disabled ones, which could be enabled. Every other person,
+    device tracker and zone is offered.
     """
     hass.states.async_set("person.alex", "not_home", ALEX)
     entity_registry.async_get_or_create(DEVICE_TRACKER_DOMAIN, "other", "phone")
     entry = await _setup_dockless_with(hass, [_alex_area()])
     result = await _start_tracker_step(hass, entry, step_id)
     config = _tracker_selector_config(result)
-    assert config["domain"] == [PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN]
+    assert config["domain"] == [PERSON_DOMAIN, DEVICE_TRACKER_DOMAIN, ZONE_DOMAIN]
     assert config["exclude_entities"] == ALEX_TRACKERS
 
 
@@ -1674,18 +1629,18 @@ async def test_add_area_shown_on_map(
     hass.states.async_set("zone.work", "0", WORK_ZONE)
     result = await _start_area_flow(hass, init_dockless)
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "zone"}
+        result["flow_id"], {"next_step_id": "tracker"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.work"}
+        result["flow_id"], WORK_AREA
     )
     assert result["step_id"] == "map"
     assert result["data_schema"]({}) == {CONF_SHOW_ON_MAP: False}
 
     result = await _answer_map(hass, result, shown=True)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_ZONE: "zone.work", CONF_SHOW_ON_MAP: True}
-    assert result["unique_id"] == "zone.work"
+    assert result["data"] == {**WORK_AREA, CONF_SHOW_ON_MAP: True}
+    assert result["unique_id"] == "zone.work,500"
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
@@ -1697,7 +1652,7 @@ async def test_add_area_shown_on_map(
             "40.71000,-74.01000,250",
             {CONF_NAME: "Office", CONF_LOCATION: OFFICE},
         ),
-        ({CONF_ZONE: "zone.work"}, "zone.work", {CONF_ZONE: "zone.work"}),
+        (WORK_AREA, "zone.work,500", WORK_AREA),
         (ALEX_AREA, "person.alex,300", ALEX_AREA),
     ],
     ids=["map_spot", "zone", "tracker"],

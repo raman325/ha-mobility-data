@@ -58,9 +58,9 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
+from custom_components.mobility_data.circles import async_track_circles, subentry_circle
 from custom_components.mobility_data.client import async_create_client, failure_text
 from custom_components.mobility_data.const import DOMAIN
-from custom_components.mobility_data.zones import async_track_circles, subentry_circle
 
 from .const import (
     CONF_DESTINATION_STOP_IDS,
@@ -267,7 +267,7 @@ class GtfsStaticCoordinator(DataUpdateCoordinator[TransitFeedHandle]):
 class OnDemandRead:
     """The windows of on-demand service in a circle, and the circle read.
 
-    No circle when its zone is gone or its tracker has no position.
+    No circle when its tracker or zone is gone or has no position.
     """
 
     circle: Circle | None
@@ -433,7 +433,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     Every minute when the feed has a realtime source, else every 5 minutes;
     and sooner when a board's first departure leaves, or on-demand service's
     first window opens or closes, before then. On-demand service is read
-    again when its zone or tracker moves, and a nearby board when its
+    again when its tracker or zone moves, and a nearby board when its
     tracker moves to other stations: each at once, or once the refresh
     cooldown (10 s) ends, even when a poll was running at the move.
     """
@@ -520,7 +520,7 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
 
     @callback
     def _async_follow_circles(self) -> None:
-        """Follow the zones and trackers that move circles.
+        """Follow the trackers and zones that move circles.
 
         On-demand service's circles, and nearby boards' trackers (see
         :func:`async_track_circles`).
@@ -537,8 +537,8 @@ class GtfsRealtimeCoordinator(DataUpdateCoordinator[GtfsRealtimeData]):
     def _async_followed_changed(self, event: Event[EventStateChangedData]) -> None:
         """Read again when on-demand service's circle or a board's stations moved.
 
-        Other changes (who is in a zone, a tracker's battery, a zone the
-        tracker isn't placed in) don't move a circle. A nearby board whose
+        Other changes (who is in a zone, a tracker's battery, a zone
+        resized, a zone the tracker isn't placed in) don't move a circle. A nearby board whose
         tracker moved keeps the stations near it now; it asks for a poll
         only when it keeps some, other than before, and one poll serves
         every board. Without a poll that worked, any change is a reason to

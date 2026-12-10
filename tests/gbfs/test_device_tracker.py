@@ -27,7 +27,6 @@ from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     CONF_ENTITY_ID,
     CONF_RADIUS,
-    CONF_ZONE,
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
@@ -312,8 +311,8 @@ async def test_unchanged_poll_is_no_new_state(
 
 
 @pytest.mark.usefixtures("mock_dockless_feed")
-async def test_zone_area_follows_its_zone(hass: HomeAssistant) -> None:
-    """Test a zone area's tracker follows the zone, and is unavailable without it."""
+async def test_area_follows_its_zone(hass: HomeAssistant) -> None:
+    """Test the tracker of an area following a zone follows it, unavailable without it."""
     work = {
         EntityStateAttribute.LATITUDE: 40.7,
         EntityStateAttribute.LONGITUDE: -74.0,
@@ -321,7 +320,9 @@ async def test_zone_area_follows_its_zone(hass: HomeAssistant) -> None:
         ATTR_FRIENDLY_NAME: "Work",
     }
     hass.states.async_set("zone.work", "0", work)
-    await setup_dockless(hass, area_subentry("Work", {CONF_ZONE: "zone.work"}))
+    await setup_dockless(
+        hass, area_subentry("Work", {CONF_ENTITY_ID: "zone.work", CONF_RADIUS: 500})
+    )
     closest = "device_tracker.work_closest_vehicle"
     assert hass.states.get(closest).attributes["distance"] == 111.2
 
