@@ -13,7 +13,6 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import UnitOfLength
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
@@ -31,6 +30,7 @@ from custom_components.mobility_data.circles import (
     circle_kind,
 )
 from custom_components.mobility_data.const import DOMAIN
+from custom_components.mobility_data.labels import bearing, distance_and_direction
 
 from .const import (
     CLOSEST_VEHICLE_KEYS,
@@ -41,7 +41,7 @@ from .const import (
     VEHICLE_FILES,
 )
 from .coordinator import GbfsConfigEntry
-from .labels import bearing, compass_point, station_label, station_title
+from .labels import station_label, station_title
 
 
 def _station_options(
@@ -72,12 +72,8 @@ def _station_options(
         if meters is None or degrees is None:
             label = station_label(station, None, None)
         else:
-            shown = f"{units.length(meters, UnitOfLength.METERS):.1f}"
             label = station_label(
-                station,
-                f"{shown} {units.length_unit}",
-                # At home the bearing means nothing (it would read N).
-                None if shown == "0.0" else compass_point(degrees),
+                station, *distance_and_direction(units, meters, degrees)
             )
         options.append(SelectOptionDict(value=station.id, label=label))
     return options

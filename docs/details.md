@@ -249,9 +249,18 @@ enabled at first; enable the others from the area's device.
 
 #### Picking the station
 
-- The circle on the map starts at your home with a 1 km radius.
+- The station is picked from up to 25 stations nearest a zone (Home by
+  default) or a spot on the map, nearest first, with distance and
+  direction. The map starts at your home.
+- A zone counts from its center, however large it is. A zone without a
+  position can't be picked.
+- Distance is in your unit system, to the station's nearest platform; the
+  direction is the compass point from the zone or spot to that platform,
+  left out when the distance shows as 0.0.
+- However far the nearest stations are, they are listed. A feed with no
+  station with a position can't add a board.
 - A station with several platforms is one choice, and its board shows every
-  platform, also those outside the circle.
+  platform.
 - You can then narrow the board to some routes, and to some headsigns
   (where the vehicle is going, as shown at the station); leave either empty
   for all.
@@ -316,9 +325,11 @@ night, over a weekend or past a holiday.
 
 ### Trips
 
-- The origin station and the destination station are each found in a zone
-  or on the map. The origin isn't offered as the destination, and each end
-  gets every platform of its station.
+- The origin station and the destination station are each picked as a
+  stop's station is (see [Picking the station](#picking-the-station)). The
+  origin isn't offered as the destination, and each end gets every
+  platform of its station.
+- A feed with fewer than two stations with a position can't add a trip.
 - Only runs you can board at the origin and leave at the destination are
   shown. Between stations with several platforms, a boarding reaching
   several destination platforms is one departure, at its earliest arrival.

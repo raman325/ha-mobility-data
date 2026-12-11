@@ -55,3 +55,7 @@ DEFAULT_RADIUS = 1000
 DEFAULT_NEARBY_RADIUS = 500
 DEFAULT_MAX_STATIONS = 5
 MAX_STATIONS = 20
+
+# How many stations the stop and trip pickers list at most: the nearest to
+# the zone or spot picked, however far.
+NEAREST_STATIONS = 25

@@ -141,9 +141,9 @@ More: [details](docs/details.md#vehicles-on-the-map).
 **Add transit stop**, on a transit feed's page, shows the next departures from a
 station.
 
-- Find the station in a zone or in a circle on the map, then pick it. A
-  station with several platforms is one choice, and its board shows every
-  platform.
+- Pick it from up to 25 stations nearest a zone (Home by default) or a spot
+  on the map, nearest first, with distance and direction. A station with
+  several platforms is one choice, and its board shows every platform.
 - Then narrow the board to some routes, and to some headsigns (where the
   vehicle is going, as shown at the station); leave either empty for all.
 
@@ -165,8 +165,10 @@ More: [details](docs/details.md#stops).
 
 **Add transit trip** shows the next departures from one station to another.
 
-- Find and pick the origin station, then the destination station, each in
-  a zone or on the map. Each end gets every platform of its station.
+- Pick the origin station, then the destination station, each from up to
+  25 stations nearest a zone (Home by default) or a spot on the map, nearest
+  first, with distance and direction. Each end gets every platform of its
+  station.
 - A trip can't be changed; remove it and add another.
 
 | Entity | What it shows | Notable attributes |

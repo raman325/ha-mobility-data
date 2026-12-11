@@ -1,16 +1,18 @@
 """Tests for GTFS feeds."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+import dataclasses
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import io
 import json
 from types import MappingProxyType
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 import zipfile
 
+from aiomobilitydatabase.feeds import NearbyStation, TransitFeedHandle, great_circle_m
 from google.transit import gtfs_realtime_pb2
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import (
@@ -91,6 +93,18 @@ PLATFORM_1 = (41.0051, -87.0051)
 PLATFORM_2 = (41.0049, -87.0049)
 DEPOT = (41.02, -87.02)
 HOSPITAL = (41.01, -87.035)
+# The fixture's stops and a third Central Station platform without a
+# position, which no distance can be measured to.
+UNLOCATED_PLATFORM_STOPS = (
+    get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text()
+    + "C3,Central Station Platform 3,,,0,CENTRAL\n"
+)
+# The fixture's stops and 25 more, 160 m apart, north of Main St: N01 to
+# N25, 0.1 to 2.5 mi away. More than the 25 a station picker lists.
+MANY_STOPS = get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text() + "".join(
+    f"N{i:02},North {i},{MAIN_ST[0] + i * 160 / 111_195:.6f},{MAIN_ST[1]:.6f},,\n"
+    for i in range(1, 26)
+)
 
 
 def gtfs_zip(replace: Mapping[str, str] | None = None) -> bytes:
@@ -450,4 +464,110 @@ async def setup_feed(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 def only_platform(platform: Platform) -> Generator[None]:
     """Set up GTFS feeds with one platform, as a platform's snapshot needs."""
     with patch.dict(PLATFORMS, {FeedType.GTFS: [platform]}):
+        yield
+
+
+@contextmanager
+def refreshed(
+    entry: ConfigEntry,
+    *,
+    removed: Iterable[str] = (),
+    regrouped: Mapping[str, tuple[str, ...]] | None = None,
+    unlocated: Iterable[str] = (),
+) -> Iterator[None]:
+    """Refresh the entry's feed, as far as station pickers read it.
+
+    The ``removed`` stations go, with their stops; a ``regrouped`` station
+    gets the stops given. Every stop stays in one station, and a stop no
+    station has any more goes. The ``unlocated`` stops lose their
+    coordinates, and stay in their station: the library groups stops by
+    parent station only. Nearest stations are measured from the result as
+    the library measures them: each station with its stops with a
+    position, its nearest one, and that one's distance.
+    """
+    handle = entry.runtime_data.static.data_or_none
+    stations = {
+        station_id: station
+        for station_id, station in handle.stations_by_id.items()
+        if station_id not in removed
+    }
+    for station_id, stop_ids in (regrouped or {}).items():
+        assert stop_ids, "the library never makes an empty station"
+        stations[station_id] = dataclasses.replace(
+            stations[station_id], stop_ids=stop_ids
+        )
+    kept = [stop_id for station in stations.values() for stop_id in station.stop_ids]
+    assert len(kept) == len(set(kept)), "a stop in two stations"
+    grouped = {
+        stop_id
+        for station in handle.stations_by_id.values()
+        for stop_id in station.stop_ids
+    }
+    stops = {
+        stop_id: stop
+        for stop_id, stop in handle.stops_by_id.items()
+        if stop_id not in grouped - set(kept)
+    }
+    for stop_id in unlocated:
+        assert stop_id in kept, "only a stop a station still has loses its position"
+        stops[stop_id] = dataclasses.replace(
+            stops[stop_id], latitude=None, longitude=None
+        )
+
+    def stations_nearest(
+        _handle: TransitFeedHandle,
+        latitude: float,
+        longitude: float,
+        *,
+        limit: int | None = None,
+    ) -> list[NearbyStation]:
+        near = []
+        for station in stations.values():
+            located = [
+                stops[stop_id]
+                for stop_id in station.stop_ids
+                if stops[stop_id].latitude is not None
+                and stops[stop_id].longitude is not None
+            ]
+            if not located:
+                continue
+            distances = {
+                stop.id: great_circle_m(
+                    latitude, longitude, stop.latitude, stop.longitude
+                )
+                for stop in located
+            }
+            nearest = min(distances, key=lambda stop_id: (distances[stop_id], stop_id))
+            near.append(
+                NearbyStation(
+                    dataclasses.replace(
+                        station, stop_ids=tuple(stop.id for stop in located)
+                    ),
+                    nearest,
+                    distances[nearest],
+                )
+            )
+        near.sort(key=lambda item: (item.distance_m, item.station.id))
+        return near[:limit]
+
+    with (
+        patch.object(
+            TransitFeedHandle,
+            "stations_by_id",
+            new_callable=PropertyMock,
+            return_value=stations,
+        ),
+        patch.object(
+            TransitFeedHandle,
+            "stops_by_id",
+            new_callable=PropertyMock,
+            return_value=stops,
+        ),
+        patch.object(
+            TransitFeedHandle,
+            "stations_nearest",
+            autospec=True,
+            side_effect=stations_nearest,
+        ),
+    ):
         yield

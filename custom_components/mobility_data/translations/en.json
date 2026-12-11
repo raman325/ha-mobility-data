@@ -332,15 +332,15 @@
     "stop": {
       "abort": {
         "already_configured": "This board is already added.",
+        "no_stations": "This feed has no station with a position, so there's none to pick.",
         "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
         "nothing_to_change": "No route or headsign serves this board's station now, and none is stored, so there's nothing to change."
       },
       "entry_type": "Transit stop",
       "error": {
-        "invalid_radius": "The radius must be greater than 0.",
-        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
+        "station_gone": "That station is no longer in the schedule. Pick another one.",
         "zone_not_found": "That zone doesn't exist. Pick another one.",
-        "zone_unplaceable": "That zone has no position or radius to search in. Pick another one."
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "reconfigure": "Change routes and headsigns",
@@ -361,7 +361,7 @@
             "location": "Location"
           },
           "data_description": {
-            "location": "Stations inside the circle are listed next."
+            "location": "Up to {count} stations nearest this spot are listed next, nearest first."
           }
         },
         "routes": {
@@ -378,7 +378,7 @@
             "station_id": "Station"
           },
           "data_description": {
-            "station_id": "Departures from all of its platforms are shown."
+            "station_id": "Departures from all of its platforms are shown. Listed nearest first, with the distance and direction to its nearest platform."
           },
           "title": "Pick a station"
         },
@@ -387,14 +387,14 @@
             "location": "A spot on the map",
             "zone": "A zone"
           },
-          "title": "Where is the station?"
+          "title": "Find the station near…"
         },
         "zone": {
           "data": {
             "zone": "Zone"
           },
           "data_description": {
-            "zone": "Stations inside the zone are listed next."
+            "zone": "Up to {count} stations nearest its center are listed next, nearest first."
           }
         }
       }
@@ -402,15 +402,17 @@
     "trip": {
       "abort": {
         "already_configured": "This trip is already added.",
-        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes."
+        "no_stations": "This feed has no station with a position, so there's none to pick.",
+        "not_ready": "The transit schedule is still being downloaded or indexed. Try again in a few minutes.",
+        "one_station": "This feed has only one station with a position, so a trip has nowhere to go.",
+        "same_station": "This feed has no station with a position besides the one the trip starts from, so there's no destination to pick."
       },
       "entry_type": "Transit trip",
       "error": {
-        "invalid_radius": "The radius must be greater than 0.",
-        "no_stops_in_zone": "There are no stops here. Try a larger radius or another place.",
-        "same_station": "The only station here is the one the trip starts from. Pick another place, or a larger radius.",
+        "origin_gone": "The origin station is no longer in the schedule. Pick another one.",
+        "station_gone": "That station is no longer in the schedule. Pick another one.",
         "zone_not_found": "That zone doesn't exist. Pick another one.",
-        "zone_unplaceable": "That zone has no position or radius to search in. Pick another one."
+        "zone_unplaceable": "That zone has no position right now. Pick another one."
       },
       "initiate_flow": {
         "user": "Add transit trip"
@@ -421,14 +423,14 @@
             "destination_location": "A spot on the map",
             "destination_zone": "A zone"
           },
-          "title": "Where does the trip go?"
+          "title": "Find the destination station near…"
         },
         "destination_location": {
           "data": {
             "location": "Location"
           },
           "data_description": {
-            "location": "Stations inside the circle are listed next."
+            "location": "Up to {count} stations nearest this spot are listed next, nearest first."
           },
           "title": "Destination"
         },
@@ -437,7 +439,7 @@
             "station_id": "Station"
           },
           "data_description": {
-            "station_id": "Trips between any of its platforms and the other station's are shown."
+            "station_id": "Trips between any of its platforms and the other station's are shown. Listed nearest first, with the distance and direction to its nearest platform."
           },
           "title": "Pick the destination station"
         },
@@ -446,7 +448,7 @@
             "zone": "Zone"
           },
           "data_description": {
-            "zone": "Stations inside the zone are listed next."
+            "zone": "Up to {count} stations nearest its center are listed next, nearest first."
           },
           "title": "Destination"
         },
@@ -455,7 +457,7 @@
             "location": "Location"
           },
           "data_description": {
-            "location": "Stations inside the circle are listed next."
+            "location": "Up to {count} stations nearest this spot are listed next, nearest first."
           },
           "title": "Origin"
         },
@@ -464,7 +466,7 @@
             "station_id": "Station"
           },
           "data_description": {
-            "station_id": "Trips between any of its platforms and the other station's are shown."
+            "station_id": "Trips between any of its platforms and the other station's are shown. Listed nearest first, with the distance and direction to its nearest platform."
           },
           "title": "Pick the origin station"
         },
@@ -473,7 +475,7 @@
             "zone": "Zone"
           },
           "data_description": {
-            "zone": "Stations inside the zone are listed next."
+            "zone": "Up to {count} stations nearest its center are listed next, nearest first."
           },
           "title": "Origin"
         },
@@ -482,7 +484,7 @@
             "origin_location": "A spot on the map",
             "origin_zone": "A zone"
           },
-          "title": "Where does the trip start?"
+          "title": "Find the origin station near…"
         }
       }
     }

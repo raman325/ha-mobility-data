@@ -3,25 +3,34 @@
 from http import HTTPStatus
 import sqlite3
 from types import MappingProxyType
+from typing import Any
 from unittest.mock import patch
 
 from aiomobilitydatabase.feeds import TransitFeedHandle
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    get_fixture_path,
+    get_schema_suggested_value,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import SOURCE_USER, ConfigSubentry
 from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_NAME,
-    CONF_RADIUS,
     CONF_ZONE,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
+from custom_components.mobility_data.const import DOMAIN
 from custom_components.mobility_data.gtfs.const import (
     CONF_HEADSIGNS,
     CONF_ROUTE_IDS,
@@ -37,16 +46,38 @@ from . import (
     HOSPITAL,
     LATEST_URL,
     MAIN_ST,
+    MANY_STOPS,
     PLATFORM_1,
     PLATFORM_2,
     STATIC_URL,
+    UNLOCATED_PLATFORM_STOPS,
     add_subentry,
     gtfs_zip,
+    refreshed,
     serve_schedule,
     set_zone,
 )
 
 CENTRAL_BOARD = '[["C1","C2"],["EXP"],["Depot"]]'
+# The fixture's stations, nearest first from Central Station and Main St.
+FROM_CENTRAL = [
+    ("CENTRAL", "Central Station (0.0 km)"),
+    ("S1", "Main St (0.7 km SE)"),
+    ("S2", "Depot (2.1 km NW)"),
+    ("H1", "Hospital East (2.2 km W)"),
+    ("H2", "Hospital West (3.0 km W)"),
+]
+FROM_MAIN_ST = [
+    ("S1", "Main St (0.0 km)"),
+    ("CENTRAL", "Central Station (0.7 km NW)"),
+    ("H1", "Hospital East (2.8 km NW)"),
+    ("S2", "Depot (2.8 km NW)"),
+    ("H2", "Hospital West (3.5 km W)"),
+]
+ZONE_AT_MAIN_ST = {
+    EntityStateAttribute.LATITUDE: MAIN_ST[0],
+    EntityStateAttribute.LONGITUDE: MAIN_ST[1],
+}
 
 
 def _options(result: dict, key: str) -> list[tuple[str, str]]:
@@ -69,8 +100,14 @@ async def _start(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
 async def test_add_stop_in_a_zone(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a station in a zone is picked, then routes and headsigns narrow it."""
-    set_zone(hass, "zone.central", CENTRAL, 300)
+    """Test a station near a zone is picked, then routes and headsigns narrow it.
+
+    The zone step starts at Home. The stations nearest the zone's center
+    are listed nearest first, whatever the zone's own radius, with the
+    distance and direction to each one's nearest platform: none so close
+    it shows as 0.0.
+    """
+    set_zone(hass, "zone.central", CENTRAL, 10)
     result = await _start(hass, init_url_entry)
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == ["zone", "location"]
@@ -78,11 +115,16 @@ async def test_add_stop_in_a_zone(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "zone"}
     )
+    assert result["step_id"] == "zone"
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_ZONE)
+        == "zone.home"
+    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_ZONE: "zone.central"}
     )
     assert result["step_id"] == "stop"
-    assert _options(result, CONF_STATION_ID) == [("CENTRAL", "Central Station")]
+    assert _options(result, CONF_STATION_ID) == FROM_CENTRAL
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
@@ -120,10 +162,10 @@ async def test_add_stop_in_a_zone(
 async def test_add_stop_on_the_map(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a station on the map is added without filters.
+    """Test a station near a spot on the map is added without filters.
 
-    The map starts at home with a 1 km radius and asks for no name: the
-    board is named after its station.
+    The map starts at home and asks for no radius or name: the board is
+    named after its station.
     """
     result = await _start(hass, init_url_entry)
     result = await hass.config_entries.subentries.async_configure(
@@ -134,17 +176,13 @@ async def test_add_stop_on_the_map(
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_LOCATION) == {
         CONF_LATITUDE: 40.7,
         CONF_LONGITUDE: -74.0,
-        CONF_RADIUS: 1000,
     }
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
     )
-    assert _options(result, CONF_STATION_ID) == [
-        ("CENTRAL", "Central Station"),
-        ("S1", "Main St"),
-    ]
+    assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_STATION_ID: "S1"}
     )
@@ -192,7 +230,10 @@ async def test_stop_without_service_skips_the_filters(
 async def test_stations_sharing_a_name_are_told_apart(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
-    """Test stations with the same name are labelled with their ids."""
+    """Test stations with the same name are labelled with their ids.
+
+    Equally far, they are listed by id.
+    """
     stops = (
         "stop_id,stop_name,stop_lat,stop_lon\n"
         "H1,Hospital,41.010,-87.030\n"
@@ -212,35 +253,211 @@ async def test_stations_sharing_a_name_are_told_apart(
         {CONF_LOCATION: {CONF_LATITUDE: HOSPITAL[0], CONF_LONGITUDE: HOSPITAL[1]}},
     )
     assert _options(result, CONF_STATION_ID) == [
-        ("H1", "Hospital (H1)"),
-        ("H2", "Hospital (H2)"),
+        ("H1", "Hospital · H1 (0.4 km E)"),
+        ("H2", "Hospital · H2 (0.4 km W)"),
     ]
 
 
-async def test_no_stops_in_zone(
+async def test_no_stations_with_a_position(
     hass: HomeAssistant, init_url_entry: MockConfigEntry
 ) -> None:
-    """Test a zone or map circle without stations asks again."""
-    set_zone(hass, "zone.home", (40.7, -74.0), 100)
+    """Test a feed without a station with a position aborts before a pick.
+
+    No zone or spot could list one.
+    """
+    with patch.object(TransitFeedHandle, "stations_nearest", return_value=[]):
+        result = await _start(hass, init_url_entry)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"
+
+
+async def test_one_station_is_enough(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a feed with one station with a position lists it for a board.
+
+    Unlike a trip, a board needs only the station it watches.
+    """
+    with refreshed(init_url_entry, removed=("CENTRAL", "S2", "H1", "H2")):
+        result = await _start(hass, init_url_entry)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "location"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+        )
+    assert result["step_id"] == "stop"
+    assert _options(result, CONF_STATION_ID) == [("S1", "Main St (0.0 km)")]
+
+
+@pytest.mark.parametrize(
+    ("step", "user_input"),
+    [
+        ("zone", {CONF_ZONE: "zone.pin"}),
+        (
+            "location",
+            {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+        ),
+    ],
+)
+async def test_stations_lost_while_the_flow_is_open(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    step: str,
+    user_input: dict[str, Any],
+) -> None:
+    """Test a feed refreshed to no station with a position aborts the pick."""
+    hass.states.async_set("zone.pin", "0", ZONE_AT_MAIN_ST)
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+    with patch.object(TransitFeedHandle, "stations_nearest", return_value=[]):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_stations"
+
+
+@pytest.mark.parametrize(
+    ("state", "attributes", "error"),
+    [
+        pytest.param(None, None, "zone_not_found", id="zone_not_found"),
+        pytest.param(
+            "0",
+            {ZoneEntityStateAttribute.RADIUS: 100},
+            "zone_unplaceable",
+            id="no_position",
+        ),
+        pytest.param(
+            "0",
+            {EntityStateAttribute.LATITUDE: 91, EntityStateAttribute.LONGITUDE: -87.0},
+            "zone_unplaceable",
+            id="past_a_pole",
+        ),
+        pytest.param(
+            STATE_UNAVAILABLE, ZONE_AT_MAIN_ST, "zone_unplaceable", id="unavailable"
+        ),
+    ],
+)
+async def test_zone_must_be_placeable(
+    hass: HomeAssistant,
+    init_url_entry: MockConfigEntry,
+    state: str | None,
+    attributes: dict[str, Any] | None,
+    error: str,
+) -> None:
+    """Test a zone that is gone, or can't be placed, asks again.
+
+    Its radius plays no part: a zone without one is placed at its center.
+    """
+    if state is not None:
+        hass.states.async_set("zone.town", state, attributes)
+    hass.states.async_set("zone.pin", "0", {**ZONE_AT_MAIN_ST})
     result = await _start(hass, init_url_entry)
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "zone"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_ZONE: "zone.home"}
+        result["flow_id"], {CONF_ZONE: "zone.town"}
     )
     assert result["step_id"] == "zone"
-    assert result["errors"] == {"base": "no_stops_in_zone"}
+    assert result["errors"] == {CONF_ZONE: error}
 
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ZONE: "zone.pin"}
+    )
+    assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST
+
+
+async def test_the_nearest_25_are_listed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
+) -> None:
+    """Test only the 25 stations nearest are listed, in the unit system."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": MANY_STOPS}))
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await _start(hass, url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    options = _options(result, CONF_STATION_ID)
+    assert len(options) == 25
+    assert options[:7] == [
+        ("S1", "Main St (0.0 mi)"),
+        ("N01", "North 1 (0.1 mi N)"),
+        ("N02", "North 2 (0.2 mi N)"),
+        ("N03", "North 3 (0.3 mi N)"),
+        ("N04", "North 4 (0.4 mi N)"),
+        ("CENTRAL", "Central Station (0.4 mi NW)"),
+        ("N05", "North 5 (0.5 mi N)"),
+    ]
+    # North 22, 3,520 m away, is the 26th, then Hospital West, 3,536 m.
+    assert options[-1] == ("N21", "North 21 (2.1 mi N)")
+
+
+async def test_near_and_far_stations_in_distance_order(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
+) -> None:
+    """Test stations tens and hundreds of kilometers away are listed by distance."""
+    stops = get_fixture_path("gtfs/flex/stops.txt", DOMAIN).read_text() + (
+        "F1,Far North,41.5,-87.0,,\n"
+        "F2,Farther North,42.0,-87.0,,\n"
+        "F3,Far South,39.5,-87.0,,\n"
+    )
+    serve_schedule(aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": stops}))
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await _start(hass, url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 41.3, CONF_LONGITUDE: -87.0}}
+    )
+    assert _options(result, CONF_STATION_ID) == [
+        ("F1", "Far North (22.2 km N)"),
+        ("S2", "Depot (31.2 km S)"),
+        ("H1", "Hospital East (32.3 km S)"),
+        ("H2", "Hospital West (32.4 km S)"),
+        ("CENTRAL", "Central Station (32.8 km S)"),
+        ("S1", "Main St (33.4 km S)"),
+        ("F2", "Farther North (77.8 km N)"),
+        ("F3", "Far South (200.2 km S)"),
+    ]
+
+
+async def test_stations_far_away_are_listed(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test the nearest stations are listed even when all are 1,000 km away."""
     result = await _start(hass, init_url_entry)
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"next_step_id": "location"}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}}
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0}},
     )
-    assert result["step_id"] == "location"
-    assert result["errors"] == {"base": "no_stops_in_zone"}
+    assert _options(result, CONF_STATION_ID) == [
+        ("S1", "Main St (1092.9 km W)"),
+        ("CENTRAL", "Central Station (1093.3 km W)"),
+        ("S2", "Depot (1094.5 km W)"),
+        ("H1", "Hospital East (1095.4 km W)"),
+        ("H2", "Hospital West (1096.2 km W)"),
+    ]
 
 
 async def test_not_ready_until_the_schedule_opens(
@@ -349,18 +566,25 @@ async def test_reconfigure_stop(
 
 @pytest.mark.usefixtures("no_stop_scan")
 async def test_station_stored_with_all_its_platforms(
-    hass: HomeAssistant, init_url_entry: MockConfigEntry
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, url_entry: MockConfigEntry
 ) -> None:
-    """Test a circle around one platform stores the whole station.
+    """Test a station picked near one platform stores the whole station.
 
-    A 10 m circle holds only one of Central Station's platforms; the board
-    gets both, so a circle around the other platform finds it added.
+    Its third platform has no position: it plays no part in the distance,
+    but the board gets it too. Picked near the second platform, the
+    station is found added.
     """
+    serve_schedule(
+        aioclient_mock, STATIC_URL, gtfs_zip({"stops.txt": UNLOCATED_PLATFORM_STOPS})
+    )
+    url_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(url_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
     for platform, expected in (
         (PLATFORM_1, FlowResultType.CREATE_ENTRY),
         (PLATFORM_2, FlowResultType.ABORT),
     ):
-        result = await _start(hass, init_url_entry)
+        result = await _start(hass, url_entry)
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {"next_step_id": "location"}
         )
@@ -370,11 +594,13 @@ async def test_station_stored_with_all_its_platforms(
                 CONF_LOCATION: {
                     CONF_LATITUDE: platform[0],
                     CONF_LONGITUDE: platform[1],
-                    CONF_RADIUS: 10,
                 }
             },
         )
-        assert _options(result, CONF_STATION_ID) == [("CENTRAL", "Central Station")]
+        assert _options(result, CONF_STATION_ID)[0] == (
+            "CENTRAL",
+            "Central Station (0.0 km)",
+        )
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
         )
@@ -387,8 +613,8 @@ async def test_station_stored_with_all_its_platforms(
         assert result["type"] is expected
         await hass.async_block_till_done(wait_background_tasks=True)
     assert result["reason"] == "already_configured"
-    [subentry] = init_url_entry.subentries.values()
-    assert subentry.data[CONF_STOP_IDS] == ["C1", "C2"]
+    [subentry] = url_entry.subentries.values()
+    assert subentry.data[CONF_STOP_IDS] == ["C1", "C2", "C3"]
 
 
 async def test_reconfigure_stop_without_service(
@@ -926,3 +1152,38 @@ async def test_reconfigure_to_another_boards_filters(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert init_url_entry.subentries["express"].data[CONF_ROUTE_IDS] == ["EXP"]
+
+
+async def test_station_read_again_when_picked(
+    hass: HomeAssistant, init_url_entry: MockConfigEntry
+) -> None:
+    """Test a station picked is read again from the feed, which may have refreshed.
+
+    One gone lists the stations again from the same spot, with an error;
+    one still there is stored with the platforms it has now.
+    """
+    result = await _start(hass, init_url_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "location"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_LOCATION: {CONF_LATITUDE: MAIN_ST[0], CONF_LONGITUDE: MAIN_ST[1]}},
+    )
+    assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST
+    with refreshed(init_url_entry, removed=("S1",), regrouped={"CENTRAL": ("C2",)}):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "S1"}
+        )
+        assert result["step_id"] == "stop"
+        assert result["errors"] == {"base": "station_gone"}
+        assert _options(result, CONF_STATION_ID) == FROM_MAIN_ST[1:]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_STATION_ID: "CENTRAL"}
+        )
+    assert result["step_id"] == "routes"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    [subentry] = init_url_entry.subentries.values()
+    assert subentry.data[CONF_STOP_IDS] == ["C2"]

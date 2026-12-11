@@ -31,7 +31,6 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_NAME,
     CONF_RADIUS,
-    CONF_ZONE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -59,7 +58,6 @@ from custom_components.mobility_data.circles import (
     subentry_circle,
     tracker_unique_id,
     without_trackers,
-    zone_location_data,
     zone_radius,
 )
 from custom_components.mobility_data.const import DOMAIN
@@ -157,24 +155,6 @@ async def test_zone_without_a_radius(
     if attributes is not None:
         hass.states.async_set("zone.work", "0", attributes)
     assert zone_radius(hass, "zone.work") is None
-    if (state := hass.states.get("zone.work")) is not None:
-        assert zone_location_data(state) is None
-
-
-async def test_zone_location_data(hass: HomeAssistant) -> None:
-    """Test a zone gives a map circle at its center and radius now."""
-    hass.states.async_set("zone.work", "0", WORK_ZONE)
-    assert zone_location_data(hass.states.get("zone.work")) == {
-        CONF_LATITUDE: 40.7,
-        CONF_LONGITUDE: -74.0,
-        CONF_RADIUS: 100,
-    }
-
-
-async def test_zone_location_data_without_a_position(hass: HomeAssistant) -> None:
-    """Test a zone without a position gives no map circle."""
-    hass.states.async_set("zone.work", "0", {ZoneEntityStateAttribute.RADIUS: 100})
-    assert zone_location_data(hass.states.get("zone.work")) is None
 
 
 def test_location_data_defaults_the_radius() -> None:
@@ -228,16 +208,41 @@ async def test_tracker_circle(hass: HomeAssistant) -> None:
             {EntityStateAttribute.LATITUDE: None, EntityStateAttribute.LONGITUDE: None},
             id="none_position",
         ),
+        pytest.param(
+            {EntityStateAttribute.LATITUDE: 91, EntityStateAttribute.LONGITUDE: -74.0},
+            id="past_the_north_pole",
+        ),
+        pytest.param(
+            {EntityStateAttribute.LATITUDE: -90.5, EntityStateAttribute.LONGITUDE: 0},
+            id="past_the_south_pole",
+        ),
     ],
 )
 async def test_tracker_without_a_position(
     hass: HomeAssistant, attributes: dict[str, Any] | None
 ) -> None:
-    """Test a missing tracker, or one without a position, has no circle."""
+    """Test a missing tracker, or one without a position, has no circle.
+
+    A latitude past a pole is no position: no place is there.
+    """
     if attributes is not None:
         hass.states.async_set("device_tracker.phone", "not_home", attributes)
     subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500.0})
     assert subentry_circle(hass, subentry) is None
+
+
+@pytest.mark.parametrize("latitude", [90, -90])
+async def test_tracker_at_a_pole(hass: HomeAssistant, latitude: float) -> None:
+    """Test a tracker at a pole has a position, as only past one is none."""
+    hass.states.async_set(
+        "device_tracker.phone",
+        "not_home",
+        {EntityStateAttribute.LATITUDE: latitude, EntityStateAttribute.LONGITUDE: 0},
+    )
+    subentry = _subentry({CONF_ENTITY_ID: "device_tracker.phone", CONF_RADIUS: 500.0})
+    assert subentry_circle(hass, subentry) == Circle(
+        latitude=latitude, longitude=0, radius_m=500.0
+    )
 
 
 def test_followed_entity_id() -> None:
@@ -525,15 +530,13 @@ async def test_placed_circle_continues_to_the_handlers_next_step(
 ) -> None:
     """Test each step hands its circle to the handler, which goes on.
 
-    A zone searched places a map circle at its center and radius now; a
-    zone followed is a tracker circle with the radius picked. A map circle
-    submitted without a radius gets the handler's.
+    A zone followed is a tracker circle with the radius picked. A map
+    circle submitted without a radius gets the handler's.
     """
     hass.states.async_set("zone.work", "0", WORK_ZONE)
     hass.states.async_set("person.alex", "not_home", {})
     flow = _board_flow(hass, _entry(hass))
     for result in (
-        await flow._async_step_zone("zone", {CONF_ZONE: "zone.work"}),
         await flow.async_step_tracker(
             {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300}
         ),
@@ -548,11 +551,6 @@ async def test_placed_circle_continues_to_the_handlers_next_step(
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "stop"
     assert flow.placed == [
-        (
-            "work",
-            {CONF_LATITUDE: 40.7, CONF_LONGITUDE: -74.0, CONF_RADIUS: 100},
-            "40.70000,-74.00000,100",
-        ),
         (
             "alex (300 m)",
             {CONF_ENTITY_ID: "person.alex", CONF_RADIUS: 300},
@@ -569,34 +567,6 @@ async def test_placed_circle_continues_to_the_handlers_next_step(
             "40.71000,-74.01000,1000",
         ),
     ]
-
-
-@pytest.mark.parametrize(
-    ("attributes", "error"),
-    [
-        pytest.param(None, "zone_not_found", id="zone_not_found"),
-        pytest.param(
-            {ZoneEntityStateAttribute.RADIUS: 100}, "zone_unplaceable", id="no_position"
-        ),
-        pytest.param(
-            {**WORK_ZONE, ZoneEntityStateAttribute.RADIUS: 0},
-            "zone_unplaceable",
-            id="zero_radius",
-        ),
-    ],
-)
-async def test_zone_searched_must_be_placeable(
-    hass: HomeAssistant, attributes: dict[str, Any] | None, error: str
-) -> None:
-    """Test a zone that is gone, or has no position or radius, is refused."""
-    if attributes is not None:
-        hass.states.async_set("zone.work", "0", attributes)
-    flow = _board_flow(hass, _entry(hass))
-    result = await flow._async_step_zone("zone", {CONF_ZONE: "zone.work"})
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "zone"
-    assert result["errors"] == {CONF_ZONE: error}
-    assert flow.placed == []
 
 
 def test_tracker_step_offers_zones() -> None:
