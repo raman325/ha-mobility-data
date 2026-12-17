@@ -13,10 +13,11 @@ The fine print for every section is in [docs/details.md](docs/details.md).
 
 ## Install
 
-In HACS, search for **MobilityData (GTFS & GBFS)**, download it, and restart
-Home Assistant. Home Assistant 2026.12 or newer is required.
+Go to **Settings → Marketplace** (formerly HACS), search for **MobilityData
+(GTFS & GBFS)**, install it, and restart Home Assistant. Home Assistant
+2026.12 or newer is required.
 
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=raman325&repository=ha-mobility-data&category=integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=raman325&repository=ha-mobility-data&category=integration)
 
 ## Add a feed
 
